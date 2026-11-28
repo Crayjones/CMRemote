@@ -22,32 +22,32 @@
  "ssh_unreachable": {
   "pass": true,
   "detail": "closed port fails cleanly: ssh failed 124x37 6",
-  "seconds": 0.24
+  "seconds": 0.23
  },
  "vnc": {
   "pass": true,
   "detail": "VncAuth login, 1280x800 desktop; right-click opened the desktop menu and Escape closed it",
-  "seconds": 3.88
+  "seconds": 4.0
  },
  "vnc_wrong_password": {
   "pass": true,
   "detail": "wrong password: vnc failed:The_VNC_server_rejected_the_password._(Authentication_failure) 0x0 0 0",
-  "seconds": 1.04
+  "seconds": 1.0
  },
  "vnc_cancel": {
   "pass": true,
   "detail": "Cancel in the VNC prompt ends the attempt and keeps the tab",
-  "seconds": 0.81
+  "seconds": 0.67
  },
  "notifications": {
   "pass": true,
   "detail": "Opening, state and Disconnecting notifications match the Qt app for a VNC login",
-  "seconds": 0.65
+  "seconds": 0.64
  },
  "rdp": {
   "pass": true,
   "detail": "NLA login, 897x530 desktop; typed keys and a click arrived in the remote app",
-  "seconds": 2.48
+  "seconds": 2.47
  },
  "rdp_wrong_password": {
   "pass": true,
@@ -57,7 +57,7 @@
  "tabs": {
   "pass": true,
   "detail": "connecting an open profile shows its tab; disconnect closes tabs",
-  "seconds": 0.04
+  "seconds": 0.03
  },
  "tree_menu": {
   "pass": true,
@@ -67,26 +67,31 @@
  "folder_connect": {
   "pass": true,
   "detail": "folder Connect prompts for each connection in turn and opens both sessions",
-  "seconds": 0.28
+  "seconds": 0.27
  },
  "ssh_saved": {
   "pass": true,
   "detail": "the saved SSH password signs in with no prompt",
-  "seconds": 1.1
+  "seconds": 1.11
  },
  "vnc_saved": {
   "pass": true,
-  "detail": "the saved VNC password answers the handshake with no prompt: vnc connected 1280x800 2 1",
-  "seconds": 1.12
+  "detail": "the saved VNC password answers the handshake with no prompt: vnc connected 1280x800 3 1",
+  "seconds": 1.1
  },
  "rdp_saved": {
   "pass": true,
   "detail": "the saved RDP password signs in with no prompt: rdp connected 897x530 10 1",
-  "seconds": 1.08
+  "seconds": 1.07
  },
  "review_passwords": {
   "pass": true,
   "detail": "a native file asks to review its passwords: Cancel connects nothing, Yes signs in with the saved password",
-  "seconds": 6.29
+  "seconds": 6.24
+ },
+ "server_cursors": {
+  "pass": true,
+  "detail": "vnc bitmap 16x24 shown 22x33@1,1; rdp bitmap 32x32 shown 64x64@0,0",
+  "seconds": 1.41
  }
 }

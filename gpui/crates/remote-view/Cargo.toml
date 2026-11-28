@@ -14,3 +14,7 @@ cmremote-remote-protocols = { path = "../remote-protocols" }
 image = { version = "=0.25.10", default-features = false }
 smallvec = "=1.16.6"
 futures = { version = "=0.3.34", default-features = false, features = ["std", "async-await"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Server cursors (L5): NSCursor from the server's bitmap.
+objc = "=0.2.7"

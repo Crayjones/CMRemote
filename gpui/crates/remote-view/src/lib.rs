@@ -14,7 +14,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cmremote_remote_protocols::{keys, Session, SessionEvent, SessionState, Target};
+use cmremote_remote_protocols::{keys, RemoteCursor, Session, SessionEvent, SessionState, Target};
+
+pub mod cursor;
 use futures::StreamExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -64,6 +66,12 @@ pub struct RemoteDesktopView {
     fit: Option<DesktopFit>,
     /// The size the desktop surface was last laid out at.
     laid_out: Rc<Cell<Option<(u32, u32)>>>,
+    /// DesktopView's remote cursor, its native cursor for the current presentation
+    /// (desktop, presented size, scale), and whether the view has set it.
+    remote_cursor: RemoteCursor,
+    native_cursor: Option<((u32, u32), (u32, u32), u32, Option<cursor::NativeCursor>)>,
+    cursor_set: bool,
+    scale_factor: f32,
     status: SharedString,
     image: Option<Arc<RenderImage>>,
     retired: Vec<Arc<RenderImage>>,
@@ -137,6 +145,10 @@ impl RemoteDesktopView {
             session,
             fit,
             laid_out: Rc::new(Cell::new(None)),
+            remote_cursor: RemoteCursor::Default,
+            native_cursor: None,
+            cursor_set: false,
+            scale_factor: 1.,
             status,
             image: None,
             retired: Vec::new(),
@@ -163,6 +175,7 @@ impl RemoteDesktopView {
     /// joins it); the tab stays for Reconnect.
     pub fn disconnect(&mut self) {
         self.session = None;
+        self.reset_remote_cursor();
         if let Some(fit) = &mut self.fit {
             fit.connected = false;
             fit.timer = None;
@@ -185,6 +198,10 @@ impl RemoteDesktopView {
         match event {
             SessionEvent::State(state) => {
                 self.status = state.detail().to_string().into();
+                // SessionPane resets the remote cursor when the session ends.
+                if matches!(state, SessionState::Disconnected(_) | SessionState::Failed(_)) {
+                    self.reset_remote_cursor();
+                }
                 if let Some(fit) = &mut self.fit {
                     let connected = state == SessionState::Connected;
                     if fit.connected != connected {
@@ -203,9 +220,85 @@ impl RemoteDesktopView {
                 self.schedule_fit(cx);
                 cx.emit(RemoteDesktopEvent::Session(SessionEvent::Resizable(available)));
             }
+            SessionEvent::Cursor(cursor) => {
+                // DesktopView::setRemoteCursor: rebuilt now, shown while over the desktop.
+                self.remote_cursor = cursor.clone();
+                self.native_cursor = None;
+                if self.cursor_set {
+                    self.apply_cursor(true);
+                }
+                cx.emit(RemoteDesktopEvent::Session(SessionEvent::Cursor(cursor)));
+            }
             other => cx.emit(RemoteDesktopEvent::Session(other)),
         }
         cx.notify();
+    }
+
+    /// The remote cursor and whether the view shows it: "default", "hidden" or
+    /// "bitmap WxH" (the server's size), then "shown WxH@X,Y" (device pixels, logical
+    /// hotspot) while it is set, or "local".
+    pub fn cursor_state(&self) -> String {
+        let remote = match &self.remote_cursor {
+            RemoteCursor::Default => "default".to_string(),
+            RemoteCursor::Hidden => "hidden".to_string(),
+            RemoteCursor::Bitmap(c) => format!("bitmap {}x{}", c.width, c.height),
+        };
+        match self.native_cursor.as_ref().and_then(|cached| cached.3.as_ref()).filter(|_| self.cursor_set) {
+            Some(native) => {
+                let (w, h) = native.size();
+                let (x, y) = native.hotspot();
+                format!("{remote} shown {w}x{h}@{x},{y}")
+            }
+            None => format!("{remote} local"),
+        }
+    }
+
+    fn reset_remote_cursor(&mut self) {
+        self.remote_cursor = RemoteCursor::Default;
+        self.native_cursor = None;
+        if self.cursor_set {
+            cursor::set_arrow();
+            self.cursor_set = false;
+        }
+    }
+
+    /// DesktopView::refreshRemoteCursor: the remote cursor over the presented desktop (or
+    /// while buttons are held), otherwise the local arrow.
+    fn apply_cursor(&mut self, remote: bool) {
+        let placement = self.placement.get();
+        let native = match (remote, placement) {
+            (true, Some(placement)) => {
+                let presented = (f32::from(placement.image.size.width), f32::from(placement.image.size.height));
+                let key = (placement.desktop, (presented.0.round() as u32, presented.1.round() as u32), (self.scale_factor * 100.).round() as u32);
+                if self.native_cursor.as_ref().is_none_or(|cached| (cached.0, cached.1, cached.2) != key) {
+                    let native = cursor::native(&self.remote_cursor, placement.desktop, presented, self.scale_factor);
+                    self.native_cursor = Some((key.0, key.1, key.2, native));
+                }
+                self.native_cursor.as_ref().and_then(|cached| cached.3.as_ref())
+            }
+            _ => None,
+        };
+        match native {
+            Some(native) => {
+                native.set();
+                self.cursor_set = true;
+            }
+            None if self.cursor_set => {
+                cursor::set_arrow();
+                self.cursor_set = false;
+            }
+            None => {}
+        }
+    }
+
+    /// The centre of the presented desktop in window coordinates.
+    pub fn desktop_center(&self) -> Option<Point<Pixels>> {
+        self.placement.get().map(|p| p.image.center())
+    }
+
+    /// Whether the pointer at `position` shows the remote cursor.
+    fn over_desktop(&self, position: Point<Pixels>) -> bool {
+        self.image.is_some() && (self.buttons != 0 || self.placement.get().is_some_and(|p| p.image.contains(&position)))
     }
 
     /// RdpDesktopFit::setViewport: the panel's new size, clamped to 200–8192 with an even width.
@@ -363,6 +456,7 @@ impl Render for RemoteDesktopView {
             let _ = window.drop_image(image);
         }
         self.refresh_image();
+        self.scale_factor = window.scale_factor();
         // RdpDesktopFit::setDesktop: a frame of another size may confirm or undo a request.
         if let (Some(fit), Some(image)) = (&mut self.fit, &self.image) {
             let size = image.size(0);
@@ -409,6 +503,13 @@ impl Render for RemoteDesktopView {
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, _| {
                 let buttons = view.buttons;
                 view.send_pointer(event.position, buttons, 0);
+                let remote = view.over_desktop(event.position);
+                view.apply_cursor(remote);
+            }))
+            .on_hover(cx.listener(|view, hovered: &bool, _, _| {
+                if !*hovered && view.buttons == 0 {
+                    view.apply_cursor(false);
+                }
             }))
             .on_any_mouse_down(cx.listener(|view, event: &MouseDownEvent, window, cx| {
                 window.focus(&view.focus, cx);

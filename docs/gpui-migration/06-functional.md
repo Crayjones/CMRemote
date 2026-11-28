@@ -43,7 +43,7 @@ command line.
 
 ## Results (macOS 27, Apple silicon)
 
-18 of 18 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
+19 of 19 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
 scratch. The full report is in `phase6/report.json`.
 
 | Test | Result |
@@ -64,6 +64,7 @@ scratch. The full report is in `phase6/report.json`.
 | `folder_connect` | Connect on a folder of two SSH connections opens one prompt, then the second only after the first session opens, as `continueFolderConnect` does. Both sessions reach the shell. |
 | `ssh_saved`, `vnc_saved`, `rdp_saved` | A password the Qt app saved and reviewed (`qt_parity_driver --save-passwords`, the same `ConnectionXml` code) signs in with no prompt. VNC sends it only for the server's VncAuth challenge. |
 | `review_passwords` | The same file without CMRemote's bindings (a native mRemoteNG file) opens "Review imported passwords" on Connect. Cancel connects nothing; Yes binds the passwords in memory and signs in with them. |
+| `server_cursors` | Over the presented desktop the view shows the server's cursor (TigerVNC's XFCE pointer, the RDP session's 32×32 pointer at 64×64 device pixels on a 2× display); outside it, the local arrow. |
 
 Screenshots (offscreen captures of the real window): `phase6/ssh-session.png`,
 `phase6/rdp-session.png`, `phase6/vnc-session.png`.
@@ -117,7 +118,7 @@ Status values:
 | Security protocol, server authentication, CredSSP, load balancing, gateway | Ported | `applyRdpSecurity` and `rdpSecurityConflict` (conflicts fail before connecting with Qt's texts). Certificates FreeRDP can't verify are accepted for the session unless Server Authentication is "required", as `rdpCertificateDecision` does. Gateway credential prompts (separate gateway credentials) are not ported; FreeRDP's request is refused as a canceled prompt is. |
 | Failure texts | Ported | `rdpFailureText` with the FreeRDP error name and hint; the disconnect texts are RdpWorker's. |
 | H.264 / GFX | Ported | RdpGraphicsPolicy::Gfx (Qt's default): the GFX pipeline with RemoteFX, H.264 when FreeRDP can load OpenH264, publishing once per frame as `RdpGfxPipeline` does. The OpenH264 download preference (OpenH264Codec) is not ported. |
-| Server cursors | Missing | Pointers are decoded (RdpCursor) and reported; showing them needs the platform cursor hook (L5). |
+| Server cursors | Ported | `remote-view/src/cursor.rs`: `scaleRemoteCursor`'s size and hotspot, set as an `NSCursor` while the pointer is over the presented desktop (or buttons are held); the arrow elsewhere. A hidden server cursor is blank. `server_cursors` checks VNC and RDP. |
 | Clipboard text and files | Missing | |
 | Shared folder, sound redirection | Ported | `applyRdpSharedFolder` (one folder as a drive) and `applyRdpAudio`. |
 | Unicode key fallback, ISO key swap | Missing | |

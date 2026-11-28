@@ -133,7 +133,7 @@ From `03-architecture.md`, with Phase 7 corrections:
 | L2 | No drawing while a window is fully covered | Qt behaves the same; not a parity issue. |
 | L3 | 30 fps cap in inactive and Low Power Mode windows | Disabled on the main window |
 | L4 | Key events have no physical key codes | Needs platform key hooks for non-US layouts, right-side modifiers and keypad keys |
-| L5 | Only system cursors | Needs platform cursor hooks for RDP/VNC server cursors |
+| L5 | Only system cursors | macOS hook ported (`NSCursor` from the server bitmap over the desktop); Windows and Linux still need theirs |
 | L6 | No docking | The largest build-it-ourselves item |
 | L7 | No property grid | Built for the Config pane (display), editing still to do |
 | L8 | Menus can't be Qt-drawn popup windows | Drawn in-window, pixel-matched |

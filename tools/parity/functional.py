@@ -383,6 +383,24 @@ def vnc_saved(t):
     return 'the saved VNC password answers the handshake with no prompt: ' + state
 
 
+def server_cursors(t):
+    # DesktopView shows the server's cursor over the presented desktop and the local arrow
+    # elsewhere (refreshRemoteCursor), for both protocols.
+    details = []
+    for name, protocol, timeout in (('vnc-saved', 'vnc', 20), ('rdp-saved', 'rdp', 40)):
+        if protocol == 'vnc':
+            fresh_vnc()
+        t.c.send(f'connect {name}')
+        t.until('desktop frames', lambda r: r.startswith(f'{protocol} connected') and int(r.split()[3]) > 0, 'session-state', timeout=timeout)
+        # TigerVNC sends an empty cursor until the pointer moves, then the desktop's own.
+        over = t.until('the server cursor shown over the desktop', lambda r: r.startswith('bitmap') and ' shown ' in r, 'hover desktop', timeout=20)
+        out = t.ask('hover outside')
+        assert out.endswith(' local'), f'{protocol}: the local cursor is not restored outside the desktop: {out}'
+        details.append(f'{protocol} {over}')
+        t.ask('disconnect')
+    return '; '.join(details)
+
+
 def rdp_saved(t):
     t.c.send('connect rdp-saved')
     no_prompt(t)
@@ -429,7 +447,8 @@ def review_passwords(t):
 
 
 TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
-         rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords]
+         rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords,
+         server_cursors]
 
 
 def main():

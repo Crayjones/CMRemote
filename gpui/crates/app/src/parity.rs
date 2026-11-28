@@ -376,6 +376,28 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 None => "error no-desktop".into(),
             }
         }
+        // The remote cursor and whether the desktop view shows it (L5).
+        "remote-cursor" => match active_desktop(shell, cx) {
+            Some(view) => format!("ok {}", view.read(cx).cursor_state()),
+            None => "error no-desktop".into(),
+        },
+        // Moves the pointer over the presented desktop's centre or outside the session.
+        "hover" if words.len() == 2 => {
+            let Some(view) = active_desktop(shell, cx) else { return "error no-desktop".into() };
+            let position = match words[1] {
+                "desktop" => match view.read(cx).desktop_center() {
+                    Some(point) => point,
+                    None => return "error no-frame".into(),
+                },
+                "outside" => point(px(5.), px(5.)),
+                _ => return "error hover".into(),
+            };
+            let event = PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() });
+            let _ = window.update(cx, |_, window, cx| {
+                window.dispatch_event(event, cx);
+            });
+            format!("ok {}", view.read(cx).cursor_state())
+        }
         // A digest of the desktop framebuffer, to observe remote changes.
         "frame-hash" => {
             let shell = shell.read(cx);
@@ -463,4 +485,12 @@ fn prompts(shell: &Entity<Shell>, cx: &App) -> Vec<(AnyWindowHandle, Entity<crat
     let mut out: Vec<_> = shell.read(cx).vnc_prompt().into_iter().collect();
     out.extend(crate::credentials::current(cx));
     out
+}
+
+fn active_desktop(shell: &Entity<Shell>, cx: &App) -> Option<Entity<cmremote_remote_view::RemoteDesktopView>> {
+    let shell = shell.read(cx);
+    match shell.active_session.and_then(|i| shell.sessions.get(i)).map(|t| &t.view) {
+        Some(crate::sessions::View::Desktop(view)) => Some(view.clone()),
+        _ => None,
+    }
 }
