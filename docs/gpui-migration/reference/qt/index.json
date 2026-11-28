@@ -1,0 +1,461 @@
+{
+ "dialog-options-dark": {
+  "app": "qt",
+  "description": "Settings dialog, dark",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-options-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionOptions"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T00:33:55",
+  "windows": [
+   {
+    "h": 738,
+    "layer": 0,
+    "w": 831,
+    "x": 439,
+    "y": 253
+   }
+  ]
+ },
+ "dialog-options-light": {
+  "app": "qt",
+  "description": "Settings dialog, Appearance page",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-options-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionOptions"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:42",
+  "windows": [
+   {
+    "h": 738,
+    "layer": 0,
+    "w": 831,
+    "x": 439,
+    "y": 253
+   }
+  ]
+ },
+ "main-default-dark": {
+  "app": "qt",
+  "description": "Startup layout, dark theme",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-default-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [],
+  "theme": "dark",
+  "time": "2026-11-28T00:33:44",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-default-light": {
+  "app": "qt",
+  "description": "Startup layout, root selected, default size",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-default-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [],
+  "theme": "light",
+  "time": "2026-11-28T00:33:17",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-folder-expanded-dark": {
+  "app": "qt",
+  "description": "rdp-01 selected, dark",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-folder-expanded-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select rdp-01"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T00:33:47",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-folder-expanded-light": {
+  "app": "qt",
+  "description": "Production expanded, rdp-01 selected (connection Config)",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-folder-expanded-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select rdp-01"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:19",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-folder-selected-light": {
+  "app": "qt",
+  "description": "Folder selected",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-folder-selected-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select Production"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:22",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-large-light": {
+  "app": "qt",
+  "description": "Large window",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-large-light",
+  "size": [
+   1600,
+   1000
+  ],
+  "steps": [
+   "select rdp-01"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:34",
+  "windows": [
+   {
+    "h": 1000,
+    "layer": 0,
+    "w": 1600,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-notifications-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Notifications pane shown, dark",
+  "masks": [
+   [
+    0,
+    500,
+    300,
+    103
+   ],
+   [
+    294,
+    505,
+    835,
+    22
+   ]
+  ],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-notifications-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionViewNotifications"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T00:34:37",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-notifications-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Notifications pane shown",
+  "masks": [
+   [
+    0,
+    500,
+    300,
+    103
+   ],
+   [
+    294,
+    505,
+    835,
+    22
+   ]
+  ],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-notifications-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionViewNotifications"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:34:35",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-small-light": {
+  "app": "qt",
+  "description": "Minimum window size",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-small-light",
+  "size": [
+   640,
+   480
+  ],
+  "steps": [],
+  "theme": "light",
+  "time": "2026-11-28T00:33:31",
+  "windows": [
+   {
+    "h": 480,
+    "layer": 0,
+    "w": 640,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-ssh-selected-light": {
+  "app": "qt",
+  "description": "SSH connection Config fields",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-ssh-selected-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select ssh-gateway"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:24",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-vnc-selected-light": {
+  "app": "qt",
+  "description": "VNC connection Config fields",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-vnc-selected-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select kiosk"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:27",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "menu-tree-connection-dark": {
+  "app": "qt",
+  "description": "Connection context menu, dark",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-tree-connection-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "menu tree rdp-01"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T00:33:52",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   },
+   {
+    "h": 370,
+    "layer": 101,
+    "w": 242,
+    "x": 427,
+    "y": 381
+   }
+  ]
+ },
+ "menu-tree-connection-light": {
+  "app": "qt",
+  "description": "Connection context menu",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-tree-connection-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "menu tree rdp-01"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:36",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   },
+   {
+    "h": 370,
+    "layer": 101,
+    "w": 242,
+    "x": 427,
+    "y": 381
+   }
+  ]
+ },
+ "menu-tree-root-light": {
+  "app": "qt",
+  "description": "File root context menu",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-tree-root-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "menu tree Connections \u2014 confCons.xml"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:39",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   },
+   {
+    "h": 468,
+    "layer": 101,
+    "w": 270,
+    "x": 411,
+    "y": 343
+   }
+  ]
+ }
+}

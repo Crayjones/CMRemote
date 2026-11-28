@@ -1,0 +1,159 @@
+{
+ "_about": "Deterministic UI states captured from both implementations by tools/parity/capture.py. Steps use the shared control protocol (see tools/parity/qt-driver/parity_driver.cpp). Windows are captured inactive (background) so both apps show the same unfocused chrome. Every scenario launches fresh. 'capture' is main (default), popups (main window plus its popups composed at screen positions) or dialog (the dialog window alone). 'masks' are [x,y,w,h] point rects excluded from comparison (wall-clock text).",
+ "scenarios": [
+  {
+   "name": "main-default-light",
+   "description": "Startup layout, root selected, default size",
+   "steps": []
+  },
+  {
+   "name": "main-folder-expanded-light",
+   "description": "Production expanded, rdp-01 selected (connection Config)",
+   "steps": [
+    "select rdp-01"
+   ]
+  },
+  {
+   "name": "main-folder-selected-light",
+   "description": "Folder selected",
+   "steps": [
+    "select Production"
+   ]
+  },
+  {
+   "name": "main-ssh-selected-light",
+   "description": "SSH connection Config fields",
+   "steps": [
+    "select ssh-gateway"
+   ]
+  },
+  {
+   "name": "main-vnc-selected-light",
+   "description": "VNC connection Config fields",
+   "steps": [
+    "select kiosk"
+   ]
+  },
+  {
+   "name": "main-notifications-light",
+   "description": "Notifications pane shown",
+   "steps": [
+    "action actionViewNotifications"
+   ],
+   "masks": [
+    [
+     0,
+     500,
+     300,
+     103
+    ],
+    [
+     294,
+     505,
+     835,
+     22
+    ]
+   ]
+  },
+  {
+   "name": "main-small-light",
+   "description": "Minimum window size",
+   "size": [
+    640,
+    480
+   ],
+   "steps": []
+  },
+  {
+   "name": "main-large-light",
+   "description": "Large window",
+   "size": [
+    1600,
+    1000
+   ],
+   "steps": [
+    "select rdp-01"
+   ]
+  },
+  {
+   "name": "menu-tree-connection-light",
+   "description": "Connection context menu",
+   "popups": true,
+   "steps": [
+    "menu tree rdp-01"
+   ]
+  },
+  {
+   "name": "menu-tree-root-light",
+   "description": "File root context menu",
+   "popups": true,
+   "steps": [
+    "menu tree Connections — confCons.xml"
+   ]
+  },
+  {
+   "name": "dialog-options-light",
+   "description": "Settings dialog, Appearance page",
+   "steps": [
+    "action actionOptions"
+   ],
+   "settle": 1.0,
+   "capture": "dialog"
+  },
+  {
+   "name": "main-default-dark",
+   "theme": "dark",
+   "description": "Startup layout, dark theme",
+   "steps": []
+  },
+  {
+   "name": "main-folder-expanded-dark",
+   "theme": "dark",
+   "description": "rdp-01 selected, dark",
+   "steps": [
+    "select rdp-01"
+   ]
+  },
+  {
+   "name": "main-notifications-dark",
+   "theme": "dark",
+   "description": "Notifications pane shown, dark",
+   "steps": [
+    "action actionViewNotifications"
+   ],
+   "masks": [
+    [
+     0,
+     500,
+     300,
+     103
+    ],
+    [
+     294,
+     505,
+     835,
+     22
+    ]
+   ]
+  },
+  {
+   "name": "menu-tree-connection-dark",
+   "theme": "dark",
+   "description": "Connection context menu, dark",
+   "popups": true,
+   "steps": [
+    "menu tree rdp-01"
+   ]
+  },
+  {
+   "name": "dialog-options-dark",
+   "theme": "dark",
+   "description": "Settings dialog, dark",
+   "steps": [
+    "action actionOptions"
+   ],
+   "settle": 1.0,
+   "capture": "dialog"
+  }
+ ]
+}
