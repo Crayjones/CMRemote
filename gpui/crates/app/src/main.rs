@@ -1,7 +1,9 @@
 mod config;
+mod credentials;
 mod document;
 mod fusion;
 mod icons;
+mod lineedit;
 mod menu;
 mod notifications;
 mod options;
@@ -112,7 +114,6 @@ fn main() {
     });
     let _ = std::fs::create_dir_all(&data);
     let control = option(&args, "--control");
-    let rdp = args.iter().any(|a| a == "--rdp");
     // Benchmarks: show the parity window (still unfocused) so it renders as the Qt window does.
     let show = parity && args.iter().any(|a| a == "--show");
     let preferences = Preferences::load(&data);
@@ -121,6 +122,7 @@ fn main() {
 
     gpui_kit::application().with_assets(cmremote_assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
+        lineedit::bind_keys(cx);
         let dark = match theme.as_str() {
             "dark" => true,
             "light" => false,
@@ -151,12 +153,9 @@ fn main() {
         let (handle, shell) = gpui_kit::open_window(options, cx, move |_, cx| cx.new(|_| shell::Shell::new(&data, &preferences, parity)))
             .expect("failed to open window");
         if let Some(control) = control.clone() {
-            // The reference driver is built without RM_WITH_RDP (connectableProfiles skips
-            // RDP), so visual parity runs match it; functional runs pass --rdp.
-            shell.update(cx, |shell, _| {
-                shell.rdp = rdp;
-                shell.shown = show;
-            });
+            // The Qt reference driver links rm_frontend with RM_WITH_RDP, so RDP stays
+            // connectable here as well (the default); `--rdp` is accepted and ignored.
+            shell.update(cx, |shell, _| shell.shown = show);
             parity::serve(control, handle, shell, cx);
         }
     });

@@ -3,6 +3,11 @@
 Branch `t3/audit-qt-gpui-migration`, which is not merged. The Qt implementation is unchanged except
 for the opt-in parity driver (`RM_PARITY_DRIVER`, off by default). It remains the reference.
 
+> **Update after this report.** The RDP and SSH credentials prompts are now ported and
+> pixel-matched (5 new references; the gate passes 24/24). All RDP and SSH tests log in through
+> them, and a 12th test covers folder Connect. Details: `06-functional.md`, "Credentials prompts".
+> The figures below are as of the report.
+
 ## Summary
 
 GPUI can reproduce the Qt app's look to within a few antialiasing levels. It also runs the same
@@ -66,7 +71,8 @@ Parity matrix (`06-functional.md`), 60 features:
 but not covered by a test. One SSH row (the host-key dialog) is not applicable to sessions.
 
 Missing work that matters most:
-- credential prompts and saved-password decryption;
+- credential prompts (RDP and SSH since ported; VNC's handshake prompt remains) and saved-password
+  decryption;
 - clipboard;
 - RDP dynamic resize, server cursors, H.264 and the security, gateway and redirection settings;
 - VeNCrypt;

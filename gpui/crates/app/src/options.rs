@@ -155,16 +155,25 @@ fn list_text(text: &'static str, color: Rgba) -> Div {
     at(3., top, 142., LINE).child(qtext::sized(text, color, Weight::Regular, Align::Left, false, LIST_FONT).size_full())
 }
 
-fn at(x: f32, y: f32, w: f32, h: f32) -> Div {
+pub(crate) fn at(x: f32, y: f32, w: f32, h: f32) -> Div {
     div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h))
 }
 
-fn line(text: impl Into<SharedString>, color: Rgba, align: Align) -> Canvas<()> {
+pub(crate) fn line(text: impl Into<SharedString>, color: Rgba, align: Align) -> Canvas<()> {
     qtext::text(text, color, Weight::Regular, align, false)
 }
 
+/// An 80 × 24 QPushButton (QDialogButtonBox's size), drawn by Fusion.
+pub(crate) fn push_button(id: &'static str, x: f32, y: f32, text: &str, default: bool, enabled: bool, p: &Palette) -> Stateful<Div> {
+    let color = if enabled { p.button_text } else { p.disabled_text };
+    at(x, y, 80., 24.)
+        .id(id)
+        .child(fusion::push_button_panel(p, 80., 24., default, enabled))
+        .child(at(0., 0., 80., 24.).child(line(text.to_string(), color, Align::Center).size_full()))
+}
+
 /// A QLabel: one line, or wrapped (wordWrap) at the label's width.
-fn label(x: f32, y: f32, w: f32, h: f32, text: &str, p: &Palette, wrap: bool) -> Div {
+pub(crate) fn label(x: f32, y: f32, w: f32, h: f32, text: &str, p: &Palette, wrap: bool) -> Div {
     let body = if wrap {
         qtext::label_paragraph(text.to_string(), p.window_text, Weight::Regular, Align::Left).size_full()
     } else {
@@ -188,11 +197,7 @@ impl OptionsDialog {
     }
 
     fn button(&self, id: &'static str, x: f32, y: f32, text: &str, default: bool, enabled: bool, p: &Palette) -> Stateful<Div> {
-        let color = if enabled { p.button_text } else { p.disabled_text };
-        at(x, y, 80., 24.)
-            .id(id)
-            .child(fusion::push_button_panel(p, 80., 24., default, enabled))
-            .child(at(0., 0., 80., 24.).child(line(text.to_string(), color, Align::Center).size_full()))
+        push_button(id, x, y, text, default, enabled, p)
     }
 
     /// A QListWidget: PE_Frame around a base-colored viewport.
@@ -202,13 +207,14 @@ impl OptionsDialog {
 
     fn appearance(&self, p: &Palette, dark: bool, scale: f32, cx: &mut Context<Self>) -> Div {
         // The theme QComboBox: theme.qss field (base, 1 px mid border, padding 2) with
-        // QWindowsStyle's drop-down bevel; the label starts after border + padding.
+        // QWindowsStyle's drop-down bevel; the label starts 3 px inside the frame
+        // (measured against the reference: border + padding, less one).
         let combo = at(224., 20., 107., 24.)
             .id("theme")
             .bg(p.base)
             .border_1()
             .border_color(p.mid)
-            .child(at(3., 0., 105. - 3. - 16., 22.).child(line(self.theme_text(), p.text, Align::Left).size_full()))
+            .child(at(2., 0., 105. - 2. - 16., 22.).child(line(self.theme_text(), p.text, Align::Left).size_full()))
             .child(fusion::qss_combo_drop_down(p.base, (105. - 16., 0., 16., 22.), scale))
             .child(at(105. - 16., 0., 16., 22.).child(fusion::arrow(Arrow::Down, fusion::arrow_color(p)).size_full()))
             .on_click(cx.listener(|this, _, _, cx| {

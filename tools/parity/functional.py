@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Functional parity tests of the GPUI app against the repository's protocol
 fixtures (Phase 6). The real app is driven through the parity control socket,
-exactly as a user would use it: credentials are supplied the way the
-credentials prompt would supply them, connections open from the tree, input
-goes through the session, and every check observes the remote side.
+exactly as a user would use it: connections open from the tree, RDP and SSH
+credentials are entered in the credentials prompt and confirmed with OK, input
+goes through the session, and every check observes the remote side. (VNC asks
+during the handshake in Qt; that prompt is not ported yet, so VNC passwords are
+still supplied with the `credentials` command.)
 
   .dev/parity-venv/bin/python tools/parity/functional.py [--only NAME]
 
@@ -50,11 +52,17 @@ def connection_file():
         ('14', 'ssh-key-fixture', 'SSH2', '32222', 'sshfixture', f' RmSshAuth="private_key" RmSshKeyPath="{KEY}"'),
         ('15', 'ssh-closed-port', 'SSH2', '1', 'sshfixture', ''),
     ]
+    folder = ('<Node xmlns="" Id="00000000-0000-4000-8000-000000000020" Type="Container" Name="folder-fixture" Expanded="true" '
+              'Protocol="SSH2" Port="32222" Hostname="127.0.0.1" Username="sshfixture" Domain="" Descr="" Icon="" Password="" InheritPassword="false">'
+              + ''.join(f'<Node xmlns="" Id="00000000-0000-4000-8000-0000000000{i}" Type="Connection" Name="{name}" Protocol="SSH2" '
+                        f'Hostname="127.0.0.1" Port="32222" Username="sshfixture" Domain="" Descr="" Icon="" Password="" InheritPassword="false" '
+                        f'RmSshAuth="private_key" RmSshKeyPath="{KEY}"/>' for i, name in (('21', 'folder-key-a'), ('22', 'folder-key-b')))
+              + '</Node>')
     body = ''.join(
         f'<Node xmlns="" Id="00000000-0000-4000-8000-0000000000{i}" Type="Connection" Name="{name}" Protocol="{protocol}" '
         f'Hostname="127.0.0.1" Port="{port}" Username="{user}" Domain="" Descr="" Icon="" Password="" InheritPassword="false"{extra}/>'
         for i, name, protocol, port, user, extra in nodes)
-    return header + body + '</Connections>'
+    return header + body + folder + '</Connections>'
 
 
 def reset():
@@ -76,7 +84,7 @@ def launch():
     time.sleep(0.5)
     if os.path.exists(SOCKET):
         os.unlink(SOCKET)
-    subprocess.run(['open', '-g', '-n', '-a', str(spec['bundle']), '--args', '--parity', '--rdp', '--data', str(DATA), '--control', SOCKET,
+    subprocess.run(['open', '-g', '-n', '-a', str(spec['bundle']), '--args', '--parity', '--data', str(DATA), '--control', SOCKET,
                     '--theme', 'light'], check=True)
     control = capture.Control(SOCKET)
     control.connect()
@@ -109,6 +117,16 @@ class Check:
             time.sleep(0.2)
         raise AssertionError(f'{what}: timed out, last reply {last!r}')
 
+    def connect(self, name, secret=None):
+        """Connect from the tree and answer the credentials prompt: type the secret
+        (read by the app from a file, never sent) or keep the prompt's fields, then OK."""
+        self.c.send(f'connect {name}')
+        self.accept(secret)
+
+    def accept(self, secret=None):
+        line = f'dialog-password {secret}' if secret else 'dialog-accept'
+        self.until('credentials prompt', lambda r: not r.startswith('ERR'), line, timeout=5)
+
     def screen(self):
         return self.ask('session-text').split('\x1f')
 
@@ -125,8 +143,7 @@ def rdp_input():
 # ---- Tests -----------------------------------------------------------------------
 
 def ssh_password(t):
-    t.c.send(f'credentials ssh-fixture {SECRET}')
-    t.c.send('connect ssh-fixture')
+    t.connect('ssh-fixture', SECRET)
     # SessionPane accepts the server key without prompting or saving trust.
     t.until('shell prompt', lambda r: 'owned-ssh>' in r, 'session-text')
     t.c.send('type echo parity-$((6*7))\\n')
@@ -137,7 +154,7 @@ def ssh_password(t):
 
 
 def ssh_key(t):
-    t.c.send('connect ssh-key-fixture')
+    t.connect('ssh-key-fixture')
     t.until('shell prompt', lambda r: 'owned-ssh>' in r, 'session-text')
     t.c.send('type whoami\\n')
     t.until('whoami', lambda r: any(line.strip() == 'sshfixture' for line in r.split('\x1f')), 'session-text')
@@ -145,7 +162,7 @@ def ssh_key(t):
 
 
 def ssh_resize(t):
-    t.c.send('connect ssh-key-fixture')
+    t.connect('ssh-key-fixture')
     t.until('shell prompt', lambda r: 'owned-ssh>' in r, 'session-text')
     before = t.ask('session-state').split()[2]
     t.c.send('size 1600 1000')
@@ -158,15 +175,13 @@ def ssh_resize(t):
 
 
 def ssh_wrong_password(t):
-    t.c.send(f'credentials ssh-fixture {WRONG}')
-    t.c.send('connect ssh-fixture')
+    t.connect('ssh-fixture', WRONG)
     state = t.until('rejection', lambda r: 'failed' in r, 'session-state')
     return 'wrong password ends the session as failed: ' + state
 
 
 def ssh_unreachable(t):
-    t.c.send(f'credentials ssh-closed-port {SECRET}')
-    t.c.send('connect ssh-closed-port')
+    t.connect('ssh-closed-port', SECRET)
     state = t.until('failure', lambda r: 'failed' in r, 'session-state')
     return 'closed port fails cleanly: ' + state
 
@@ -199,8 +214,7 @@ def vnc_wrong_password(t):
 
 def rdp(t):
     rdp_input()
-    t.c.send(f'credentials rdp-fixture {SECRET}')
-    t.c.send('connect rdp-fixture')
+    t.connect('rdp-fixture', SECRET)
     state = t.until('desktop frames', lambda r: r.startswith('rdp connected') and int(r.split()[3]) > 0, 'session-state', timeout=40)
     time.sleep(2)
     t.c.send('type parity')
@@ -226,8 +240,7 @@ def rdp_wrong_password(t):
     # xrdp accepts the connection and shows its own login screen when NLA is not
     # used, so a wrong password must not reach the user's session: no input arrives.
     rdp_input()
-    t.c.send(f'credentials rdp-fixture {WRONG}')
-    t.c.send('connect rdp-fixture')
+    t.connect('rdp-fixture', WRONG)
     state = t.until('a result', lambda r: 'failed' in r or 'disconnected' in r or (r.startswith('rdp connected') and int(r.split()[3]) > 0),
                     'session-state', timeout=40)
     if 'connected' in state:
@@ -240,10 +253,11 @@ def rdp_wrong_password(t):
 
 
 def tabs(t):
-    t.c.send(f'credentials ssh-fixture {SECRET}')
+    t.connect('ssh-key-fixture')
+    t.connect('ssh-fixture', SECRET)
+    # An open profile shows its tab again, without a prompt.
     t.c.send('connect ssh-key-fixture')
-    t.c.send('connect ssh-fixture')
-    t.c.send('connect ssh-key-fixture')
+    assert t.ask('dialog-accept').startswith('ERR'), 'connecting an open profile prompted again'
     count = t.ask('sessions').split()
     assert count[0] == '2' and count[1] == '0', f'expected 2 tabs with the first open again, got {count}'
     t.c.send('disconnect')
@@ -262,6 +276,7 @@ def tree_menu(t):
     assert not disconnect_enabled(), 'Disconnect is enabled with no session'
     t.c.send('menu tree ssh-key-fixture')
     t.c.send('menu-pick actionTreeConnect')
+    t.accept()
     t.until('connected from the menu', lambda r: r.startswith('ssh connected'), 'session-state')
     assert disconnect_enabled(), 'Disconnect is disabled with an open session'
     t.c.send('menu tree ssh-key-fixture')
@@ -270,7 +285,23 @@ def tree_menu(t):
     return 'context menu Connect opens the session; Disconnect enables with it and closes the tab'
 
 
-TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, rdp, rdp_wrong_password, tabs, tree_menu]
+def folder_connect(t):
+    # MainWindow::continueFolderConnect: one prompt at a time; the next opens after the last is answered.
+    t.c.send('menu tree folder-fixture')
+    t.c.send('menu-pick actionTreeConnect')
+    dialogs = lambda: [w for w in t.ask('windows').split(';') if not w.startswith('MainWindow|')]
+    assert len(dialogs()) == 1 and t.ask('sessions').split()[0] == '0', 'the first prompt did not open alone'
+    t.accept()
+    t.until('the second prompt after the first session', lambda r: r.split()[0] == '1' and len(dialogs()) == 1, 'sessions', timeout=5)
+    t.accept()
+    t.until('both sessions', lambda r: r.split()[0] == '2' and not dialogs(), 'sessions', timeout=5)
+    for _ in range(2):
+        t.until('shell prompt', lambda r: 'owned-ssh>' in r, 'session-text')
+        t.c.send('disconnect')
+    return 'folder Connect prompts for each connection in turn and opens both sessions'
+
+
+TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, rdp, rdp_wrong_password, tabs, tree_menu, folder_connect]
 
 
 def main():

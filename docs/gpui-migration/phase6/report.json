@@ -7,22 +7,22 @@
  "ssh_key": {
   "pass": true,
   "detail": "ed25519 key login",
-  "seconds": 0.44
+  "seconds": 0.45
  },
  "ssh_resize": {
   "pass": true,
   "detail": "window resize 124x39 -> 189x67; the remote pty reports 67 189",
-  "seconds": 0.48
+  "seconds": 0.51
  },
  "ssh_wrong_password": {
   "pass": true,
   "detail": "wrong password ends the session as failed: ssh failed 124x39 6",
-  "seconds": 0.22
+  "seconds": 0.24
  },
  "ssh_unreachable": {
   "pass": true,
   "detail": "closed port fails cleanly: ssh failed 124x39 6",
-  "seconds": 0.22
+  "seconds": 0.02
  },
  "vnc": {
   "pass": true,
@@ -37,21 +37,26 @@
  "rdp": {
   "pass": true,
   "detail": "NLA login, 1024x768 desktop; typed keys and a click arrived in the remote app",
-  "seconds": 2.74
+  "seconds": 2.67
  },
  "rdp_wrong_password": {
   "pass": true,
   "detail": "wrong password: xrdp shows its login screen; the user session receives nothing",
-  "seconds": 6.07
+  "seconds": 6.86
  },
  "tabs": {
   "pass": true,
   "detail": "connecting an open profile shows its tab; disconnect closes tabs",
-  "seconds": 0.01
+  "seconds": 0.05
  },
  "tree_menu": {
   "pass": true,
   "detail": "context menu Connect opens the session; Disconnect enables with it and closes the tab",
-  "seconds": 0.22
+  "seconds": 0.23
+ },
+ "folder_connect": {
+  "pass": true,
+  "detail": "folder Connect prompts for each connection in turn and opens both sessions",
+  "seconds": 0.27
  }
 }

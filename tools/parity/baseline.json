@@ -1,13 +1,38 @@
 {
+ "dialog-credentials-rdp-dark": {
+  "exact": 0.982609,
+  "near": 0.999275,
+  "ssim": 0.999768
+ },
+ "dialog-credentials-rdp-light": {
+  "exact": 0.985957,
+  "near": 0.999399,
+  "ssim": 0.999789
+ },
+ "dialog-credentials-ssh-dark": {
+  "exact": 0.983299,
+  "near": 0.999757,
+  "ssim": 0.999945
+ },
+ "dialog-credentials-ssh-key-light": {
+  "exact": 0.99044,
+  "near": 0.99987,
+  "ssim": 0.999976
+ },
+ "dialog-credentials-ssh-light": {
+  "exact": 0.98979,
+  "near": 0.999853,
+  "ssim": 0.999973
+ },
  "dialog-options-dark": {
-  "exact": 0.998085,
-  "near": 0.999687,
-  "ssim": 0.99952
+  "exact": 0.99833,
+  "near": 0.999946,
+  "ssim": 0.999988
  },
  "dialog-options-light": {
-  "exact": 0.998336,
-  "near": 0.999367,
-  "ssim": 0.999353
+  "exact": 0.998639,
+  "near": 0.999658,
+  "ssim": 0.999942
  },
  "dialog-options-panels-light": {
   "exact": 0.998724,

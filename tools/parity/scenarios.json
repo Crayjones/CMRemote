@@ -189,6 +189,66 @@
    "settle": 1.0,
    "capture": "grab",
    "grab": "OptionsDialog"
+  },
+  {
+   "name": "dialog-credentials-rdp-light",
+   "description": "RDP credentials prompt for a saved connection (username prefilled)",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect rdp-desktop"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
+   "name": "dialog-credentials-ssh-light",
+   "description": "SSH credentials prompt, password method",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect ssh-shell"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "SshCredentialsDialog"
+  },
+  {
+   "name": "dialog-credentials-rdp-dark",
+   "description": "RDP credentials prompt for a saved connection (username prefilled)",
+   "theme": "dark",
+   "fixture": "sessions",
+   "steps": [
+    "connect rdp-desktop"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
+   "name": "dialog-credentials-ssh-dark",
+   "description": "SSH credentials prompt, password method",
+   "theme": "dark",
+   "fixture": "sessions",
+   "steps": [
+    "connect ssh-shell"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "SshCredentialsDialog"
+  },
+  {
+   "name": "dialog-credentials-ssh-key-light",
+   "description": "SSH credentials prompt, private-key method (key file and passphrase)",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect ssh-key"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "SshCredentialsDialog"
   }
  ]
 }

@@ -86,13 +86,14 @@ class Control:
         return reply[3:]
 
 
-def reset_data(theme):
+def reset_data(theme, fixture=None):
     if DATA.exists():
         shutil.rmtree(DATA)
     DATA.mkdir(parents=True)
     DATA.chmod(0o700)
     target = DATA / 'confCons.xml'
-    shutil.copyfile(FIXTURE, target)
+    # Scenarios may name another fixture file (tools/parity/fixtures/NAME.xml).
+    shutil.copyfile(FIXTURE.with_name(f'{fixture}.xml') if fixture else FIXTURE, target)
     target.chmod(0o600)
     # openh264=false keeps parity runs offline (no first-launch codec download).
     preferences = {'version': 1, 'categorized': True, 'property_help': True, 'quick_connect': True,
@@ -101,13 +102,13 @@ def reset_data(theme):
     (DATA / 'preferences.json').chmod(0o600)
 
 
-def launch(app, theme):
+def launch(app, theme, fixture=None):
     spec = APPS[app]
     if not spec['bundle'].exists():
         raise SystemExit(f'{spec["bundle"]} is missing; build it first (see docs/gpui-migration/02-reference.md)')
     subprocess.run(['pkill', '-f', spec['process']], check=False)
     time.sleep(0.5)
-    reset_data(theme)
+    reset_data(theme, fixture)
     control = f'/tmp/cmremote-parity-{app}.sock'
     if os.path.exists(control):
         os.unlink(control)
@@ -204,7 +205,7 @@ def main():
             if session:
                 try: session['control'].send('quit')
                 except Exception: pass
-            pid, control = launch(args.app, theme)
+            pid, control = launch(args.app, theme, scenario.get('fixture'))
             session = {'pid': pid, 'control': control, 'theme': theme}
         control = session['control']
         size = scenario.get('size', [1129, 603])

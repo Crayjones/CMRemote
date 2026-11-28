@@ -278,7 +278,7 @@ pub fn sized(content: impl Into<SharedString>, color: impl Into<Hsla>, weight: W
     )
 }
 
-fn paint_line(window: &mut Window, shaped: &Shaped, origin: Point<Pixels>, weight: Weight, size: f32, color: Hsla) {
+pub fn paint_line(window: &mut Window, shaped: &Shaped, origin: Point<Pixels>, weight: Weight, size: f32, color: Hsla) {
     let font = font(cmremote_theme::font::FAMILY);
     let font = Font {
         weight: if weight == Weight::Bold { FontWeight::BOLD } else { FontWeight::NORMAL },

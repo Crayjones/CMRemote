@@ -22,11 +22,14 @@ python3 tools/parity/fixtures.py down
 
 ## Harness
 
-`tools/parity/functional.py` launches the release-identical debug bundle with `--parity --rdp`.
+`tools/parity/functional.py` launches the release-identical debug bundle with `--parity`.
 It runs against a separate data directory (`/Users/Shared/cmremote-parity/functional`) and a
 generated `confCons.xml`. It drives the app over the parity socket the same way a user would:
-- it supplies credentials as the credentials prompt would;
 - it connects from the tree;
+- it enters RDP and SSH credentials in the credentials prompt and presses OK (`dialog-password`
+  reads the secret from a file inside the app; `dialog-accept` keeps the prompt's fields). VNC
+  passwords still come from the `credentials` command, because Qt's in-handshake VNC prompt is not
+  ported;
 - it types and clicks through the session's own input path.
 
 Each check observes the remote side, not the client's own state:
@@ -40,7 +43,7 @@ command line.
 
 ## Results (macOS 27, Apple silicon)
 
-11 of 11 pass. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
+12 of 12 pass. RDP and SSH logins go through the credentials prompt. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
 scratch. The full report is in `phase6/report.json`.
 
 | Test | Result |
@@ -56,6 +59,7 @@ scratch. The full report is in `phase6/report.json`.
 | `rdp_wrong_password` | xrdp shows its own login screen, and the user session receives nothing. |
 | `tabs` | Connecting an open profile focuses its tab. Disconnect closes the tabs. |
 | `tree_menu` | Disconnect is disabled with no session. Context menu → Connect opens the session, after which Disconnect is enabled, and Disconnect closes the tab. |
+| `folder_connect` | Connect on a folder of two SSH connections opens one prompt, then the second only after the first session opens, as `continueFolderConnect` does. Both sessions reach the shell. |
 
 Screenshots (offscreen captures of the real window): `phase6/ssh-session.png`,
 `phase6/rdp-session.png`, `phase6/vnc-session.png`.
@@ -72,14 +76,15 @@ Status values:
 
 | Feature | Status | Notes |
 |---|---|---|
-| Connect from the tree (double-click, context menu Connect, folder Connect) | Verified | `tree_menu` picks Connect from the real popup. Double-click takes the same `connect_profile` path. A folder connects every connectable member at once. Qt sequences them through its credential prompts, which are not ported. |
+| Connect from the tree (double-click, context menu Connect, folder Connect) | Verified | `tree_menu` picks Connect from the real popup. Double-click takes the same `connect_profile` path. `folder_connect`: a folder connects its members one prompt at a time and skips open ones, as Qt does. |
 | Tree Disconnect (enabled only with a session in scope; closes the tabs) | Verified | `tree_menu` |
 | Other tree menu commands (Duplicate, Rename, Delete, Import, Export, Sort, Move, file commands) | Missing | The popup is pixel-matched (Phase 4b), but picking these items only closes it. |
 | Focus an existing session for the same profile | Verified | `tabs` |
 | Close tab disconnects | Verified | `tabs` |
 | Session message surface (connecting, failed) | Partial | Text and colors follow `#sessionMessage` (`#dddddd` on `#191919`). There is no Qt reference capture for session states yet. |
-| Credentials prompt (RDP, SSH and VNC dialogs) | Missing | Credentials come from the profile or the parity driver. A profile without a password reports an error instead of prompting. |
-| Save to Connections from the prompt | Missing | Depends on the prompt. |
+| Credentials prompt, RDP and SSH (`PromptCredentialProvider`, `SshCredentialsDialog`) | Verified | Every RDP and SSH connect asks first, as Qt does when no password is saved. Pixel-matched (5 references, see below). All RDP and SSH tests log in through it. |
+| VNC password prompt during the handshake (`VncCredentialsDialog`) | Missing | The shim has no blocking password callback yet; the parity driver supplies VNC passwords. |
+| Save to Connections from the prompt | Partial | Qt shows it only for Quick Connect sessions and hides it for saved profiles, as the port does. Quick Connect sessions are not ported, so the GPUI prompt never shows it. |
 | Reconnect, Connect with different credentials | Missing | |
 | Session tab context menu | Missing | Rename tab, Move to panel, Save as connection, Share clipboard, SmartSize and Capture mouse are not ported. |
 | Multiple session panels, drag tabs, tear out to a window | Missing | Needs the custom docking layer (audit finding 2). |
@@ -128,7 +133,7 @@ Status values:
 |---|---|---|
 | Password login | Verified | `ssh_password` |
 | Private key login (OpenSSH ed25519) | Verified | `ssh_key` |
-| Key passphrase | Partial | The transport accepts one, but there is no prompt to enter it. |
+| Key passphrase | Ported | The prompt's Passphrase field goes to the transport. Not tested: the fixture key has no passphrase. |
 | Server host key accepted without prompting or saving (`SessionPane`) | Verified | `ssh_password`: no prompt, and no `ssh-host-keys.json` afterwards. Qt behaves the same, as checked by the Qt driver during Phase 7. |
 | Host-key dialog (`SshHostKeyDialog`) | Not applicable to sessions | Qt uses it only for SCP transfer, which is not ported. |
 | Failure states (auth, unreachable) | Verified | `ssh_wrong_password`, `ssh_unreachable` |
@@ -152,7 +157,48 @@ Status values:
 | External tools, Check host status, import and export | Missing | |
 | Auto-update | Missing | |
 
-The Phase 5 visual gate still passes 19/19 with the session code in place.
+The Phase 5 visual gate still passes 19/19 with the session code in place (24/24 after the
+credentials prompts were added).
+
+## Credentials prompts (added after the final report)
+
+The RDP prompt (a plain `QDialog` from `PromptCredentialProvider`) and `SshCredentialsDialog`
+(password and private-key variants) are ported in `credentials.rs`, on a new line edit
+(`lineedit.rs`).
+
+| Qt behavior | Port |
+|---|---|
+| `dialog->open()`, window-modal, frameless, centered by `QDialog::adjustPosition` | A borderless window at the measured Qt offset. The main window ignores input while it is open. |
+| Fields prefilled from the profile; focus on the first empty field, otherwise the secret | Same |
+| Saved profiles (`methodEditable` false): method combo disabled, key path read-only, key picker hidden | Same. The key picker (`QFileDialog`) is therefore not ported. |
+| SSH checks on OK (username, key path, secret length) with the error label | Same messages |
+| Empty username after OK: "SSH requires a username." | Same notice |
+| Folder Connect waits for each prompt (`continueFolderConnect`) | Same queue; cancel continues with the next member |
+| Clipboard-sharing checkbox (RDP) | Shown; session clipboard is not ported, so it has no effect yet |
+
+The line edit follows `QLineEdit::paintEvent` with the QSS padding:
+- text in a line rectangle 2 px inside the padding, vertically centered in integer arithmetic;
+- clipping to the contents rectangle;
+- Qt's horizontal-scroll rules;
+- U+25CF password echo;
+- the placeholder at 50% text alpha, elided, half a pixel lower (QPainter's AlignVCenter);
+- a 1 px caret that inverts the base color, as Qt's `RasterOp_NotDestination` caret does over the
+  background.
+
+Editing supports typing, IME, selection by mouse and keyboard, Home/End, copy, cut and paste
+(paste stops at a line break; copy and cut are disabled in password fields), Tab order, Enter
+for OK and Escape for Cancel.
+
+| Scenario | exact | near | SSIM |
+|---|---|---|---|
+| dialog-credentials-rdp-light | 98.60% | 99.94% | 0.9998 |
+| dialog-credentials-rdp-dark | 98.26% | 99.93% | 0.9998 |
+| dialog-credentials-ssh-light | 98.98% | 99.99% | 1.0000 |
+| dialog-credentials-ssh-dark | 98.33% | 99.98% | 0.9999 |
+| dialog-credentials-ssh-key-light | 99.04% | 99.99% | 1.0000 |
+
+The remaining differences are text antialiasing (discrepancy 1). The combo text fix also moved the
+Settings theme combo's text by 1 px to Qt's position (dialog-options-light 99.83% → 99.86%).
 
 ## Discrepancies found and fixed during this phase
 

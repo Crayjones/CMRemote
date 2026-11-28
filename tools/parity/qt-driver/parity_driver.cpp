@@ -29,6 +29,7 @@
 //                                  "name|text|shortcut|flags|x,y,w,h" (flags: e enabled, s separator, m submenu, i icon)
 //   connect TEXT                   select that tree item and trigger actionTreeConnect
 //   dialog-password PATH           fill the visible credentials dialog's password from a file, press OK
+//   dialog-accept                  press OK on the visible credentials dialog as it is
 //   click OBJECTNAME               click the visible QPushButton with that objectName (e.g. sshTrustSave)
 //   session-text                   the first terminal's visible rows, joined by U+001F
 //   session-stats                  "terminal REVISION" or "desktop WxH FRAMES PRESENTED" for the first session view
@@ -212,6 +213,15 @@ int main(int argc, char** argv) {
                 if (!edit) continue;
                 QFile file(words[1]); if (!file.open(QIODevice::ReadOnly)) return "error secret";
                 edit->setText(QString::fromUtf8(file.readAll()).trimmed());
+                auto* box = dialog->findChild<QDialogButtonBox*>(); auto* ok = box ? box->button(QDialogButtonBox::Ok) : nullptr;
+                if (!ok) return "error no-ok";
+                QTimer::singleShot(0, ok, &QPushButton::click); return "ok";
+            }
+            return "error no-dialog";
+        }
+        if (command == "dialog-accept") {
+            for (auto* top : QApplication::topLevelWidgets()) {
+                auto* dialog = qobject_cast<QDialog*>(top); if (!dialog || !dialog->isVisible() || !dialog->findChild<QLineEdit*>()) continue;
                 auto* box = dialog->findChild<QDialogButtonBox*>(); auto* ok = box ? box->button(QDialogButtonBox::Ok) : nullptr;
                 if (!ok) return "error no-ok";
                 QTimer::singleShot(0, ok, &QPushButton::click); return "ok";

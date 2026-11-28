@@ -58,9 +58,16 @@ pub struct Shell {
     /// Open sessions in the session panel, and the open tab.
     pub sessions: Vec<crate::sessions::SessionTab>,
     pub active_session: Option<usize>,
-    /// Passwords the credentials prompt supplied, by profile id. The prompt
-    /// itself (CredentialsDialog) is not ported; the parity driver fills this.
+    /// VNC passwords by profile id. Qt asks for a VNC password during the handshake
+    /// (VncCredentialsDialog), which is not ported; the parity driver fills this.
     pub credentials: HashMap<String, String>,
+    /// The connection waiting on the credentials prompt (MainWindow::credentialAttempt_).
+    pending: Option<crate::sessions::Connect>,
+    /// MainWindow::folderConnect_: a folder's connections, connected one prompt at a time.
+    folder_connect: std::collections::VecDeque<String>,
+    credential_events: Option<Subscription>,
+    /// The main window's bounds at the last render, where prompts open as sheets.
+    window_bounds: Bounds<Pixels>,
 }
 
 /// One visible tree row.
@@ -170,6 +177,10 @@ impl Shell {
             sessions: Vec::new(),
             active_session: None,
             credentials: HashMap::new(),
+            pending: None,
+            folder_connect: Default::default(),
+            credential_events: None,
+            window_bounds: Bounds::default(),
         }
     }
 
@@ -303,24 +314,110 @@ impl Shell {
             "vnc" => 5900,
             _ => 22,
         }) as u16;
-        let key_path = if text("ssh_auth") == "private_key" { text("ssh_key_path") } else { String::new() };
-        let password = match self.credentials.get(id) {
-            Some(password) => password.clone(),
-            None if !key_path.is_empty() => String::new(),
-            // Saved passwords need the file's crypto (not ported); Qt prompts here.
-            None => return Err("Credentials are required. The credentials prompt is not ported yet.".into()),
-        };
+        let private_key = text("ssh_auth") == "private_key";
+        let key_path = if private_key { text("ssh_key_path") } else { String::new() };
         let connect = crate::sessions::Connect {
             profile: id.to_string(),
             name: profile.name.clone(),
-            protocol,
+            protocol: protocol.clone(),
             host: text("host"),
             port,
             username: text("username"),
             domain: text("domain"),
-            password,
-            key_path,
+            password: String::new(),
+            key_path: key_path.clone(),
         };
+        // RdpTarget::endpoint: host:port, IPv6 hosts in brackets.
+        let endpoint = format!("{}:{port}", if connect.host.contains(':') { format!("[{}]", connect.host) } else { connect.host.clone() });
+        let request = match protocol.as_str() {
+            "rdp" => crate::credentials::Request::Rdp { endpoint, username: connect.username.clone(), domain: connect.domain.clone() },
+            "ssh" => crate::credentials::Request::Ssh { endpoint, username: connect.username.clone(), private_key, key_path },
+            // VNC connects first and asks only if the server wants a password.
+            _ => {
+                let mut connect = connect;
+                connect.password = self.credentials.get(id).cloned().unwrap_or_default();
+                return self.open_session(connect, cx);
+            }
+        };
+        // MainWindow::promptCredentials: saved passwords need the file's crypto (not
+        // ported), so every RDP and SSH connection asks, as Qt does without one.
+        self.prompt(connect, request, cx);
+        Ok(())
+    }
+
+    /// Shows the credentials prompt for `connect`; the session opens when it is accepted.
+    fn prompt(&mut self, connect: crate::sessions::Connect, request: crate::credentials::Request, cx: &mut Context<Self>) {
+        let Some(dialog) = crate::credentials::open(self.window_bounds, request, self.parity, cx) else { return };
+        self.pending = Some(connect);
+        self.modal = true;
+        self.credential_events = Some(cx.subscribe(&dialog, |this, _, event, cx| {
+            use crate::credentials::{Answer, Event};
+            let pending = this.pending.take();
+            this.close_credentials(cx);
+            this.resume_folder_connect(cx);
+            let (Event::Accepted(answer), Some(mut connect)) = (event, pending) else { return };
+            match answer {
+                Answer::Rdp { username, domain, password } => {
+                    connect.username = username.clone();
+                    connect.domain = domain.clone();
+                    connect.password = password.clone();
+                }
+                Answer::Ssh { username, key_path, secret, private_key } => {
+                    if username.is_empty() {
+                        this.notices.push(crate::notifications::Notice::error("SSH requires a username.".into()));
+                        return;
+                    }
+                    connect.username = username.clone();
+                    connect.key_path = if *private_key { key_path.clone() } else { String::new() };
+                    connect.password = secret.clone();
+                }
+            }
+            if let Err(error) = this.open_session(connect, cx) {
+                this.notices.push(crate::notifications::Notice::error(error));
+            }
+        }));
+        cx.notify();
+    }
+
+    /// MainWindow::continueFolderConnect: one credential attempt at a time; each finish or
+    /// cancel resumes here. Members with an open session are skipped.
+    fn continue_folder_connect(&mut self, cx: &mut Context<Self>) {
+        while self.pending.is_none() {
+            let Some(id) = self.folder_connect.pop_front() else { return };
+            if self.sessions.iter().any(|s| s.profile == id) {
+                continue;
+            }
+            if let Err(error) = self.connect_profile(&id, cx) {
+                self.notices.push(crate::notifications::Notice::error(error));
+            }
+        }
+    }
+
+    /// Drops the rest of a folder connect (the parity driver's reset).
+    pub fn cancel_folder_connect(&mut self) {
+        self.folder_connect.clear();
+    }
+
+    /// Resumes a folder connect after the prompt's handler returns (QTimer::singleShot(0)).
+    fn resume_folder_connect(&self, cx: &mut Context<Self>) {
+        if self.folder_connect.is_empty() {
+            return;
+        }
+        let this = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |this, cx| this.continue_folder_connect(cx));
+        });
+    }
+
+    pub fn close_credentials(&mut self, cx: &mut Context<Self>) {
+        crate::credentials::close(cx);
+        self.pending = None;
+        self.modal = false;
+        self.credential_events = None;
+        cx.notify();
+    }
+
+    fn open_session(&mut self, connect: crate::sessions::Connect, cx: &mut Context<Self>) -> Result<(), String> {
         let tab = crate::sessions::SessionTab::open(connect, &self.data, cx)?;
         self.sessions.push(tab);
         self.active_session = Some(self.sessions.len() - 1);
@@ -352,8 +449,11 @@ impl Shell {
                 if members.is_empty() {
                     return Err("This folder has no connections that can be opened.".into());
                 }
-                for member in members {
-                    self.connect_profile(&member, cx)?;
+                if members == [id.clone()] {
+                    self.connect_profile(&id, cx)?;
+                } else {
+                    self.folder_connect = members.into();
+                    self.continue_folder_connect(cx);
                 }
             }
             // disconnectSelected: ends every session of the item or beneath it and closes its tab.
@@ -473,6 +573,7 @@ impl Ctx<'_> {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window_bounds = window.bounds();
         let palette = *CmTheme::get(cx);
         let dark = cx.global::<CmTheme>().dark;
         let ctx = Ctx { p: &palette, dark, scale: window.scale_factor() };

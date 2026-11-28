@@ -226,17 +226,21 @@ class Driven:
 
     def connect(self, name):
         """Opens the profile and answers the prompts the way a user would."""
-        if self.app == 'gpui':
+        if self.app == 'gpui' and name.startswith('vnc'):
+            # Qt asks for a VNC password during the handshake; GPUI's prompt for it isn't ported yet.
             self.c.send(f'credentials {name} {SECRET}')
         self.c.send(f'connect {name}')
 
         def step():
+            # Both apps prompt for RDP and SSH credentials before connecting.
             if self.app == 'qt':
                 # Any open dialog: the RDP prompt is a plain QDialog; the driver fills
                 # only a dialog with a password field.
                 dialogs = [w for w in (self.ask('windows') or '').split(';') if w and not w.startswith('MainWindow|')]
                 if dialogs:
                     self.ask(f'dialog-password {SECRET}')
+            else:
+                self.ask(f'dialog-password {SECRET}')
             stats = (self.ask('session-stats') or '').split()
             if stats[:1] == ['terminal']:
                 text = self.ask('session-text') or ''

@@ -26,11 +26,14 @@ Exit status: 0 pass, 1 regression, 2 tooling failure.
 
 ## Coverage
 
-19 scenarios cover:
+24 scenarios cover:
 - the main window: default, folder expanded, folder, SSH and VNC configs, notifications, minimum
   and large sizes, in both themes;
 - the connection and file-root context menus;
-- four pages of the Settings dialog in both themes.
+- four pages of the Settings dialog in both themes;
+- the RDP and SSH credentials prompts (password in both themes, private key in light), opened by
+  connecting a profile from `tools/parity/fixtures/sessions.xml`. These 5 were added after the
+  final report.
 
 See `02-reference.md` for the states.
 

@@ -198,6 +198,9 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
             let target = match words[1] {
                 "MainWindow" => Some(window),
                 "OptionsDialog" => crate::options::current(cx).map(|(handle, _)| handle),
+                class @ ("QDialog" | "SshCredentialsDialog") => {
+                    crate::credentials::current(cx).filter(|(_, dialog)| dialog.read(cx).class() == class).map(|(handle, _)| handle)
+                }
                 _ => None,
             };
             match target {
@@ -205,7 +208,30 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 None => format!("error no-window {}", words[1]),
             }
         }
-        // The credentials prompt's answer for a profile: its password, read from a file.
+        // Types a password read from a file into the open credentials prompt, then
+        // presses OK (the Qt driver's command of the same name).
+        "dialog-password" if words.len() == 2 => {
+            let Some((_, dialog)) = crate::credentials::current(cx) else { return "error no-dialog".into() };
+            match std::fs::read_to_string(words[1]) {
+                Ok(secret) => {
+                    dialog.update(cx, |dialog, cx| {
+                        dialog.set_secret(secret.trim_end_matches(['\n', '\r']), cx);
+                        dialog.accept(cx);
+                    });
+                    "ok".into()
+                }
+                Err(e) => format!("error read {e}"),
+            }
+        }
+        // Presses OK on the open credentials prompt as it is.
+        "dialog-accept" => match crate::credentials::current(cx) {
+            Some((_, dialog)) => {
+                dialog.update(cx, |dialog, cx| dialog.accept(cx));
+                "ok".into()
+            }
+            None => "error no-dialog".into(),
+        },
+        // A VNC password for a profile (Qt asks during the handshake; not ported yet).
         "credentials" if words.len() >= 3 => shell.update(cx, |shell, _| {
             let (name, path) = rest.rsplit_once(' ').unwrap_or((rest, ""));
             let Some(Selection::Profile(id)) = shell.find(name) else { return format!("error no-item {name}") };
@@ -342,20 +368,26 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
         "close-popups" => shell.update(cx, |shell, cx| {
             if shell.modal {
                 shell.close_options(cx);
+                shell.cancel_folder_connect();
+                shell.close_credentials(cx);
             }
             shell.menu = None;
             cx.notify();
             "ok".into()
         }),
+        // As the Qt driver lists them: the open prompt first, then the main window.
         "windows" => {
-            let bounds = window.update(cx, |_, window, _| window.bounds()).ok();
-            match bounds {
-                Some(b) => format!(
-                    "ok MainWindow|CMRemote|{},{},{},{}",
-                    f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)
-                ),
-                None => "error no-window".into(),
+            let frame = |b: Bounds<Pixels>| format!("{},{},{},{}", f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+            let Ok(main) = window.update(cx, |_, window, _| window.bounds()) else { return "error no-window".into() };
+            let mut out = Vec::new();
+            if let Some((handle, dialog)) = crate::credentials::current(cx) {
+                if let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) {
+                    let dialog = dialog.read(cx);
+                    out.push(format!("{}|{}|{}", dialog.class(), dialog.title(), frame(bounds)));
+                }
             }
+            out.push(format!("MainWindow|CMRemote|{}", frame(main)));
+            format!("ok {}", out.join(";"))
         }
         "capture" if !rest.is_empty() => capture(window, rest, cx),
         "quit" => {
