@@ -30,6 +30,8 @@
 //   connect TEXT                   select that tree item and trigger actionTreeConnect
 //   dialog-password PATH           fill the visible credentials dialog's password from a file, press OK
 //   dialog-accept                  press OK on the visible credentials dialog as it is
+//   dialog-cancel                  press Cancel on the visible credentials dialog
+//   notices                        the notification list, oldest first: "LEVEL|TEXT" joined by U+001F
 //   click OBJECTNAME               click the visible QPushButton with that objectName (e.g. sshTrustSave)
 //   session-text                   the first terminal's visible rows, joined by U+001F
 //   session-stats                  "terminal REVISION" or "desktop WxH FRAMES PRESENTED" for the first session view
@@ -216,6 +218,20 @@ int main(int argc, char** argv) {
                 auto* box = dialog->findChild<QDialogButtonBox*>(); auto* ok = box ? box->button(QDialogButtonBox::Ok) : nullptr;
                 if (!ok) return "error no-ok";
                 QTimer::singleShot(0, ok, &QPushButton::click); return "ok";
+            }
+            return "error no-dialog";
+        }
+        if (command == "notices") {
+            auto* list = window.findChild<QListWidget*>("notificationsList"); if (!list) return "error no-list";
+            QStringList out;
+            for (int i = 0; i < list->count(); ++i)
+                out << list->item(i)->data(Qt::UserRole + 2).toString() + "|" + list->item(i)->data(Qt::UserRole + 1).toString();
+            return "ok " + out.join(QChar(0x1f));
+        }
+        if (command == "dialog-cancel") {
+            for (auto* top : QApplication::topLevelWidgets()) {
+                auto* dialog = qobject_cast<QDialog*>(top); if (!dialog || !dialog->isVisible() || !dialog->findChild<QLineEdit*>()) continue;
+                QTimer::singleShot(0, dialog, &QDialog::reject); return "ok";
             }
             return "error no-dialog";
         }

@@ -16,6 +16,7 @@ use gpui_kit::*;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Level {
     Information,
+    Warning,
     Error,
 }
 
@@ -31,28 +32,37 @@ impl Notice {
         Self { level: Level::Information, time: chrono::Local::now(), text }
     }
 
+    pub fn warning(text: String) -> Self {
+        Self { level: Level::Warning, time: chrono::Local::now(), text }
+    }
+
     /// MainWindow::fail's notice.
     pub fn error(text: String) -> Self {
         Self { level: Level::Error, time: chrono::Local::now(), text }
     }
 
-    /// Information uses the themed StatusInformation icon. Errors use
-    /// style()->standardIcon(SP_MessageBoxCritical), the Cocoa platform theme's
-    /// alert image, which is not ported yet, so they show no icon.
+    /// Information uses the themed StatusInformation icon. Warnings and errors use
+    /// style()->standardIcon(SP_MessageBoxWarning / SP_MessageBoxCritical), the Cocoa
+    /// platform theme's alert images, which are not ported yet, so they show no icon.
     fn icon(&self) -> Option<&'static str> {
         match self.level {
             Level::Information => Some("original/StatusInformation_16x.png"),
-            Level::Error => None,
+            Level::Warning | Level::Error => None,
+        }
+    }
+
+    /// The item's level data (Qt::UserRole + 2).
+    pub fn level_name(&self) -> &'static str {
+        match self.level {
+            Level::Information => "Information",
+            Level::Warning => "Warning",
+            Level::Error => "Error",
         }
     }
 
     /// notificationDate: level + " · " + Qt::ISODateWithMs.
     fn date(&self) -> String {
-        let level = match self.level {
-            Level::Information => "Information",
-            Level::Error => "Error",
-        };
-        format!("{level} · {}", self.time.format("%Y-%m-%dT%H:%M:%S%.3f"))
+        format!("{} · {}", self.level_name(), self.time.format("%Y-%m-%dT%H:%M:%S%.3f"))
     }
 }
 

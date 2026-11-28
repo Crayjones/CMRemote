@@ -12,8 +12,10 @@ fn main() {
     println!("cargo:rerun-if-env-changed=RM_NATIVE_PREFIX");
     println!("cargo:rerun-if-changed=shim/remote_shim.c");
     println!("cargo:rerun-if-changed=shim/remote_shim.h");
+    println!("cargo:rerun-if-changed=shim/vnc_shim.c");
     cc::Build::new()
         .file("shim/remote_shim.c")
+        .file("shim/vnc_shim.c")
         .include(include.join("freerdp3"))
         .include(include.join("winpr3"))
         .include(&include)

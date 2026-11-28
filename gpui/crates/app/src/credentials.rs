@@ -1,6 +1,8 @@
 //! The credentials prompts shown before a session connects:
 //! * RDP: `app/Credentials.cpp` (PromptCredentialProvider, `ui/CredentialsDialog.ui`);
-//! * SSH: `app/SshCredentialsDialog.cpp` (`ui/SshCredentialsDialog.ui`).
+//! * SSH: `app/SshCredentialsDialog.cpp` (`ui/SshCredentialsDialog.ui`);
+//! * VNC: `app/VncCredentialsDialog.cpp` (`ui/VncCredentialsDialog.ui`), shown by the session
+//!   when the server's handshake asks for a password that wasn't saved.
 //!
 //! Qt opens them window-modal (`open()`), which macOS shows as a sheet. GPUI has no
 //! sheets, so each is its own borderless window at the sheet position, as the
@@ -23,12 +25,17 @@ use gpui_kit::*;
 pub enum Request {
     Rdp { endpoint: String, username: String, domain: String },
     Ssh { endpoint: String, username: String, private_key: bool, key_path: String },
+    /// VncCredentialsRequest: VeNCrypt Plain types also ask for a username; with a saved
+    /// password, an empty field uses it.
+    Vnc { username: bool, initial_username: String, saved_password: bool },
 }
 
 /// The accepted answer. Secrets are plain strings for the session's lifetime.
 pub enum Answer {
     Rdp { username: String, domain: String, password: String },
     Ssh { username: String, private_key: bool, key_path: String, secret: String },
+    /// `password` None: use the saved password.
+    Vnc { username: String, password: Option<String> },
 }
 
 pub enum Event {
@@ -79,6 +86,15 @@ impl CredentialsDialog {
                 })),
                 cx.new(|cx| LineEdit::new(cx).password()),
             ),
+            Request::Vnc { initial_username, saved_password, .. } => (
+                edit(initial_username, "Username", cx),
+                None,
+                None,
+                cx.new(|cx| {
+                    let edit = LineEdit::new(cx).password();
+                    if *saved_password { edit.placeholder("Saved password") } else { edit }
+                }),
+            ),
         };
         let mut this = Self { request, username, domain, key_path, secret, clipboard: false, error: String::new(), pending_focus: None, _events: Vec::new() };
         let edits: Vec<Entity<LineEdit>> = this.tab_order();
@@ -99,6 +115,9 @@ impl CredentialsDialog {
 
     /// QWidget::setTabOrder for the line edits: Username, then the password, then the rest.
     fn tab_order(&self) -> Vec<Entity<LineEdit>> {
+        if let Request::Vnc { username: false, .. } = self.request {
+            return vec![self.secret.clone()];
+        }
         let mut order = vec![self.username.clone(), self.secret.clone()];
         order.extend(self.domain.clone());
         order.extend(self.key_path.clone());
@@ -107,6 +126,9 @@ impl CredentialsDialog {
 
     /// The first focus: Username when it is editable and empty, else the password.
     pub fn initial_focus(&self, cx: &App) -> FocusHandle {
+        if let Request::Vnc { username: false, .. } = self.request {
+            return self.secret.read(cx).focus_handle().clone();
+        }
         let username = self.username.read(cx);
         if username.is_enabled() && username.text().is_empty() { username.focus_handle().clone() } else { self.secret.read(cx).focus_handle().clone() }
     }
@@ -134,6 +156,24 @@ impl CredentialsDialog {
                 }
                 Answer::Ssh { username, private_key: *private_key, key_path, secret }
             }
+            // VncCredentialsDialog::accept.
+            Request::Vnc { username: asks_username, saved_password, .. } => {
+                let control = |s: &str| s.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f);
+                let password_valid = (!secret.is_empty() || *saved_password) && secret.len() <= 4096 && !control(&secret);
+                let username_valid = !*asks_username || (!username.is_empty() && username.len() <= 4096 && !control(&username));
+                if !username_valid || !password_valid {
+                    return self.fail(
+                        if !username_valid {
+                            "Enter a username without control characters."
+                        } else {
+                            "Enter a password of up to 4096 bytes without control characters. Nothing is truncated."
+                        },
+                        cx,
+                    );
+                }
+                let username = if *asks_username { username } else { String::new() };
+                Answer::Vnc { username, password: (!secret.is_empty()).then_some(secret) }
+            }
         };
         self.secret.update(cx, |edit, cx| edit.clear(cx));
         cx.emit(Event::Accepted(answer));
@@ -155,12 +195,39 @@ impl CredentialsDialog {
         self.secret.update(cx, |edit, cx| edit.set_text(secret, cx));
     }
 
-    pub fn size(&self) -> (f32, f32) {
+    pub fn size(&self, cx: &mut App) -> (f32, f32) {
         match &self.request {
             Request::Rdp { .. } => (306., 223.),
             Request::Ssh { private_key: false, .. } => (334., 234.),
             Request::Ssh { private_key: true, .. } => (334., 264.),
+            Request::Vnc { username, .. } => {
+                let layout = self.vnc_layout(*username, cx);
+                (328., layout.height)
+            }
         }
+    }
+
+    /// VncCredentialsDialog.ui's grid (measured with the parity driver): the fields in column 0
+    /// (220 px), the vertical button box at 237 spanning the rows, 11 px margins, 6 px spacing.
+    /// SetFixedSize: the dialog grows when the error label shows.
+    fn vnc_layout(&self, username: bool, cx: &mut App) -> VncLayout {
+        let lines = if self.error.is_empty() {
+            0
+        } else {
+            crate::qtext::fonts(cx)
+                .map(|fonts| crate::qtext::wrap(fonts, &self.error, crate::qtext::Weight::Regular, font::SIZE, 220.).len())
+                .unwrap_or(1)
+        };
+        let label_h = lines as f32 * crate::qtext::LINE_SPACING;
+        let (username_y, password_y) = match (username, lines > 0) {
+            // Measured: the lone password field centered beside the 54 px button box.
+            (false, false) => (None, 29.),
+            (false, true) => (None, 17.),
+            (true, _) => (Some(11.), 41.),
+        };
+        let label_y = password_y + 24. + 6.;
+        let content = if lines > 0 { label_y + label_h } else { 11. + 54. };
+        VncLayout { username_y, password_y, label_y, label_h, height: content.max(11. + 54.) + 11. }
     }
 
     /// The QDialog class name the parity driver's `grab` uses for this prompt.
@@ -168,6 +235,7 @@ impl CredentialsDialog {
         match &self.request {
             Request::Rdp { .. } => "QDialog",
             Request::Ssh { .. } => "SshCredentialsDialog",
+            Request::Vnc { .. } => "VncCredentialsDialog",
         }
     }
 
@@ -176,7 +244,34 @@ impl CredentialsDialog {
         match &self.request {
             Request::Rdp { .. } => "RDP session credentials",
             Request::Ssh { .. } => "SSH credentials",
+            Request::Vnc { username: true, .. } => "Username and password",
+            Request::Vnc { username: false, .. } => "Password",
         }
+    }
+
+    fn vnc(&self, username: bool, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let layout = self.vnc_layout(username, cx);
+        let mut body = div().size_full();
+        if let Some(y) = layout.username_y {
+            body = body.child(at(11., y, 220., 24.).child(self.username.clone()));
+        }
+        body = body.child(at(11., layout.password_y, 220., 24.).child(self.secret.clone()));
+        if layout.label_h > 0. {
+            // errorLabel is Qt::PlainText: QLabel lays it out without the rich-text label's
+            // half-pixel offset (measured).
+            body = body.child(
+                at(11., layout.label_y, 220., layout.label_h)
+                    .child(crate::qtext::paragraph(self.error.clone(), p.window_text, crate::qtext::Weight::Regular, Align::Left).size_full()),
+            );
+        }
+        // A vertical QDialogButtonBox: OK (the default) above Cancel.
+        body.child(
+            div()
+                .size_full()
+                .absolute()
+                .child(push_button("ok", 237., 11., "OK", true, true, p).on_click(cx.listener(|this, _, _, cx| this.accept(cx))))
+                .child(push_button("cancel", 237., 41., "Cancel", false, true, p).on_click(cx.listener(|this, _, _, cx| this.reject(cx)))),
+        )
     }
 
     /// "Allow text clipboard sharing for this session". Session clipboard sharing is
@@ -265,9 +360,18 @@ impl Render for CredentialsDialog {
         let body = match self.request.clone() {
             Request::Rdp { endpoint, .. } => self.rdp(&endpoint, &p, dark, cx),
             Request::Ssh { endpoint, private_key, .. } => self.ssh(&endpoint, private_key, &p, scale, cx),
+            Request::Vnc { username, .. } => self.vnc(username, &p, cx),
         };
         div().id("credentials").relative().size_full().bg(p.window).font_family(font::FAMILY).text_size(px(font::SIZE)).child(body)
     }
+}
+
+struct VncLayout {
+    username_y: Option<f32>,
+    password_y: f32,
+    label_y: f32,
+    label_h: f32,
+    height: f32,
 }
 
 /// The open prompt, so the parity driver and the main window can reach it.
@@ -287,7 +391,7 @@ pub fn current(cx: &App) -> Option<(AnyWindowHandle, Entity<CredentialsDialog>)>
 pub fn open(main: Bounds<Pixels>, request: Request, parity: bool, cx: &mut App) -> Option<Entity<CredentialsDialog>> {
     close(cx);
     let entity = cx.new(|cx| CredentialsDialog::new(request, cx));
-    let (w, h) = entity.read(cx).size();
+    let (w, h) = entity.update(cx, |dialog, cx| dialog.size(cx));
     let dx = ((f32::from(main.size.width) - w + 1.) / 2.).floor();
     let dy = ((f32::from(main.size.height) - h) / 2.).floor();
     let origin = point(main.origin.x + px(dx), main.origin.y + px(dy));
@@ -313,4 +417,54 @@ pub fn close(cx: &mut App) {
         cx.set_global(CredentialsWindow(None));
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
+}
+
+/// The VNC prompt (SessionPane: `dialog->show(); raise(); activateWindow()`), owned by its
+/// session rather than the main window: an application-modal dialog with a title bar and
+/// only a close button. QDialog::adjustPosition placed it, measured against a 1129 × 603
+/// main window, with its frame at +390,+223: centered as if the dialog were 348 × 92 with
+/// a 32 px title bar (the size before its layout settles).
+pub fn open_vnc(main: Bounds<Pixels>, request: Request, parity: bool, cx: &mut App) -> Option<(AnyWindowHandle, Entity<CredentialsDialog>)> {
+    let entity = cx.new(|cx| CredentialsDialog::new(request, cx));
+    let (w, h) = entity.update(cx, |dialog, cx| dialog.size(cx));
+    let title = entity.read(cx).title();
+    let x = (f32::from(main.size.width) / 2.).floor() - ((w + 20.) / 2.).floor();
+    let y = (f32::from(main.size.height) / 2.).floor() - ((h + 16.) / 2.).floor() - 32.;
+    let options = WindowOptions {
+        // GPUI places the frame's top-left at the origin and sizes the content.
+        window_bounds: Some(WindowBounds::Windowed(Bounds { origin: main.origin + point(px(x), px(y)), size: size(px(w), px(h)) })),
+        titlebar: Some(TitlebarOptions { title: Some(title.into()), appears_transparent: false, traffic_light_position: None }),
+        is_resizable: false,
+        is_minimizable: false,
+        focus: !parity,
+        show: !parity,
+        ..Default::default()
+    };
+    let view = entity.clone();
+    let handle = gpui_kit::open_window(options, cx, move |_, _| view).ok()?.0;
+    // SetFixedSize: the window follows the layout when the error label shows.
+    let resize = cx.observe(&entity, move |dialog, cx| {
+        let (w, h) = dialog.update(cx, |dialog, cx| dialog.size(cx));
+        let _ = handle.update(cx, |_, window, _| {
+            if window.viewport_size() != size(px(w), px(h)) {
+                window.resize(size(px(w), px(h)));
+            }
+        });
+    });
+    entity.update(cx, |dialog, _| dialog._events.push(resize));
+    let focus = entity.read(cx).initial_focus(cx);
+    let dialog = entity.clone();
+    let _ = handle.update(cx, |_, window, cx| {
+        window.focus(&focus, cx);
+        // The title bar's close button is Cancel (QDialog::reject); the owner closes the window.
+        window.on_window_should_close(cx, move |_, cx| {
+            dialog.update(cx, |dialog, cx| dialog.reject(cx));
+            false
+        });
+    });
+    Some((handle, entity))
+}
+
+pub fn close_window(handle: AnyWindowHandle, cx: &mut App) {
+    let _ = handle.update(cx, |_, window, _| window.remove_window());
 }

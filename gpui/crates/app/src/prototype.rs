@@ -34,7 +34,7 @@ pub fn run(args: &[String]) {
                           config_dir: "/Users/Shared/cmremote-parity/prototype/freerdp".into() }
         }
         [kind, host, port, ..] if kind.as_str() == "vnc" => {
-            Target::Vnc { host: host.to_string(), port: port.parse().expect("port"), password }
+            Target::Vnc { host: host.to_string(), port: port.parse().expect("port"), username: String::new(), password }
         }
         _ => {
             eprintln!("usage: cmremote-gpui prototype rdp HOST PORT USER [WxH] [--seconds N] | vnc HOST PORT [--seconds N]");

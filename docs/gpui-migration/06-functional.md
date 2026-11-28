@@ -43,7 +43,7 @@ command line.
 
 ## Results (macOS 27, Apple silicon)
 
-12 of 12 pass. RDP and SSH logins go through the credentials prompt. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
+14 of 14 pass. RDP and SSH logins go through the credentials prompt. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
 scratch. The full report is in `phase6/report.json`.
 
 | Test | Result |
@@ -53,8 +53,10 @@ scratch. The full report is in `phase6/report.json`.
 | `ssh_resize` | A window resize changes the grid from 124×39 to 189×67, and the remote `stty size` reports `67 189`. |
 | `ssh_wrong_password` | The session ends as failed. |
 | `ssh_unreachable` | A closed port fails cleanly. |
-| `vnc` | VncAuth login at 1280×800. A right-click opens the remote desktop menu, and Escape closes it. |
-| `vnc_wrong_password` | The session fails with `VNC connection failed`. |
+| `vnc` | The server's VncAuth challenge opens the password prompt; login at 1280×800. A right-click opens the remote desktop menu, and Escape closes it. |
+| `vnc_wrong_password` | The session fails with `VncWorker`'s text: "The VNC server rejected the password. (Authentication failure)". |
+| `vnc_cancel` | Cancel in the prompt ends the attempt; the tab stays for Reconnect. |
+| `notifications` | Opening, state and Disconnecting notifications for a VNC login match the Qt app's. |
 | `rdp` | NLA login at 1024×768. Typing `parity` and a click at (200,150) arrive in the remote app. |
 | `rdp_wrong_password` | xrdp shows its own login screen, and the user session receives nothing. |
 | `tabs` | Connecting an open profile focuses its tab. Disconnect closes the tabs. |
@@ -81,9 +83,9 @@ Status values:
 | Other tree menu commands (Duplicate, Rename, Delete, Import, Export, Sort, Move, file commands) | Missing | The popup is pixel-matched (Phase 4b), but picking these items only closes it. |
 | Focus an existing session for the same profile | Verified | `tabs` |
 | Close tab disconnects | Verified | `tabs` |
-| Session message surface (connecting, failed) | Partial | Text and colors follow `#sessionMessage` (`#dddddd` on `#191919`). There is no Qt reference capture for session states yet. |
+| Session pane: dock tab (icon, "VNC · name", close button), status label, desktop placeholder | Verified | `session-vnc-password-light` (99.38% exact). The status texts are `SessionPane`'s and the workers' (for example "VNC — password required"); before the first frame the desktop shows Qt's "VNC desktop / Waiting for decoded frames." on the base color, and black letterbox bars after. |
 | Credentials prompt, RDP and SSH (`PromptCredentialProvider`, `SshCredentialsDialog`) | Verified | Every RDP and SSH connect asks first, as Qt does when no password is saved. Pixel-matched (5 references, see below). All RDP and SSH tests log in through it. |
-| VNC password prompt during the handshake (`VncCredentialsDialog`) | Missing | The shim has no blocking password callback yet; the parity driver supplies VNC passwords. |
+| VNC password prompt during the handshake (`VncCredentialsDialog`) | Verified | `vnc`, `vnc_wrong_password`, `vnc_cancel`; 3 references (98.5–99.3% exact). The session thread waits for the answer as `VncWorker` does; Cancel ends the attempt and keeps the tab. The username variant (VeNCrypt Plain) is ported but untested: the fixture uses VncAuth. |
 | Save to Connections from the prompt | Partial | Qt shows it only for Quick Connect sessions and hides it for saved profiles, as the port does. Quick Connect sessions are not ported, so the GPUI prompt never shows it. |
 | Reconnect, Connect with different credentials | Missing | |
 | Session tab context menu | Missing | Rename tab, Move to panel, Save as connection, Share clipboard, SmartSize and Capture mouse are not ported. |
@@ -91,7 +93,7 @@ Status values:
 | Per-session fullscreen window with the floating bar | Missing | |
 | Middle-click to close a tab | Missing | |
 | Panel focus highlight (accent strip when focused) | Missing | Focus is not tracked, so the strip always draws unfocused. |
-| Notifications for connection errors | Missing | |
+| Notifications for sessions (Opening, each state, Disconnecting) | Verified | `notifications` compares a VNC login with the Qt app's list (recorded with the Qt driver's `notices`). Levels follow MainWindow: Error when failed, Warning when disconnected and for session notices. The Warning and Error icons (Cocoa alert images) are not ported. |
 
 ### RDP
 
@@ -199,6 +201,28 @@ for OK and Escape for Cancel.
 
 The remaining differences are text antialiasing (discrepancy 1). The combo text fix also moved the
 Settings theme combo's text by 1 px to Qt's position (dialog-options-light 99.83% → 99.86%).
+
+## VNC transport, prompt and session pane (after the final report)
+
+- **`vnc_shim.c`** replaces the prototype VNC loop with a C port of `VncWorker`'s transport
+  thread (and `VncSocket`): name resolution (up to 16 addresses), a 5 s cancellable connect per
+  address, the 30 s stage deadline that pauses while a prompt is open, the same LibVNCClient
+  settings and security types, `handshakeFailure`'s texts from LibVNCClient's log lines, the
+  framebuffer limits, and the "crosses the internet unencrypted" notice. Server cursor shapes,
+  clipboard text and desktop resizing reach the Rust side as events but aren't used by the UI
+  yet (Missing rows below).
+- **The VNC prompt** opens when the server's challenge arrives, in its own titled window
+  ("Password"), at Qt's measured position.
+- **The session pane** had been drawn after the preview window's `#sessionMessage` overlay. The
+  real `SessionPane` is a dock tab over a status label and the view; the port now follows it.
+- **Notifications.** Both apps read a worker's phase when the UI thread gets to it, so quick
+  phases are skipped. The test therefore checks the order, levels and texts, not which
+  intermediate "connecting" phases appear.
+- **Fixtures.** TigerVNC blacklists the address after repeated failed or cancelled logins
+  ("Too many security failures"). VNC tests and captures start on a fresh container
+  (`fixtures.py recreate`, `fixtures.fresh`).
+- **Focus.** `QWidget::raise()` activates a Qt app on macOS unless `QT_MAC_SET_RAISE_PROCESS=0`;
+  the VNC prompt raises itself, so parity launches set it.
 
 ## Discrepancies found and fixed during this phase
 

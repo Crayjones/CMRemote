@@ -139,6 +139,92 @@
    }
   ]
  },
+ "dialog-credentials-vnc-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "VNC password prompt, opened by the server's VncAuth challenge (needs the VNC fixture: fixtures.py up)",
+  "grab": "VncCredentialsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-vnc-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T14:34:08",
+  "windows": [
+   {
+    "h": 76.0,
+    "layer": 0,
+    "w": 328.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-credentials-vnc-error-light": {
+  "active": false,
+  "app": "qt",
+  "description": "VNC password prompt after OK with an empty password: the error label (needs the VNC fixture)",
+  "grab": "VncCredentialsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-vnc-error-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-accept"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T14:35:14",
+  "windows": [
+   {
+    "h": 106.0,
+    "layer": 0,
+    "w": 328.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-credentials-vnc-light": {
+  "active": false,
+  "app": "qt",
+  "description": "VNC password prompt, opened by the server's VncAuth challenge (needs the VNC fixture: fixtures.py up)",
+  "grab": "VncCredentialsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-vnc-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T14:34:04",
+  "windows": [
+   {
+    "h": 76.0,
+    "layer": 0,
+    "w": 328.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
  "dialog-options-dark": {
   "active": false,
   "app": "qt",
@@ -686,6 +772,34 @@
     "w": 270,
     "x": 411,
     "y": 343
+   }
+  ]
+ },
+ "session-vnc-password-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Main window with a VNC session waiting at the password prompt: session tab, status strip and state notifications (needs the VNC fixture)",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "session-vnc-password-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T15:32:58",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
    }
   ]
  }

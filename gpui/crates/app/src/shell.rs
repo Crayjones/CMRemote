@@ -58,16 +58,23 @@ pub struct Shell {
     /// Open sessions in the session panel, and the open tab.
     pub sessions: Vec<crate::sessions::SessionTab>,
     pub active_session: Option<usize>,
-    /// VNC passwords by profile id. Qt asks for a VNC password during the handshake
-    /// (VncCredentialsDialog), which is not ported; the parity driver fills this.
-    pub credentials: HashMap<String, String>,
     /// The connection waiting on the credentials prompt (MainWindow::credentialAttempt_).
     pending: Option<crate::sessions::Connect>,
+    /// Open VNC password prompts (SessionPane::vncPassword_), one per session at most.
+    vnc_prompts: Vec<VncPrompt>,
     /// MainWindow::folderConnect_: a folder's connections, connected one prompt at a time.
     folder_connect: std::collections::VecDeque<String>,
     credential_events: Option<Subscription>,
     /// The main window's bounds at the last render, where prompts open as sheets.
     window_bounds: Bounds<Pixels>,
+}
+
+/// A VNC session's password prompt window.
+struct VncPrompt {
+    profile: String,
+    handle: AnyWindowHandle,
+    dialog: Entity<crate::credentials::CredentialsDialog>,
+    _events: Subscription,
 }
 
 /// One visible tree row.
@@ -176,9 +183,9 @@ impl Shell {
             options_events: None,
             sessions: Vec::new(),
             active_session: None,
-            credentials: HashMap::new(),
             pending: None,
             folder_connect: Default::default(),
+            vnc_prompts: Vec::new(),
             credential_events: None,
             window_bounds: Bounds::default(),
         }
@@ -332,12 +339,9 @@ impl Shell {
         let request = match protocol.as_str() {
             "rdp" => crate::credentials::Request::Rdp { endpoint, username: connect.username.clone(), domain: connect.domain.clone() },
             "ssh" => crate::credentials::Request::Ssh { endpoint, username: connect.username.clone(), private_key, key_path },
-            // VNC connects first and asks only if the server wants a password.
-            _ => {
-                let mut connect = connect;
-                connect.password = self.credentials.get(id).cloned().unwrap_or_default();
-                return self.open_session(connect, cx);
-            }
+            // VNC connects first and asks only if the server wants a password
+            // (MainWindow::promptCredentials → vncPromptAuthentication).
+            _ => return self.open_session(connect, cx),
         };
         // MainWindow::promptCredentials: saved passwords need the file's crypto (not
         // ported), so every RDP and SSH connection asks, as Qt does without one.
@@ -362,6 +366,7 @@ impl Shell {
                     connect.domain = domain.clone();
                     connect.password = password.clone();
                 }
+                Answer::Vnc { .. } => return,
                 Answer::Ssh { username, key_path, secret, private_key } => {
                     if username.is_empty() {
                         this.notices.push(crate::notifications::Notice::error("SSH requires a username.".into()));
@@ -418,11 +423,119 @@ impl Shell {
     }
 
     fn open_session(&mut self, connect: crate::sessions::Connect, cx: &mut Context<Self>) -> Result<(), String> {
-        let tab = crate::sessions::SessionTab::open(connect, &self.data, cx)?;
+        use crate::sessions::{StateChange, View};
+        // ConnectionIcons::profile for the session dock's icon.
+        let icon = self.document.as_ref().and_then(|doc| doc.get(&connect.profile)).map(|p| p.effective_str("icon").to_string()).unwrap_or_default();
+        let mut tab = crate::sessions::SessionTab::open(connect, crate::config::icon_path(&icon, false), &self.data, cx)?;
+        // MainWindow::attachSession's notification.
+        self.notices.push(crate::notifications::Notice::information(format!("Opening {}", tab.description)));
+        let profile = tab.profile.clone();
+        let subscription = match &tab.view {
+            View::Desktop(view) => cx.subscribe(view, move |this, view, event, cx| this.desktop_event(&profile, view, event, cx)),
+            View::Terminal(view) => cx.subscribe(view, move |this, _, change: &StateChange, cx| this.session_state(&profile, change.name, &change.detail, cx)),
+        };
+        tab.subscriptions.push(subscription);
         self.sessions.push(tab);
         self.active_session = Some(self.sessions.len() - 1);
         cx.notify();
         Ok(())
+    }
+
+    /// MainWindow's SessionPane::state handler: a notification per state, Error when
+    /// failed, Warning when disconnected, with the status text unless connected.
+    fn session_state(&mut self, profile: &str, name: &str, detail: &str, cx: &mut Context<Self>) {
+        let Some(tab) = self.sessions.iter().find(|tab| tab.profile == profile) else { return };
+        let detail = detail.trim();
+        let text = if detail.is_empty() || name == "connected" {
+            format!("{}: {name}", tab.description)
+        } else {
+            format!("{}: {name} — {detail}", tab.description)
+        };
+        use crate::notifications::Notice;
+        self.notices.push(match name {
+            "failed" => Notice::error(text),
+            "disconnected" => Notice::warning(text),
+            _ => Notice::information(text),
+        });
+        cx.notify();
+    }
+
+    fn desktop_event(
+        &mut self,
+        profile: &str,
+        view: Entity<cmremote_remote_view::RemoteDesktopView>,
+        event: &cmremote_remote_view::RemoteDesktopEvent,
+        cx: &mut Context<Self>,
+    ) {
+        use cmremote_remote_protocols::{SessionEvent, SessionState};
+        use cmremote_remote_view::RemoteDesktopEvent;
+        match event {
+            RemoteDesktopEvent::StateChanged(state) => {
+                match state {
+                    SessionState::CredentialsRequired(request) => self.open_vnc_prompt(profile, view, request.clone(), cx),
+                    // SessionPane::closeVncPassword on every other phase.
+                    _ => self.close_vnc_prompt(profile, cx),
+                }
+                self.session_state(profile, crate::sessions::state_name(state), state.detail(), cx);
+            }
+            // SessionPane::notice → MainWindow::notification(…, Warning).
+            RemoteDesktopEvent::Session(SessionEvent::Notice(text)) => {
+                self.notices.push(crate::notifications::Notice::warning(text.clone()));
+                cx.notify();
+            }
+            RemoteDesktopEvent::Session(_) => {}
+        }
+    }
+
+    /// SessionPane's PasswordRequired branch: the VncCredentialsDialog for this session.
+    fn open_vnc_prompt(
+        &mut self,
+        profile: &str,
+        view: Entity<cmremote_remote_view::RemoteDesktopView>,
+        request: cmremote_remote_protocols::CredentialRequest,
+        cx: &mut Context<Self>,
+    ) {
+        if self.vnc_prompts.iter().any(|prompt| prompt.profile == profile) {
+            return;
+        }
+        let request = crate::credentials::Request::Vnc {
+            username: request.username,
+            initial_username: request.initial_username,
+            saved_password: request.saved_password,
+        };
+        let Some((handle, dialog)) = crate::credentials::open_vnc(self.window_bounds, request, self.parity, cx) else { return };
+        let owner = profile.to_string();
+        let events = cx.subscribe(&dialog, move |this, _, event, cx| {
+            use crate::credentials::{Answer, Event};
+            this.close_vnc_prompt(&owner, cx);
+            match event {
+                Event::Accepted(Answer::Vnc { username, password }) => {
+                    let result = view.read(cx).session().map(|session| session.credentials(username, password.as_deref()));
+                    if let Some(Err(error)) = result {
+                        view.update(cx, |view, cx| view.set_status(error.to_string(), cx));
+                    }
+                }
+                // Cancel ends this connection attempt; the tab stays for Reconnect.
+                _ => view.update(cx, |view, cx| {
+                    view.disconnect();
+                    cx.notify();
+                }),
+            }
+        });
+        self.vnc_prompts.push(VncPrompt { profile: profile.to_string(), handle, dialog, _events: events });
+    }
+
+    fn close_vnc_prompt(&mut self, profile: &str, cx: &mut Context<Self>) {
+        let (closing, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.vnc_prompts).into_iter().partition(|p| p.profile == profile);
+        self.vnc_prompts = kept;
+        for prompt in closing {
+            crate::credentials::close_window(prompt.handle, cx);
+        }
+    }
+
+    /// The open VNC prompt, for the parity driver.
+    pub fn vnc_prompt(&self) -> Option<(AnyWindowHandle, Entity<crate::credentials::CredentialsDialog>)> {
+        self.vnc_prompts.first().map(|prompt| (prompt.handle, prompt.dialog.clone()))
     }
 
     /// SessionPane::disconnect and close: the tab goes away.
@@ -472,6 +585,11 @@ impl Shell {
     pub fn close_session(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.sessions.len() {
             let tab = self.sessions.remove(index);
+            // MainWindow::closePane.
+            if tab.active(cx) {
+                self.notices.push(crate::notifications::Notice::information(format!("Disconnecting {}", tab.description)));
+            }
+            self.close_vnc_prompt(&tab.profile.clone(), cx);
             tab.close(cx);
             self.active_session = if self.sessions.is_empty() { None } else { Some(index.min(self.sessions.len() - 1)) };
             cx.notify();
@@ -757,41 +875,67 @@ pub fn dock_area(p: &Palette, x: f32, y: f32, w: f32, h: f32, title: &str, focus
 }
 
 impl Shell {
-    /// A session panel (theme.qss `sessionPanel`): the tab strip on the window
-    /// color over a 2 px mid line, then the open session on the session surface.
+    /// A session panel: an ADS dock area (theme.qss `sessionPanel`) whose title bar holds one
+    /// CDockWidgetTab per session, over the open SessionPane: its status label, then the
+    /// desktop or terminal.
     fn session_panel(&self, ctx: &Ctx, x: f32, y: f32, w: f32, h: f32, cx: &mut App) -> Div {
         let p = ctx.p;
         // Session focus is not tracked yet: the strip shows the unfocused colors.
         let focused = false;
+        // CDockAreaTitleBar[sessionPanel]: the window color, 21 px plus a 2 px bottom border.
+        let bar = m::DOCK_TITLE;
         let strip_line = if focused { p.accent } else { p.mid };
-        let mut strip = at(0., 0., w - 2., m::DOCK_TITLE).bg(p.window).child(at(0., m::DOCK_TITLE - 2., w - 2., 2.).bg(strip_line));
+        let mut strip = at(0., 0., w - 2., bar + 2.).bg(p.window).child(at(0., bar, w - 2., 2.).bg(strip_line));
         let mut tab_x = 0.;
         for (index, tab) in self.sessions.iter().enumerate() {
             let active = self.active_session == Some(index);
-            // padding 0 2 0 8; the label, then the 16 px close button.
-            let advance = qtext::fonts(cx).map(|f| f.width(&tab.name, Weight::Regular, font::SIZE)).unwrap_or(0.).round();
-            let text_w = 8. + advance + 2. + 16. + 2.;
-            let mut cell = at(tab_x, 0., text_w, m::DOCK_TITLE - 2.);
+            // CDockWidgetTab[session]: QSS padding 0 2 0 8, the layout's 8 px left margin, the
+            // 16 px icon, 6 px, the caption (its advance), 4 px, the close button (16 px with
+            // 1 px margins, a 10 px icon), then 5 px.
+            let advance = qtext::fonts(cx).map(|f| f.width(&tab.caption, Weight::Regular, font::SIZE)).unwrap_or(0.).round();
+            let label_x = 8. + 8. + 16. + 6.;
+            let close_x = label_x + advance + 4. + 1.;
+            let tab_w = close_x + 16. + 1. + 5. + 2.;
+            let mut cell = at(tab_x, 0., tab_w, bar);
             if active {
                 cell = cell.bg(if focused { p.accent } else { p.mid });
             }
-            let color = if active && focused { p.highlighted_text } else { p.text };
+            let color = match (active, focused) {
+                (true, true) => p.highlighted_text,
+                (true, false) => p.text,
+                (false, _) => p.placeholder_text,
+            };
             cell = cell
-                .child(at(8., 0., text_w - 28., m::DOCK_TITLE - 2.).child(qtext::text(tab.name.clone(), color, Weight::Regular, Align::Left, false).size_full()))
-                .child(at(text_w - 18., 2.5, 16., 16.).child(glyph(Glyph::Close, color).size_full()));
+                .child(at(16., 2., 16., 16.).child(ctx.item_icon(&tab.icon.0, tab.icon.1, icons::Mode::Normal, cx)))
+                .child(at(label_x, 2., advance, 16.).child(qtext::text(tab.caption.clone(), color, Weight::Regular, Align::Center, false).size_full()))
+                .child(at(close_x, 2., 16., 16.).child(glyph(Glyph::Close, p.button_text).size_full()));
             strip = strip.child(cell);
-            tab_x += text_w;
+            tab_x += tab_w;
         }
-        let body = match self.active_session.and_then(|i| self.sessions.get(i)) {
-            Some(tab) => div().size_full().bg(cmremote_theme::SESSION_SURFACE).child(tab.element()),
-            None => div().size_full().bg(cmremote_theme::SESSION_SURFACE),
-        };
-        at(x, y, w, h)
-            .bg(p.window)
-            .border_1()
-            .border_color(p.button)
-            .child(strip)
-            .child(at(0., m::DOCK_TITLE, w - 2., h - 2. - m::DOCK_TITLE).child(body))
+        let body_h = h - 2. - (bar + 2.);
+        let mut body = at(0., bar + 2., w - 2., body_h);
+        if let Some(tab) = self.active_session.and_then(|i| self.sessions.get(i)) {
+            // SessionPane: the status QLabel (16 px, hidden while connected), then the view.
+            let status = tab.status(cx);
+            let top = if status.is_some() { 16. } else { 0. };
+            if let Some(status) = status {
+                body = body.child(at(0., 0., w - 2., 16.).child(label(status, p.window_text).size_full()));
+            }
+            let mut area = at(0., top, w - 2., body_h - top);
+            // DesktopView before its first frame: the base color and its centered placeholder
+            // label ("VNC desktop\nWaiting for decoded frames.\n\n").
+            if let Some(desktop) = tab.desktop_label(cx) {
+                let text = format!("{desktop}\nWaiting for decoded frames.\n\n");
+                let lines = text.split('\n').count() as f32;
+                let block = lines * qtext::LINE_SPACING;
+                area = area.bg(p.base).child(
+                    at(0., ((body_h - top - block) / 2.).floor(), w - 2., block)
+                        .child(qtext::label_paragraph(text, p.text, Weight::Regular, Align::Center).size_full()),
+                );
+            }
+            body = body.child(area.child(div().absolute().size_full().child(tab.element())));
+        }
+        at(x, y, w, h).bg(p.window).border_1().border_color(p.button).child(strip).child(body)
     }
 
     fn title_row(&self, ctx: &Ctx, layout: &Layout, cx: &mut Context<Self>) -> Div {

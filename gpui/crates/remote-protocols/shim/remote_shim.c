@@ -1,5 +1,5 @@
-/* See remote_shim.h. Prototype scope: connect, GDI framebuffer delivery,
- * pointer and keyboard input. Certificate policy, credentials prompts,
+/* See remote_shim.h. RDP prototype scope: connect, GDI framebuffer delivery,
+ * pointer and keyboard input (VNC is in vnc_shim.c). Certificate policy, credentials prompts,
  * clipboard, drive redirection, GFX/H.264 and dynamic resize stay in the Qt
  * RdpWorker for now; 03-architecture.md lists how they move. */
 #include "remote_shim.h"
@@ -13,7 +13,6 @@
 #include <freerdp/input.h>
 #include <winpr/synch.h>
 
-#include <rfb/rfbclient.h>
 
 /* ---- input queue shared by both protocols ------------------------------ */
 
@@ -166,7 +165,7 @@ cmr_rdp* cmr_rdp_new(const char* host, int port, const char* username, const cha
 
 int cmr_rdp_run(cmr_rdp* s) {
     freerdp* instance = s->instance;
-    if (s->sink.state) s->sink.state(s->sink.user, CMR_CONNECTING, "Connecting");
+    /* RdpWorker reports nothing until connected or failed; the pane starts at "RDP — connecting". */
     if (!freerdp_connect(instance)) {
         if (s->sink.state) s->sink.state(s->sink.user, CMR_FAILED, freerdp_get_last_error_name(freerdp_get_last_error(instance->context)));
         return 0;
@@ -214,96 +213,5 @@ void cmr_rdp_free(cmr_rdp* s) {
     if (!s) return;
     if (s->instance) { freerdp_context_free(s->instance); freerdp_free(s->instance); }
     if (s->wake) CloseHandle(s->wake);
-    free(s);
-}
-
-/* ---- VNC ---------------------------------------------------------------- */
-
-struct cmr_vnc {
-    rfbClient* client;
-    cmr_sink sink;
-    cmr_queue input;
-    char* password;
-    volatile int stopping;
-};
-
-static int vnc_tag;
-
-static cmr_vnc* vnc_of(rfbClient* client) { return (cmr_vnc*)rfbClientGetClientData(client, &vnc_tag); }
-
-static char* vnc_password(rfbClient* client) {
-    cmr_vnc* s = vnc_of(client);
-    return strdup(s->password ? s->password : ""); /* LibVNCClient frees it */
-}
-
-static void vnc_update(rfbClient* client, int x, int y, int w, int h) {
-    cmr_vnc* s = vnc_of(client);
-    if (s->stopping || !s->sink.frame || !client->frameBuffer) return;
-    s->sink.frame(s->sink.user, client->frameBuffer, client->width, client->height, client->width * 4, x, y, w, h);
-}
-
-cmr_vnc* cmr_vnc_new(const char* host, int port, const char* password, cmr_sink sink) {
-    cmr_vnc* s = calloc(1, sizeof *s);
-    if (!s) return NULL;
-    s->sink = sink;
-    queue_init(&s->input);
-    s->password = password ? strdup(password) : NULL;
-    /* 8 bits per sample, 3 samples, 4 bytes per pixel. */
-    rfbClient* client = rfbGetClient(8, 3, 4);
-    if (!client) { free(s->password); free(s); return NULL; }
-    /* BGRA in memory, which is what GPUI's RenderImage expects. */
-    client->format.redShift = 16; client->format.greenShift = 8; client->format.blueShift = 0;
-    /* VncWorker's session settings: lossless encodings only (no JPEG), the same
-       preference order and compression level, a shared desktop, and the cursor sent
-       as a shape instead of being drawn into the framebuffer. */
-    client->appData.shareDesktop = TRUE; client->appData.useRemoteCursor = TRUE; client->appData.enableJPEG = FALSE;
-    client->appData.encodingsString = "zrle tight trle copyrect hextile zlib raw";
-    client->appData.compressLevel = 6;
-    client->GetPassword = vnc_password;
-    client->GotFrameBufferUpdate = vnc_update;
-    client->serverHost = strdup(host);
-    client->serverPort = port;
-    rfbClientSetClientData(client, &vnc_tag, s);
-    s->client = client;
-    return s;
-}
-
-int cmr_vnc_run(cmr_vnc* s) {
-    rfbClient* client = s->client;
-    if (s->sink.state) s->sink.state(s->sink.user, CMR_CONNECTING, "Connecting");
-    int argc = 0;
-    if (!rfbInitClient(client, &argc, NULL)) {
-        s->client = NULL; /* rfbInitClient frees the client on failure */
-        if (s->sink.state) s->sink.state(s->sink.user, CMR_FAILED, "VNC connection failed");
-        return 0;
-    }
-    if (s->sink.state) s->sink.state(s->sink.user, CMR_CONNECTED, "VNC connected");
-    cmr_input batch[64];
-    while (!s->stopping) {
-        int n;
-        while ((n = queue_take(&s->input, batch, 64)) > 0) {
-            for (int i = 0; i < n; i++) {
-                if (batch[i].kind == INPUT_MOUSE) SendPointerEvent(client, batch[i].a, batch[i].b, batch[i].c);
-                else SendKeyEvent(client, (uint32_t)batch[i].b, batch[i].a ? TRUE : FALSE);
-            }
-        }
-        int ready = WaitForMessage(client, 4000); /* microseconds: keeps input latency low */
-        if (ready < 0) break;
-        if (ready > 0 && !HandleRFBServerMessage(client)) break;
-    }
-    if (s->sink.state) s->sink.state(s->sink.user, CMR_DISCONNECTED, "Disconnected");
-    return 1;
-}
-
-void cmr_vnc_stop(cmr_vnc* s) { s->stopping = 1; }
-
-void cmr_vnc_pointer(cmr_vnc* s, int x, int y, int buttons) { queue_push(&s->input, (cmr_input){INPUT_MOUSE, x, y, buttons}); }
-
-void cmr_vnc_key(cmr_vnc* s, int down, uint32_t keysym) { queue_push(&s->input, (cmr_input){INPUT_KEY, down, (int)keysym, 0}); }
-
-void cmr_vnc_free(cmr_vnc* s) {
-    if (!s) return;
-    if (s->client) rfbClientCleanup(s->client);
-    if (s->password) { memset(s->password, 0, strlen(s->password)); free(s->password); }
     free(s);
 }

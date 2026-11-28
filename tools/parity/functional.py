@@ -2,10 +2,9 @@
 """Functional parity tests of the GPUI app against the repository's protocol
 fixtures (Phase 6). The real app is driven through the parity control socket,
 exactly as a user would use it: connections open from the tree, RDP and SSH
-credentials are entered in the credentials prompt and confirmed with OK, input
-goes through the session, and every check observes the remote side. (VNC asks
-during the handshake in Qt; that prompt is not ported yet, so VNC passwords are
-still supplied with the `credentials` command.)
+credentials are entered in the credentials prompt and confirmed with OK, the VNC
+password in the prompt the server's handshake opens, input goes through the
+session, and every check observes the remote side.
 
   .dev/parity-venv/bin/python tools/parity/functional.py [--only NAME]
 
@@ -32,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import capture  # noqa: E402  (Control, APPS)
+import fixtures  # noqa: E402  (recreate)
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = Path('/Users/Shared/cmremote-parity/functional')
@@ -186,9 +186,17 @@ def ssh_unreachable(t):
     return 'closed port fails cleanly: ' + state
 
 
+def fresh_vnc():
+    """Each VNC test starts on a fresh server (TigerVNC's blacklist, fixtures.fresh)."""
+    fixtures.fresh('cmremote-gpui-vnc')
+
+
 def vnc(t):
-    t.c.send(f'credentials vnc-fixture {SECRET}')
+    fresh_vnc()
+    # Qt connects first and asks only when the server's VncAuth challenge arrives.
     t.c.send('connect vnc-fixture')
+    t.until('password prompt from the handshake', lambda r: r.startswith('vnc credentials'), 'session-state')
+    t.accept(SECRET)
     state = t.until('desktop frames', lambda r: r.startswith('vnc connected') and int(r.split()[3]) > 0, 'session-state')
     size = state.split()[2]
     time.sleep(2)  # let the XFCE desktop settle
@@ -206,10 +214,48 @@ def vnc(t):
 
 
 def vnc_wrong_password(t):
-    t.c.send(f'credentials vnc-fixture {WRONG}')
+    fresh_vnc()
     t.c.send('connect vnc-fixture')
+    t.accept(WRONG)
     state = t.until('rejection', lambda r: 'failed' in r or 'disconnected' in r, 'session-state')
+    assert 'rejected_the_password' in state, f'expected the VncWorker rejection text, got {state}'
     return 'wrong password: ' + state
+
+
+def vnc_cancel(t):
+    # Cancel ends this connection attempt; the tab stays for Reconnect (SessionPane).
+    fresh_vnc()
+    t.c.send('connect vnc-fixture')
+    t.until('password prompt', lambda r: r.startswith('vnc credentials'), 'session-state')
+    t.c.send('dialog-cancel')
+    assert t.ask('dialog-accept').startswith('ERR'), 'the prompt stayed open'
+    assert t.ask('sessions').split()[0] == '1', 'Cancel closed the tab'
+    return 'Cancel in the VNC prompt ends the attempt and keeps the tab'
+
+
+def notifications(t):
+    # MainWindow's notifications for a session, compared with what the Qt app posts for
+    # the same VNC login (recorded with the Qt driver's `notices`).
+    fresh_vnc()
+    before = len(t.ask('notices').split('\x1f'))
+    t.c.send('connect vnc-fixture')
+    t.until('password prompt', lambda r: r.startswith('vnc credentials'), 'session-state')
+    t.accept(SECRET)
+    t.until('connected', lambda r: r.startswith('vnc connected'), 'session-state')
+    t.c.send('disconnect')
+    notices = t.ask('notices').split('\x1f')[before:]
+    prefix = 'Information|VNC 127.0.0.1:35900 (vnc-fixture): '
+    # Both apps read the worker's phase when the UI thread drains it, so phases that pass
+    # while the UI is busy are skipped (Qt showed "authenticating" before and after the
+    # prompt on loopback). Which "connecting — VNC — …" details appear is timing; the order,
+    # levels and texts are not.
+    assert notices[0] == 'Information|Opening VNC 127.0.0.1:35900 (vnc-fixture)', notices
+    assert notices[-2:] == [prefix + 'connected', 'Information|Disconnecting VNC 127.0.0.1:35900 (vnc-fixture)'], notices
+    middle = notices[1:-2]
+    assert prefix + 'connecting — VNC — password required' in middle, notices
+    allowed = {'resolving host', 'connecting', 'authenticating', 'password required'}
+    assert all(n.startswith(prefix + 'connecting — VNC — ') and n.split(' — ')[-1] in allowed for n in middle), notices
+    return 'Opening, state and Disconnecting notifications match the Qt app for a VNC login'
 
 
 def rdp(t):
@@ -301,7 +347,8 @@ def folder_connect(t):
     return 'folder Connect prompts for each connection in turn and opens both sessions'
 
 
-TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, rdp, rdp_wrong_password, tabs, tree_menu, folder_connect]
+TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
+         rdp, rdp_wrong_password, tabs, tree_menu, folder_connect]
 
 
 def main():

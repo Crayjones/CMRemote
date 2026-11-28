@@ -14,15 +14,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cmremote_remote_protocols::{keys, Session, SessionState, Target};
+use cmremote_remote_protocols::{keys, Session, SessionEvent, SessionState, Target};
 use futures::StreamExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use smallvec::smallvec;
 
 /// Qt `QWidget#sessionSurface` (theme.qss) and `QLabel#sessionMessage`.
-const SESSION_SURFACE: u32 = 0x191919;
-const SESSION_MESSAGE: u32 = 0xdddddd;
 
 /// Where the desktop was last painted, for mapping pointer positions.
 #[derive(Clone, Copy)]
@@ -57,6 +55,8 @@ pub struct RemoteDesktopView {
 
 pub enum RemoteDesktopEvent {
     StateChanged(SessionState),
+    /// Anything else the protocol reports (notices, clipboard, resize support, cursor).
+    Session(SessionEvent),
 }
 
 impl EventEmitter<RemoteDesktopEvent> for RemoteDesktopView {}
@@ -64,23 +64,38 @@ impl EventEmitter<RemoteDesktopEvent> for RemoteDesktopView {}
 impl RemoteDesktopView {
     pub fn connect(target: Target, cx: &mut Context<Self>) -> Self {
         let (frame_tx, mut frame_rx) = futures::channel::mpsc::unbounded::<()>();
-        let (state_tx, mut state_rx) = futures::channel::mpsc::unbounded::<SessionState>();
+        let (event_tx, mut event_rx) = futures::channel::mpsc::unbounded::<SessionEvent>();
         let session = Session::start(
             target,
             move || { let _ = frame_tx.unbounded_send(()); },
-            move |state| { let _ = state_tx.unbounded_send(state); },
+            move |event| { let _ = event_tx.unbounded_send(event); },
         );
         let (session, status) = match session {
-            Ok(session) => (Some(session), "Connecting…".into()),
+            Ok(session) => {
+                let status = session.state().detail().to_string().into();
+                (Some(session), status)
+            }
             Err(error) => (None, error.into()),
         };
         let pump = cx.spawn(async move |this, cx| {
             loop {
                 futures::select! {
                     frame = frame_rx.next() => if frame.is_none() { break },
-                    state = state_rx.next() => match state {
-                        Some(state) => {
-                            if this.update(cx, |view, cx| view.state_changed(state, cx)).is_err() { break }
+                    event = event_rx.next() => match event {
+                        Some(event) => {
+                            // The worker's state is read when the UI drains it (VncWorker::drain), so
+                            // phases that pass before the UI runs are never seen: only the last of the
+                            // states queued together is applied. Other events keep their order.
+                            let mut batch = vec![event];
+                            while let Ok(next) = event_rx.try_recv() {
+                                batch.push(next);
+                            }
+                            let last_state = batch.iter().rposition(|e| matches!(e, SessionEvent::State(_)));
+                            let batch = batch.into_iter().enumerate()
+                                .filter(|(i, e)| !matches!(e, SessionEvent::State(_)) || Some(*i) == last_state)
+                                .map(|(_, e)| e)
+                                .collect::<Vec<_>>();
+                            if this.update(cx, |view, cx| for event in batch { view.session_event(event, cx) }).is_err() { break }
                             continue;
                         }
                         None => break,
@@ -107,22 +122,38 @@ impl RemoteDesktopView {
     }
 
     pub fn stats(&self) -> FrameStats { self.stats }
+    /// SessionPane's status text; empty while connected.
+    pub fn status(&self) -> &str { &self.status }
+    /// Whether a frame has been presented (DesktopView hides its placeholder then).
+    pub fn has_frame(&self) -> bool { self.image.is_some() }
     pub fn session(&self) -> Option<&Session> { self.session.as_ref() }
 
-    /// Ends the session (Session's Drop stops the protocol thread and joins it).
+    /// SessionPane::shutdown: ends the session (Session's Drop stops the protocol thread and
+    /// joins it); the tab stays for Reconnect.
     pub fn disconnect(&mut self) {
         self.session = None;
-        self.status = "Disconnected.".into();
+        self.status = "Disconnected — use Reconnect or close this tab".into();
     }
 
-    fn state_changed(&mut self, state: SessionState, cx: &mut Context<Self>) {
-        self.status = match &state {
-            SessionState::Connecting => "Connecting…".into(),
-            SessionState::Connected => SharedString::default(),
-            SessionState::Disconnected => "Disconnected".into(),
-            SessionState::Failed(message) => format!("Connection failed: {message}").into(),
-        };
-        cx.emit(RemoteDesktopEvent::StateChanged(state));
+    /// Shows a status text in place of the desktop (SessionPane's status label).
+    pub fn set_status(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.status = text.into();
+        cx.notify();
+    }
+
+    fn session_event(&mut self, event: SessionEvent, cx: &mut Context<Self>) {
+        // After shutdown the stopped worker's last reports belong to no session (SessionPane's
+        // `current()` check).
+        if self.session.is_none() {
+            return;
+        }
+        match event {
+            SessionEvent::State(state) => {
+                self.status = state.detail().to_string().into();
+                cx.emit(RemoteDesktopEvent::StateChanged(state));
+            }
+            other => cx.emit(RemoteDesktopEvent::Session(other)),
+        }
         cx.notify();
     }
 
@@ -250,20 +281,10 @@ impl Render for RemoteDesktopView {
             .id("remote-desktop")
             .track_focus(&self.focus)
             .size_full()
-            .bg(rgb(SESSION_SURFACE))
+            // DesktopView clears to black once it draws a frame (letterbox bars); before
+            // that the panel's placeholder shows through.
+            .when(self.image.is_some(), |this| this.bg(rgb(0x000000)))
             .child(surface)
-            .when(!self.status.is_empty(), |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(rgb(SESSION_MESSAGE))
-                        .child(self.status.clone()),
-                )
-            })
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, _| {
                 let buttons = view.buttons;
                 view.send_pointer(event.position, buttons, 0);

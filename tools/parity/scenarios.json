@@ -249,6 +249,60 @@
    "settle": 1.0,
    "capture": "grab",
    "grab": "SshCredentialsDialog"
+  },
+  {
+   "name": "dialog-credentials-vnc-light",
+   "description": "VNC password prompt, opened by the server's VncAuth challenge (needs the VNC fixture: fixtures.py up)",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop"
+   ],
+   "settle": 2.0,
+   "capture": "grab",
+   "grab": "VncCredentialsDialog",
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "dialog-credentials-vnc-dark",
+   "description": "VNC password prompt, opened by the server's VncAuth challenge (needs the VNC fixture: fixtures.py up)",
+   "theme": "dark",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop"
+   ],
+   "settle": 2.0,
+   "capture": "grab",
+   "grab": "VncCredentialsDialog",
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "dialog-credentials-vnc-error-light",
+   "description": "VNC password prompt after OK with an empty password: the error label (needs the VNC fixture)",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-accept"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "VncCredentialsDialog",
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "session-vnc-password-light",
+   "description": "Main window with a VNC session waiting at the password prompt: session tab, status strip and state notifications (needs the VNC fixture)",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2"
+   ],
+   "settle": 0.5,
+   "capture": "main",
+   "recreate": "cmremote-gpui-vnc"
   }
  ]
 }

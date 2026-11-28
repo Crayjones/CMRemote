@@ -3,6 +3,7 @@
 
   python3 tools/parity/fixtures.py up     # build the Dockerfile targets and run them
   python3 tools/parity/fixtures.py down   # remove the containers
+  python3 tools/parity/fixtures.py recreate [NAME...]   # fresh containers from the built images
 
 The fixtures are the repository's own Dockerfile targets (rdp-fixture, ssh-fixture,
 vnc-fixture). They are bound to 127.0.0.1 only, on ports that don't clash with
@@ -58,6 +59,26 @@ def recreate(name, env=None):
         '-p', f'127.0.0.1:{host_port}:{port}', f'{name}-fixture', env=env or environment())
 
 
+def fresh(name, timeout=20):
+    """Recreates a fixture and waits until it answers on its port: TigerVNC blacklists the
+    address after repeated failed or cancelled logins ("Too many security failures")."""
+    import socket
+    import time
+    recreate(name)
+    host_port = FIXTURES[name][1]
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with socket.create_connection(('127.0.0.1', int(host_port)), timeout=1) as probe:
+                probe.settimeout(2)
+                if probe.recv(4):
+                    return
+        except OSError:
+            pass
+        time.sleep(0.3)
+    raise RuntimeError(f'{name} did not come back')
+
+
 def up():
     env = environment()
     for name, (target, host_port, _, _) in FIXTURES.items():
@@ -75,6 +96,13 @@ def down():
 
 if __name__ == '__main__':
     command = sys.argv[1] if len(sys.argv) > 1 else ''
-    if command not in ('up', 'down'):
+    if command == 'recreate':
+        # A fresh container per name, e.g. after TigerVNC blacklisted the loopback address
+        # for repeated failed or cancelled logins ("Too many security failures").
+        for name in sys.argv[2:] or list(FIXTURES):
+            recreate(name)
+            print(f'recreated {name}')
+    elif command in ('up', 'down'):
+        up() if command == 'up' else down()
+    else:
         sys.exit(__doc__)
-    up() if command == 'up' else down()

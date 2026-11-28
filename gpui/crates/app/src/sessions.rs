@@ -13,7 +13,6 @@ use cmremote_remote_protocols::{keys, Session, SessionState, Target};
 use cmremote_remote_view::RemoteDesktopView;
 use cmremote_terminal::{Appearance, Auth, Key, Screen, SshSession, State, ALT, CTRL, SHIFT};
 use futures::StreamExt;
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 /// What a session connects to: a profile's effective values plus the password
@@ -37,14 +36,42 @@ pub enum View {
 
 pub struct SessionTab {
     pub profile: String,
-    pub name: String,
     pub protocol: String,
+    /// The dock tab's icon (ConnectionIcons::profile) and caption ("VNC · name").
+    pub icon: (String, bool),
+    pub caption: String,
+    /// MainWindow::describeSession: "VNC user@host:port (name)".
+    pub description: String,
     pub view: View,
+    pub subscriptions: Vec<Subscription>,
+}
+
+/// A session's state as SessionPane emits it ("connecting", "connected", "failed",
+/// "disconnected") with its status text.
+pub struct StateChange {
+    pub name: &'static str,
+    pub detail: String,
+}
+
+/// SessionPane::state's name for a protocol state.
+pub fn state_name(state: &SessionState) -> &'static str {
+    match state {
+        SessionState::Connected => "connected",
+        SessionState::Failed(_) => "failed",
+        SessionState::Disconnected(_) => "disconnected",
+        SessionState::Connecting(_) | SessionState::CredentialsRequired(_) => "connecting",
+    }
 }
 
 impl SessionTab {
     /// SessionPane::connect for one profile.
-    pub fn open(connect: Connect, data: &std::path::Path, cx: &mut App) -> Result<Self, String> {
+    pub fn open(connect: Connect, icon: (String, bool), data: &std::path::Path, cx: &mut App) -> Result<Self, String> {
+        // RdpTarget::endpoint: host:port, IPv6 hosts in brackets.
+        let host = if connect.host.contains(':') { format!("[{}]", connect.host) } else { connect.host.clone() };
+        let user = if connect.username.is_empty() { String::new() } else { format!("{}@", connect.username) };
+        let protocol = connect.protocol.to_uppercase();
+        let description = format!("{protocol} {user}{host}:{} ({})", connect.port, connect.name);
+        let caption = format!("{protocol} · {}", connect.name);
         let view = match connect.protocol.as_str() {
             "rdp" => {
                 let target = Target::Rdp {
@@ -62,7 +89,12 @@ impl SessionTab {
                 View::Desktop(cx.new(|cx| RemoteDesktopView::connect(target, cx)))
             }
             "vnc" => {
-                let target = Target::Vnc { host: connect.host.clone(), port: connect.port, password: connect.password.clone() };
+                let target = Target::Vnc {
+                    host: connect.host.clone(),
+                    port: connect.port,
+                    username: connect.username.clone(),
+                    password: connect.password.clone(),
+                };
                 View::Desktop(cx.new(|cx| RemoteDesktopView::connect(target, cx)))
             }
             "ssh" => {
@@ -76,7 +108,33 @@ impl SessionTab {
             }
             other => return Err(format!("{other} sessions are not supported")),
         };
-        Ok(Self { profile: connect.profile, name: connect.name, protocol: connect.protocol, view })
+        Ok(Self { profile: connect.profile, protocol: connect.protocol, icon, caption, description, view, subscriptions: Vec::new() })
+    }
+
+    /// SessionPane's status label: the state's text, hidden (None) while connected.
+    pub fn status(&self, cx: &App) -> Option<String> {
+        let text = match &self.view {
+            View::Desktop(view) => view.read(cx).status().to_string(),
+            View::Terminal(view) => view.read(cx).status(),
+        };
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// DesktopView's placeholder label before the first frame ("VNC desktop").
+    pub fn desktop_label(&self, cx: &App) -> Option<&'static str> {
+        match &self.view {
+            View::Desktop(view) if !view.read(cx).has_frame() => Some(if self.protocol == "vnc" { "VNC desktop" } else { "RDP desktop" }),
+            _ => None,
+        }
+    }
+
+    /// SessionPane::active(): set when a connection starts and cleared only by shutdown
+    /// (a failed session stays active until its tab is closed or reconnected).
+    pub fn active(&self, cx: &App) -> bool {
+        match &self.view {
+            View::Desktop(view) => view.read(cx).session().is_some(),
+            View::Terminal(view) => view.read(cx).failure.is_none(),
+        }
     }
 
     pub fn element(&self) -> AnyView {
@@ -94,10 +152,9 @@ impl SessionTab {
                 match view.session() {
                     Some(session) => {
                         let state = match session.state() {
-                            SessionState::Connecting => "connecting".to_string(),
-                            SessionState::Connected => "connected".to_string(),
-                            SessionState::Disconnected => "disconnected".to_string(),
                             SessionState::Failed(e) => format!("failed:{}", e.replace(' ', "_")),
+                            SessionState::CredentialsRequired(_) => "credentials".to_string(),
+                            other => state_name(&other).to_string(),
                         };
                         let updates = session.stats().frames.load(std::sync::atomic::Ordering::Relaxed);
                         let fb = session.framebuffer();
@@ -143,7 +200,7 @@ impl SessionTab {
     pub fn close(&self, cx: &mut App) {
         match &self.view {
             View::Desktop(view) => view.update(cx, |view, _| view.disconnect()),
-            View::Terminal(view) => view.update(cx, |view, _| view.session.stop()),
+            View::Terminal(view) => view.update(cx, |view, _| view.stop()),
         }
     }
 }
@@ -187,8 +244,14 @@ pub struct TerminalView {
     cell: Option<(f32, f32, f32)>,
     /// The pty size the server has; SessionPane forwards resizes only while active.
     remote_size: (u16, u16),
+    /// The state last reported (SshWorker's phase as the GUI drained it).
+    reported: Option<State>,
+    /// Set by shutdown: the text shown instead of the state's (SessionPane::shutdown).
+    pub failure: Option<String>,
     _pump: Task<()>,
 }
+
+impl EventEmitter<StateChange> for TerminalView {}
 
 const FONT_FAMILY: &str = "Menlo";
 
@@ -211,7 +274,17 @@ impl TerminalView {
                     }
                 }
             });
-            Self { screen, session, appearance, focus: cx.focus_handle(), cell: None, remote_size: (rows, columns), _pump: pump }
+            Self {
+                screen,
+                session,
+                appearance,
+                focus: cx.focus_handle(),
+                cell: None,
+                remote_size: (rows, columns),
+                reported: None,
+                failure: None,
+                _pump: pump,
+            }
         }))
     }
 
@@ -220,7 +293,43 @@ impl TerminalView {
             self.screen.feed(&packet);
         }
         self.sync_size();
+        // SshWorker::phaseChanged, as SessionPane::startSsh turns it into state and text.
+        let state = self.session.state();
+        // SessionPane ignores a worker's phases once the pane has shut down.
+        if self.failure.is_none() && self.reported != Some(state) && state != State::Resolving {
+            self.reported = Some(state);
+            let name = match state {
+                State::Connected => "connected",
+                State::Failed => "failed",
+                State::Disconnected | State::Cancelled => "disconnected",
+                _ => "connecting",
+            };
+            cx.emit(StateChange { name, detail: self.status() });
+        }
         cx.notify();
+    }
+
+    /// SessionPane::startSsh's status texts.
+    pub fn status(&self) -> String {
+        if let Some(failure) = &self.failure {
+            return failure.clone();
+        }
+        match self.session.state() {
+            State::Connected => String::new(),
+            State::WaitingTrust => "SSH — verify server key".into(),
+            State::Authenticating => "SSH — authenticating".into(),
+            State::Failed | State::Disconnected | State::Cancelled => match self.session.error() {
+                Some(error) if !error.is_empty() => error.to_string(),
+                _ => "SSH — disconnected; use Reconnect or close this tab".into(),
+            },
+            _ => "SSH — connecting".into(),
+        }
+    }
+
+    /// SessionPane::shutdown for a terminal.
+    pub fn stop(&mut self) {
+        self.session.stop();
+        self.failure = Some("Disconnected — use Reconnect or close this tab".into());
     }
 
     /// Sends the grid size to the server once the session is active (TerminalView::viewportChanged
@@ -340,10 +449,6 @@ impl Render for TerminalView {
             cells.push((0..columns).map(|c| self.screen.cell(r, c)).collect::<Vec<_>>());
         }
         let cursor = self.screen.cursor();
-        let message = match (self.session.state(), self.session.error()) {
-            (State::Failed, Some(error)) => Some(error.to_string()),
-            _ => None,
-        };
         let entity = cx.entity();
         div()
             .id("terminal")
@@ -404,17 +509,6 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
-            .when_some(message, |this, message| {
-                this.child(
-                    div()
-                        .absolute()
-                        .left(px(8.))
-                        .bottom(px(8.))
-                        .right(px(8.))
-                        .text_color(rgb(0xdddddd))
-                        .child(message),
-                )
-            })
     }
 }
 

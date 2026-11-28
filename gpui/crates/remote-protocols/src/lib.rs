@@ -20,6 +20,10 @@ mod ffi {
         pub user: *mut c_void,
         pub frame: Option<unsafe extern "C" fn(*mut c_void, *const u8, c_int, c_int, c_int, c_int, c_int, c_int, c_int)>,
         pub state: Option<unsafe extern "C" fn(*mut c_void, c_int, *const c_char)>,
+        pub clipboard: Option<unsafe extern "C" fn(*mut c_void, *const c_char, c_int)>,
+        pub notice: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+        pub resizable: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+        pub cursor: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int, *const u8)>,
     }
     #[repr(C)]
     pub struct Rdp(c_void);
@@ -34,22 +38,97 @@ mod ffi {
         pub fn cmr_rdp_mouse(s: *mut Rdp, flags: u16, x: u16, y: u16);
         pub fn cmr_rdp_key(s: *mut Rdp, down: c_int, scancode: u16);
         pub fn cmr_rdp_free(s: *mut Rdp);
-        pub fn cmr_vnc_new(host: *const c_char, port: c_int, password: *const c_char, sink: Sink) -> *mut Vnc;
+        pub fn cmr_vnc_new(host: *const c_char, port: c_int, username: *const c_char, password: *const c_char, sink: Sink) -> *mut Vnc;
         pub fn cmr_vnc_run(s: *mut Vnc) -> c_int;
         pub fn cmr_vnc_stop(s: *mut Vnc);
-        pub fn cmr_vnc_pointer(s: *mut Vnc, x: c_int, y: c_int, buttons: c_int);
-        pub fn cmr_vnc_key(s: *mut Vnc, down: c_int, keysym: u32);
+        pub fn cmr_vnc_pointer(s: *mut Vnc, x: c_int, y: c_int, buttons: c_int) -> c_int;
+        pub fn cmr_vnc_key(s: *mut Vnc, down: c_int, keysym: u32) -> c_int;
+        pub fn cmr_vnc_clipboard(s: *mut Vnc, latin1: *const c_char, length: c_int) -> c_int;
+        pub fn cmr_vnc_resize(s: *mut Vnc, width: c_int, height: c_int) -> c_int;
+        pub fn cmr_vnc_credentials(s: *mut Vnc, username: *const c_char, password: *const c_char) -> c_int;
+        pub fn cmr_vnc_cancel_credentials(s: *mut Vnc) -> c_int;
+        pub fn cmr_vnc_prompt(s: *mut Vnc, username: *mut c_char, size: c_int, saved_password: *mut c_int) -> c_int;
         pub fn cmr_vnc_free(s: *mut Vnc);
     }
 }
 
-/// Connection state reported by the protocol thread.
+/// Connection state reported by the protocol thread, with the session pane's text
+/// (SessionPane's status label: VncWorker and RdpWorker details).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionState {
-    Connecting,
+    Connecting(String),
     Connected,
-    Disconnected,
+    Disconnected(String),
     Failed(String),
+    /// VNC: the server asked for credentials that weren't saved. The handshake waits
+    /// for [`Session::credentials`] or [`Session::cancel_credentials`].
+    CredentialsRequired(CredentialRequest),
+}
+
+impl SessionState {
+    /// The status text Qt's SessionPane shows for this state (hidden when connected).
+    pub fn detail(&self) -> &str {
+        match self {
+            SessionState::Connecting(text) | SessionState::Disconnected(text) | SessionState::Failed(text) => text,
+            SessionState::Connected => "",
+            SessionState::CredentialsRequired(request) => {
+                if request.username { "VNC — username and password required" } else { "VNC — password required" }
+            }
+        }
+    }
+}
+
+/// VncCredentialsRequest: what the VNC prompt asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CredentialRequest {
+    /// VeNCrypt Plain types also ask for a username.
+    pub username: bool,
+    pub initial_username: String,
+    /// An empty password field uses the saved password.
+    pub saved_password: bool,
+}
+
+/// A server cursor: BGRA pixels with alpha 0 or 255.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    pub hot: (u32, u32),
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// Everything but frames, delivered in order from the protocol thread.
+#[derive(Clone, Debug)]
+pub enum SessionEvent {
+    State(SessionState),
+    /// A notice for the notification area (VncWorker::securityWarning).
+    Notice(String),
+    /// Remote clipboard text.
+    Clipboard(String),
+    /// Whether the server accepts desktop resize requests.
+    Resizable(bool),
+    /// The server cursor changed; None hides it.
+    Cursor(Option<Cursor>),
+}
+
+/// Why [`Session::credentials`] did not deliver an answer (VncWorker::credentials's texts).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CredentialsError {
+    NotWaiting,
+    InvalidPassword,
+    PasswordNeeded,
+    UsernameNeeded,
+}
+
+impl std::fmt::Display for CredentialsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            CredentialsError::NotWaiting => "VNC credentials could not be delivered",
+            CredentialsError::InvalidPassword => "VNC passwords must be 1–4096 bytes without NUL characters.",
+            CredentialsError::PasswordNeeded => "Enter the VNC password.",
+            CredentialsError::UsernameNeeded => "Enter the VNC username.",
+        })
+    }
 }
 
 /// The remote desktop's pixels: tightly packed BGRA, alpha forced opaque.
@@ -118,8 +197,10 @@ struct Shared {
     state: Mutex<SessionState>,
     wake_pending: AtomicBool,
     on_frame: Box<dyn Fn() + Send + Sync>,
-    on_state: Box<dyn Fn(SessionState) + Send + Sync>,
+    on_event: Box<dyn Fn(SessionEvent) + Send + Sync>,
     stats: SessionStats,
+    /// Set once the protocol object exists, so the state callback can read the prompt.
+    vnc: std::sync::atomic::AtomicPtr<ffi::Vnc>,
 }
 
 unsafe extern "C" fn frame_callback(user: *mut c_void, data: *const u8, width: c_int, height: c_int, stride: c_int,
@@ -146,17 +227,63 @@ unsafe extern "C" fn frame_callback(user: *mut c_void, data: *const u8, width: c
     }
 }
 
+fn c_text(text: *const c_char) -> String {
+    if text.is_null() { String::new() } else { unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned() }
+}
+
 unsafe extern "C" fn state_callback(user: *mut c_void, state: c_int, message: *const c_char) {
     let shared = unsafe { &*(user as *const Shared) };
-    let message = if message.is_null() { String::new() } else { unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned() };
+    let message = c_text(message);
     let state = match state {
-        0 => SessionState::Connecting,
+        0 => SessionState::Connecting(message),
         1 => SessionState::Connected,
-        2 => SessionState::Disconnected,
+        2 => SessionState::Disconnected(message),
+        4 | 5 => {
+            let raw = shared.vnc.load(Ordering::Acquire);
+            let mut username = vec![0 as c_char; 4100];
+            let mut saved = 0;
+            if !raw.is_null() {
+                unsafe { ffi::cmr_vnc_prompt(raw, username.as_mut_ptr(), username.len() as c_int, &mut saved) };
+            }
+            SessionState::CredentialsRequired(CredentialRequest {
+                username: state == 5,
+                initial_username: c_text(username.as_ptr()),
+                saved_password: saved != 0,
+            })
+        }
         _ => SessionState::Failed(message),
     };
     *shared.state.lock().unwrap() = state.clone();
-    (shared.on_state)(state);
+    (shared.on_event)(SessionEvent::State(state));
+}
+
+unsafe extern "C" fn clipboard_callback(user: *mut c_void, text: *const c_char, length: c_int) {
+    let shared = unsafe { &*(user as *const Shared) };
+    if text.is_null() || length < 0 { return; }
+    // Classic RFB cut text is ISO 8859-1.
+    let bytes = unsafe { std::slice::from_raw_parts(text as *const u8, length as usize) };
+    (shared.on_event)(SessionEvent::Clipboard(bytes.iter().map(|&b| b as char).collect()));
+}
+
+unsafe extern "C" fn notice_callback(user: *mut c_void, message: *const c_char) {
+    let shared = unsafe { &*(user as *const Shared) };
+    (shared.on_event)(SessionEvent::Notice(c_text(message)));
+}
+
+unsafe extern "C" fn resizable_callback(user: *mut c_void, resizable: c_int) {
+    let shared = unsafe { &*(user as *const Shared) };
+    (shared.on_event)(SessionEvent::Resizable(resizable != 0));
+}
+
+unsafe extern "C" fn cursor_callback(user: *mut c_void, x: c_int, y: c_int, w: c_int, h: c_int, bgra: *const u8) {
+    let shared = unsafe { &*(user as *const Shared) };
+    let cursor = (w > 0 && h > 0 && !bgra.is_null()).then(|| Cursor {
+        hot: (x.max(0) as u32, y.max(0) as u32),
+        width: w as u32,
+        height: h as u32,
+        bgra: unsafe { std::slice::from_raw_parts(bgra, w as usize * h as usize * 4) }.to_vec(),
+    });
+    (shared.on_event)(SessionEvent::Cursor(cursor));
 }
 
 enum Handle {
@@ -172,7 +299,8 @@ pub enum Target {
     /// `config_dir` holds FreeRDP's own state; Qt uses `<app data>/freerdp`.
     Rdp { host: String, port: u16, username: String, domain: String, password: String, width: u32, height: u32,
           config_dir: String },
-    Vnc { host: String, port: u16, password: String },
+    /// An empty password asks through [`SessionState::CredentialsRequired`] when the server wants one.
+    Vnc { host: String, port: u16, username: String, password: String },
 }
 
 /// A running remote desktop session.
@@ -184,18 +312,29 @@ pub struct Session {
 
 impl Session {
     /// Starts connecting on a new thread. `on_frame` runs on the protocol thread
-    /// at most once per [`Session::frame_consumed`]; `on_state` runs on it too.
+    /// at most once per [`Session::frame_consumed`]; `on_event` runs on it too.
     pub fn start(target: Target, on_frame: impl Fn() + Send + Sync + 'static,
-                 on_state: impl Fn(SessionState) + Send + Sync + 'static) -> Result<Self, String> {
+                 on_event: impl Fn(SessionEvent) + Send + Sync + 'static) -> Result<Self, String> {
+        // SessionPane's first status text: the protocol and " — connecting".
+        let connecting = match &target { Target::Rdp { .. } => "RDP — connecting", Target::Vnc { .. } => "VNC — connecting" };
         let shared = Arc::new(Shared {
             framebuffer: Mutex::new(Framebuffer::default()),
-            state: Mutex::new(SessionState::Connecting),
+            state: Mutex::new(SessionState::Connecting(connecting.into())),
             wake_pending: AtomicBool::new(false),
             on_frame: Box::new(on_frame),
-            on_state: Box::new(on_state),
+            on_event: Box::new(on_event),
             stats: SessionStats::default(),
+            vnc: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
         });
-        let sink = ffi::Sink { user: Arc::as_ptr(&shared) as *mut c_void, frame: Some(frame_callback), state: Some(state_callback) };
+        let sink = ffi::Sink {
+            user: Arc::as_ptr(&shared) as *mut c_void,
+            frame: Some(frame_callback),
+            state: Some(state_callback),
+            clipboard: Some(clipboard_callback),
+            notice: Some(notice_callback),
+            resizable: Some(resizable_callback),
+            cursor: Some(cursor_callback),
+        };
         let text = |s: &str| CString::new(s).map_err(|_| "text contains NUL".to_string());
         let handle = match &target {
             Target::Rdp { host, port, username, domain, password, width, height, config_dir } => {
@@ -207,9 +346,12 @@ impl Session {
                 if raw.is_null() { return Err("cannot create RDP session".into()); }
                 Handle::Rdp(raw)
             }
-            Target::Vnc { host, port, password } => {
-                let raw = unsafe { ffi::cmr_vnc_new(text(host)?.as_ptr(), *port as c_int, text(password)?.as_ptr(), sink) };
-                if raw.is_null() { return Err("cannot create VNC session".into()); }
+            Target::Vnc { host, port, username, password } => {
+                let raw = unsafe {
+                    ffi::cmr_vnc_new(text(host)?.as_ptr(), *port as c_int, text(username)?.as_ptr(), text(password)?.as_ptr(), sink)
+                };
+                if raw.is_null() { return Err("The VNC worker could not start.".into()); }
+                shared.vnc.store(raw, Ordering::Release);
                 Handle::Vnc(raw)
             }
         };
@@ -264,7 +406,7 @@ impl Session {
             Handle::Vnc(raw) => {
                 // RFB uses the same bit order: left, middle, right.
                 let mask = buttons & 7;
-                unsafe { ffi::cmr_vnc_pointer(raw, x as c_int, y as c_int, mask as c_int) };
+                unsafe { ffi::cmr_vnc_pointer(raw, x as c_int, y as c_int, mask as c_int); }
                 if wheel != 0 {
                     let bit = if wheel > 0 { 8 } else { 16 };
                     for _ in 0..wheel.unsigned_abs().min(10) {
@@ -278,11 +420,54 @@ impl Session {
         }
     }
 
+    /// Answers [`SessionState::CredentialsRequired`]. `password` None uses the saved one.
+    pub fn credentials(&self, username: &str, password: Option<&str>) -> Result<(), CredentialsError> {
+        let Handle::Vnc(raw) = *self.handle else { return Err(CredentialsError::NotWaiting) };
+        let username = CString::new(username).map_err(|_| CredentialsError::UsernameNeeded)?;
+        let password = password.map(CString::new).transpose().map_err(|_| CredentialsError::InvalidPassword)?;
+        let result = unsafe { ffi::cmr_vnc_credentials(raw, username.as_ptr(), password.as_ref().map_or(std::ptr::null(), |p| p.as_ptr())) };
+        // CString has no zeroing drop; overwrite the copy we made.
+        if let Some(password) = password {
+            let mut bytes = password.into_bytes();
+            bytes.iter_mut().for_each(|b| *b = 0);
+        }
+        match result {
+            1 => Ok(()),
+            -1 => Err(CredentialsError::InvalidPassword),
+            -2 => Err(CredentialsError::PasswordNeeded),
+            -3 => Err(CredentialsError::UsernameNeeded),
+            _ => Err(CredentialsError::NotWaiting),
+        }
+    }
+
+    /// Text for the server's clipboard (VNC: ISO 8859-1 with LF line ends; other
+    /// characters become '?', as Qt's latin1CutText does).
+    pub fn send_clipboard(&self, text: &str) -> bool {
+        let Handle::Vnc(raw) = *self.handle else { return false };
+        let latin1: Vec<u8> = text.replace("\r\n", "\n").replace('\r', "\n").chars().map(|c| u8::try_from(c as u32).unwrap_or(b'?')).collect();
+        unsafe { ffi::cmr_vnc_clipboard(raw, latin1.as_ptr() as *const c_char, latin1.len() as c_int) != 0 }
+    }
+
+    /// Asks the server for a desktop size (VNC ExtendedDesktopSize).
+    pub fn resize(&self, width: u32, height: u32) -> bool {
+        match *self.handle {
+            Handle::Vnc(raw) => unsafe { ffi::cmr_vnc_resize(raw, width as c_int, height as c_int) != 0 },
+            Handle::Rdp(_) => false,
+        }
+    }
+
+    /// The password prompt was cancelled: the attempt ends as disconnected.
+    pub fn cancel_credentials(&self) {
+        if let Handle::Vnc(raw) = *self.handle {
+            unsafe { ffi::cmr_vnc_cancel_credentials(raw) };
+        }
+    }
+
     /// A key, as an RDP scancode (KBDEXT = 0x100) and an X11 keysym for VNC.
     pub fn key(&self, down: bool, scancode: u16, keysym: u32) {
         match *self.handle {
             Handle::Rdp(raw) => unsafe { ffi::cmr_rdp_key(raw, down as c_int, scancode) },
-            Handle::Vnc(raw) => unsafe { ffi::cmr_vnc_key(raw, down as c_int, keysym) },
+            Handle::Vnc(raw) => unsafe { ffi::cmr_vnc_key(raw, down as c_int, keysym); },
         }
     }
 }

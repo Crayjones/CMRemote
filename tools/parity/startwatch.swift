@@ -16,6 +16,9 @@ guard args.count >= 3, let minWidth = Double(args[2]) else {
 }
 let configuration = NSWorkspace.OpenConfiguration()
 configuration.activates = false
+// QWidget::raise() on macOS also activates the app unless this is 0 (QCocoaWindow::raise).
+// The VNC password prompt raises itself; parity runs must never take the user's focus.
+configuration.environment = ["QT_MAC_SET_RAISE_PROCESS": "0"]
 configuration.createsNewApplicationInstance = true
 configuration.addsToRecentItems = false
 configuration.arguments = Array(args.dropFirst(3))

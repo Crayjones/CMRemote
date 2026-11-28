@@ -13,7 +13,14 @@
 extern "C" {
 #endif
 
-enum { CMR_CONNECTING = 0, CMR_CONNECTED = 1, CMR_DISCONNECTED = 2, CMR_FAILED = 3 };
+enum { CMR_CONNECTING = 0, CMR_CONNECTED = 1, CMR_DISCONNECTED = 2, CMR_FAILED = 3,
+       /* VNC: the server asked for a password and none was given; the session thread waits
+        * for cmr_vnc_credentials() or cmr_vnc_cancel_credentials() (VncWorker::PasswordRequired). */
+       CMR_PASSWORD_REQUIRED = 4,
+       /* VNC VeNCrypt Plain types: username and password (VncWorker::Prompt::UsernamePassword). */
+       CMR_CREDENTIALS_REQUIRED = 5 };
+/* cmr_vnc_credentials results besides 1 (delivered) and 0 (not waiting). */
+enum { CMR_CREDENTIALS_INVALID_PASSWORD = -1, CMR_CREDENTIALS_PASSWORD_NEEDED = -2, CMR_CREDENTIALS_USERNAME_NEEDED = -3 };
 
 typedef struct cmr_sink {
     void* user;
@@ -22,6 +29,14 @@ typedef struct cmr_sink {
      * (x, y, w, h) is the damaged rectangle. */
     void (*frame)(void* user, const uint8_t* data, int width, int height, int stride, int x, int y, int w, int h);
     void (*state)(void* user, int state, const char* message);
+    /* Optional. Remote clipboard text (VNC: ISO 8859-1, `length` bytes). */
+    void (*clipboard)(void* user, const char* text, int length);
+    /* Optional. A notice for the user (VNC: unencrypted traffic leaving the local network). */
+    void (*notice)(void* user, const char* message);
+    /* Optional. The server supports desktop resizing (1) or no longer does (0). */
+    void (*resizable)(void* user, int resizable);
+    /* Optional. The server cursor (BGRA, w*h*4 bytes, alpha 0 or 255); w = 0 hides it. */
+    void (*cursor)(void* user, int hot_x, int hot_y, int w, int h, const uint8_t* bgra);
 } cmr_sink;
 
 typedef struct cmr_rdp cmr_rdp;
@@ -38,12 +53,27 @@ void cmr_rdp_key(cmr_rdp* session, int down, uint16_t scancode);
 void cmr_rdp_free(cmr_rdp* session);
 
 typedef struct cmr_vnc cmr_vnc;
-cmr_vnc* cmr_vnc_new(const char* host, int port, const char* password, cmr_sink sink);
+/* vnc_shim.c, a port of app/VncWorker.cpp. `password` may be empty: the server's challenge
+ * then reports CMR_PASSWORD_REQUIRED (or CMR_CREDENTIALS_REQUIRED) and waits. */
+cmr_vnc* cmr_vnc_new(const char* host, int port, const char* username, const char* password, cmr_sink sink);
 int cmr_vnc_run(cmr_vnc* session);
 void cmr_vnc_stop(cmr_vnc* session);
-/* RFB button mask (bit 0 left, 1 middle, 2 right, 3/4 wheel). */
-void cmr_vnc_pointer(cmr_vnc* session, int x, int y, int buttons);
-void cmr_vnc_key(cmr_vnc* session, int down, uint32_t keysym);
+/* RFB button mask (bit 0 left, 1 middle, 2 right, 3/4 wheel). 0 if the queue is full. */
+int cmr_vnc_pointer(cmr_vnc* session, int x, int y, int buttons);
+int cmr_vnc_key(cmr_vnc* session, int down, uint32_t keysym);
+/* ISO 8859-1 text for the server's clipboard. */
+int cmr_vnc_clipboard(cmr_vnc* session, const char* latin1, int length);
+/* SetDesktopSize (ExtendedDesktopSize servers only). */
+int cmr_vnc_resize(cmr_vnc* session, int width, int height);
+/* Answers a prompt. `password` NULL uses the saved one; `username` is used for
+ * CMR_CREDENTIALS_REQUIRED. Returns 1, 0 or a CMR_CREDENTIALS_* error. */
+int cmr_vnc_credentials(cmr_vnc* session, const char* username, const char* password);
+/* The prompt was cancelled: the attempt ends as disconnected. */
+int cmr_vnc_cancel_credentials(cmr_vnc* session);
+/* The open prompt (CMR_PASSWORD_REQUIRED, CMR_CREDENTIALS_REQUIRED or 0), its initial
+ * username and whether a saved password exists. */
+int cmr_vnc_prompt(cmr_vnc* session, char* username, int size, int* saved_password);
+int cmr_vnc_resizable(cmr_vnc* session);
 void cmr_vnc_free(cmr_vnc* session);
 
 #ifdef __cplusplus

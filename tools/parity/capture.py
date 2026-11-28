@@ -116,7 +116,9 @@ def launch(app, theme, fixture=None):
     if app == 'gpui':
         args = ['--parity'] + args
     # -g keeps the app in the background: no focus change, no stolen keystrokes.
-    subprocess.run(['open', '-g', '-n', '-a', str(spec['bundle']), '--args', *args], check=True)
+    # QWidget::raise() activates a Qt app on macOS unless QT_MAC_SET_RAISE_PROCESS=0
+    # (QCocoaWindow::raise). The VNC password prompt raises itself.
+    subprocess.run(['open', '-g', '-n', '--env', 'QT_MAC_SET_RAISE_PROCESS=0', '-a', str(spec['bundle']), '--args', *args], check=True)
     connection = Control(control)
     connection.connect()
     for _ in range(150):
@@ -205,6 +207,10 @@ def main():
             if session:
                 try: session['control'].send('quit')
                 except Exception: pass
+            if scenario.get('recreate'):
+                # A fresh protocol fixture (fixtures.py), so earlier logins can't affect the server.
+                import fixtures
+                fixtures.fresh(scenario['recreate'])
             pid, control = launch(args.app, theme, scenario.get('fixture'))
             session = {'pid': pid, 'control': control, 'theme': theme}
         control = session['control']
@@ -213,7 +219,11 @@ def main():
             control.send('close-popups')
             control.send(f'size {size[0]} {size[1]}')
             for step in scenario.get('steps', []):
-                control.send(step)
+                # "sleep SECONDS" waits in the harness, e.g. for a server's handshake.
+                if step.startswith('sleep '):
+                    time.sleep(float(step.split()[1]))
+                else:
+                    control.send(step)
             time.sleep(scenario.get('settle', 0.6))
             mode = scenario.get('capture', 'popups' if scenario.get('popups') else 'main')
             if mode == 'grab':
