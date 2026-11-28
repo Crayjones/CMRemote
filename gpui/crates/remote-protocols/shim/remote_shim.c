@@ -253,6 +253,12 @@ cmr_vnc* cmr_vnc_new(const char* host, int port, const char* password, cmr_sink 
     if (!client) { free(s->password); free(s); return NULL; }
     /* BGRA in memory, which is what GPUI's RenderImage expects. */
     client->format.redShift = 16; client->format.greenShift = 8; client->format.blueShift = 0;
+    /* VncWorker's session settings: lossless encodings only (no JPEG), the same
+       preference order and compression level, a shared desktop, and the cursor sent
+       as a shape instead of being drawn into the framebuffer. */
+    client->appData.shareDesktop = TRUE; client->appData.useRemoteCursor = TRUE; client->appData.enableJPEG = FALSE;
+    client->appData.encodingsString = "zrle tight trle copyrect hextile zlib raw";
+    client->appData.compressLevel = 6;
     client->GetPassword = vnc_password;
     client->GotFrameBufferUpdate = vnc_update;
     client->serverHost = strdup(host);

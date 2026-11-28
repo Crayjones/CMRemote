@@ -1123,6 +1123,7 @@ dependencies = [
  "gpui-kit",
  "harfrust",
  "image",
+ "raw-window-handle",
  "remotemanager-core",
  "serde_json",
  "smallvec",

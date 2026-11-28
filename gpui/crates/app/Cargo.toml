@@ -24,7 +24,9 @@ harfrust = "=0.5.2"
 core-text = "=21.0.0"
 core-graphics = "=0.24.0"
 smallvec = "=1.16.6"
+# Parity benchmarks raise the window without activating it (NSWindow orderFrontRegardless).
+raw-window-handle = { version = "=0.6.2", optional = true }
 
 [features]
 # Parity tooling: offscreen capture through GPUI's test-support renderer hooks.
-parity = ["gpui-kit/test-support"]
+parity = ["gpui-kit/test-support", "dep:raw-window-handle"]

@@ -63,6 +63,47 @@ fn draw(window: AnyWindowHandle, cx: &mut App) {
 #[cfg(not(feature = "parity"))]
 fn draw(_: AnyWindowHandle, _: &mut App) {}
 
+/// Floats the window above other apps' windows (`setLevel:` floating, then
+/// `orderFrontRegardless`) without activating the app. GPUI stops drawing a fully
+/// covered window (its display link stops on occlusion), and so does Qt, so frame-rate
+/// benchmarks need it uncovered.
+#[cfg(feature = "parity")]
+fn raise(window: AnyWindowHandle, cx: &mut App) -> Result<(), String> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::ffi::{c_char, c_void};
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn sel_registerName(name: *const c_char) -> *const c_void;
+        fn objc_msgSend();
+    }
+    window
+        .update(cx, |_, window, _| {
+            let handle = window.window_handle().map_err(|e| e.to_string())?;
+            let RawWindowHandle::AppKit(appkit) = handle.as_raw() else { return Err("not an AppKit window".to_string()) };
+            // SAFETY: objc_msgSend called with the signatures of -[NSView window] and
+            // -[NSWindow orderFrontRegardless] on the window's own live view.
+            unsafe {
+                let send_id: unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());
+                let send_void: unsafe extern "C" fn(*mut c_void, *const c_void) = std::mem::transmute(objc_msgSend as *const ());
+                let native = send_id(appkit.ns_view.as_ptr(), sel_registerName(c"window".as_ptr()));
+                if native.is_null() {
+                    return Err("no native window".to_string());
+                }
+                // Floating level (3) keeps it uncovered for the measurement.
+                let send_level: unsafe extern "C" fn(*mut c_void, *const c_void, isize) = std::mem::transmute(objc_msgSend as *const ());
+                send_level(native, sel_registerName(c"setLevel:".as_ptr()), 3);
+                send_void(native, sel_registerName(c"orderFrontRegardless".as_ptr()));
+            }
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(not(feature = "parity"))]
+fn raise(_: AnyWindowHandle, _: &mut App) -> Result<(), String> {
+    Err("parity feature disabled".into())
+}
+
 fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App) -> String {
     let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
     if !shell.read(cx).shown && matches!(command, "session-state" | "session-text" | "frame-hash" | "sessions" | "size") {
@@ -196,6 +237,10 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 None => "error no-session".into(),
             }
         }
+        "raise" => match raise(window, cx) {
+            Ok(()) => "ok".into(),
+            Err(e) => format!("error {e}"),
+        },
         "session-stats" => {
             let shell = shell.read(cx);
             match shell.active_session.and_then(|i| shell.sessions.get(i)) {

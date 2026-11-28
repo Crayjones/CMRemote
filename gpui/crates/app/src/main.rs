@@ -141,6 +141,10 @@ fn main() {
             // window of a background app can be activated when another instance quits.
             focus: !parity,
             show: !parity || show,
+            // Sessions render at the display rate in an inactive window or Low Power Mode,
+            // as Qt's DesktopView does (GPUI's default caps both at 30 fps; 03-architecture L3).
+            inactive_frame_interval: None,
+            low_power_frame_interval: None,
             ..Default::default()
         };
         let data = data.clone();

@@ -117,6 +117,7 @@ Status values:
 | Wrong password | Verified | `vnc_wrong_password` |
 | Keyboard and mouse | Verified | `vnc` (right-click menu, Escape) |
 | Fit to window | Verified | Screenshot |
+| Lossless encodings and settings as `VncWorker` (no JPEG, same order, compression 6) | Ported | Fixed in Phase 7. |
 | VeNCrypt Plain/TLS/X509, certificate prompt | Missing | Only VncAuth is mapped. |
 | Username + password variant | Missing | |
 | Clipboard text, view-only | Missing | |
@@ -155,6 +156,11 @@ The Phase 5 visual gate still passes 19/19 with the session code in place.
 
 ## Discrepancies found and fixed during this phase
 
+- **VNC encodings (found in Phase 7).** The GPUI shim used LibVNCClient's defaults, which allow
+  lossy JPEG in Tight encoding and a different encoding order. Qt's `VncWorker` disables JPEG and
+  sets `zrle tight trle copyrect hextile zlib raw` with compression 6, a shared desktop and the
+  cursor sent as a shape. The shim now uses the same settings, so remote pixels arrive losslessly,
+  as they do in Qt.
 - **SSH host keys.** The first port prompted for unknown keys and saved trusted keys to
   `ssh-host-keys.json`, following the store and dialog code. Driving the Qt release build in
   Phase 7 showed that `SessionPane` answers every host-key request with "accept" and saves

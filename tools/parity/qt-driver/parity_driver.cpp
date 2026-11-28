@@ -4,7 +4,8 @@
 // window into a deterministic state before screenshotting it from outside.
 //
 // The GPUI app implements the same line protocol behind --parity-control, so a
-// single scenario file drives both implementations. Never connects to a network.
+// single scenario file drives both implementations. Captures never connect to a
+// network; the session commands (Phase 7 benchmarks) reach loopback fixtures only.
 //
 //   qt_parity_driver --data DIR --control SOCKET [--theme light|dark]
 //
@@ -26,16 +27,31 @@
 //   row OBJECTNAME N               setCurrentRow(N) on that QListWidget (any top-level)
 //   menu-dump                      the open popup menu: its screen frame, then per action
 //                                  "name|text|shortcut|flags|x,y,w,h" (flags: e enabled, s separator, m submenu, i icon)
+//   connect TEXT                   select that tree item and trigger actionTreeConnect
+//   dialog-password PATH           fill the visible credentials dialog's password from a file, press OK
+//   click OBJECTNAME               click the visible QPushButton with that objectName (e.g. sshTrustSave)
+//   session-text                   the first terminal's visible rows, joined by U+001F
+//   session-stats                  "terminal REVISION" or "desktop WxH FRAMES PRESENTED" for the first session view
+//   type TEXT                      send TEXT to the first terminal ("\n" is Enter)
+//   disconnect TEXT                select that tree item and trigger actionTreeDisconnect
+//   raise                          float the window above others without activating the app
+//                                  (benchmarks: neither app renders a fully covered window)
 //   quit
 #include "Appearance.h"
 #include "Branding.h"
 #include "DataPaths.h"
 #include "MainWindow.h"
+#include "TerminalScreen.h"
+#include "Views.h"
 #include "UpdateCheck.h"
 #include <QAction>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QContextMenuEvent>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QLineEdit>
+#include <QPushButton>
 #include <QDir>
 #include <QLabel>
 #include <QListWidget>
@@ -47,6 +63,8 @@
 #include <QTreeWidget>
 #include <QWidget>
 #include <iostream>
+#include <objc/message.h>
+#include <objc/runtime.h>
 
 namespace {
 QTreeWidgetItem* findItem(QTreeWidget* tree, const QString& text) {
@@ -177,6 +195,69 @@ int main(int argc, char** argv) {
                        + QString("|%1,%2,%3,%4").arg(origin.x()).arg(origin.y()).arg(widget->width()).arg(widget->height()) + extra;
             }
             return "ok " + out.join(";");
+        }
+        if (command == "connect") {
+            auto* item = findItem(tree, rest); if (!item) return "error no-item " + rest;
+            for (auto* parent = item->parent(); parent; parent = parent->parent()) parent->setExpanded(true);
+            tree->setCurrentItem(item);
+            auto* action = window.findChild<QAction*>("actionTreeConnect"); if (!action) return "error no-action";
+            QTimer::singleShot(0, action, &QAction::trigger); return "ok";
+        }
+        if (command == "dialog-password" && words.size() == 2) {
+            for (auto* top : QApplication::topLevelWidgets()) {
+                auto* dialog = qobject_cast<QDialog*>(top); if (!dialog || !dialog->isVisible()) continue;
+                // passwordEdit (RDP, VNC) or authenticationEdit (SSH password or key passphrase).
+                auto* edit = dialog->findChild<QLineEdit*>("passwordEdit");
+                if (!edit) edit = dialog->findChild<QLineEdit*>("authenticationEdit");
+                if (!edit) continue;
+                QFile file(words[1]); if (!file.open(QIODevice::ReadOnly)) return "error secret";
+                edit->setText(QString::fromUtf8(file.readAll()).trimmed());
+                auto* box = dialog->findChild<QDialogButtonBox*>(); auto* ok = box ? box->button(QDialogButtonBox::Ok) : nullptr;
+                if (!ok) return "error no-ok";
+                QTimer::singleShot(0, ok, &QPushButton::click); return "ok";
+            }
+            return "error no-dialog";
+        }
+        if (command == "click" && words.size() == 2) {
+            for (auto* top : QApplication::topLevelWidgets())
+                if (auto* button = top->findChild<QPushButton*>(words[1]); button && button->isVisible()) {
+                    QTimer::singleShot(0, button, &QPushButton::click); return "ok";
+                }
+            return "error no-button " + words[1];
+        }
+        if (command == "session-text" || command == "type") {
+            const auto views = window.findChildren<TerminalView*>(); if (views.isEmpty() || !views.first()->screen()) return "error no-terminal";
+            auto* view = views.first(); auto* screen = view->screen();
+            if (command == "type") return view->sendText(QString(rest).replace("\\n", "\r")) ? "ok" : "error send";
+            QStringList rows;
+            for (int row = 0; row < screen->cells().height(); ++row) rows << screen->lineText(screen->historyLines() + row);
+            return "ok " + rows.join(QChar(0x1f));
+        }
+        if (command == "disconnect") {
+            auto* item = findItem(tree, rest); if (!item) return "error no-item " + rest;
+            tree->setCurrentItem(item);
+            auto* action = window.findChild<QAction*>("actionTreeDisconnect"); if (!action) return "error no-action";
+            QTimer::singleShot(0, action, &QAction::trigger); return "ok";
+        }
+        if (command == "raise") {
+            // [[view window] orderFrontRegardless]: in front of other apps' windows, no activation.
+            auto view = reinterpret_cast<id>(window.winId());
+            auto native = reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(view, sel_registerName("window"));
+            if (!native) return "error no-native-window";
+            // Floating level (3) keeps it uncovered for the measurement: covered windows stop rendering in both apps.
+            reinterpret_cast<void (*)(id, SEL, long)>(objc_msgSend)(native, sel_registerName("setLevel:"), 3);
+            reinterpret_cast<void (*)(id, SEL)>(objc_msgSend)(native, sel_registerName("orderFrontRegardless"));
+            return "ok";
+        }
+        if (command == "session-stats") {
+            if (const auto views = window.findChildren<TerminalView*>(); !views.isEmpty() && views.first()->screen())
+                return QString("ok terminal %1").arg(views.first()->screen()->contentRevision());
+            if (const auto views = window.findChildren<DesktopView*>(); !views.isEmpty()) {
+                const auto* view = views.first();
+                return QString("ok desktop %1x%2 %3 %4").arg(view->frame().width()).arg(view->frame().height())
+                    .arg(view->frameRevision()).arg(view->presentedRevision());
+            }
+            return "error no-session";
         }
         if (command == "quit") { QTimer::singleShot(0, &window, &QWidget::close); return "ok"; }
         return "error unknown " + command;

@@ -43,18 +43,27 @@ def credentials():
     return SECRET.read_text().strip(), (KEY.parent / 'id_ed25519.pub').read_text().strip()
 
 
-def up():
+def environment():
     password, public_key = credentials()
-    env = dict(os.environ, RM_RDP_TEST_PASSWORD=password, RM_VNC_TEST_PASSWORD=password,
-               RM_SSH_TEST_PASSWORD=password, RM_SSH_AUTHORIZED_KEY=public_key)
-    for name, (target, host_port, port, variable) in FIXTURES.items():
-        image = f'{name}-fixture'
+    return dict(os.environ, RM_RDP_TEST_PASSWORD=password, RM_VNC_TEST_PASSWORD=password,
+                RM_SSH_TEST_PASSWORD=password, RM_SSH_AUTHORIZED_KEY=public_key)
+
+
+def recreate(name, env=None):
+    """Replaces one fixture container with a fresh one from its built image."""
+    target, host_port, port, variable = FIXTURES[name]
+    subprocess.run(['docker', 'rm', '-f', name], cwd=ROOT, capture_output=True)
+    extra = ['-e', 'RM_SSH_AUTHORIZED_KEY'] if target == 'ssh-fixture' else []
+    run('docker', 'run', '-d', '--name', name, '-e', variable, *extra,
+        '-p', f'127.0.0.1:{host_port}:{port}', f'{name}-fixture', env=env or environment())
+
+
+def up():
+    env = environment()
+    for name, (target, host_port, _, _) in FIXTURES.items():
         print(f'building {target}')
-        run('docker', 'build', '-q', '--target', target, '-t', image, '.')
-        subprocess.run(['docker', 'rm', '-f', name], cwd=ROOT, capture_output=True)
-        extra = ['-e', 'RM_SSH_AUTHORIZED_KEY'] if target == 'ssh-fixture' else []
-        run('docker', 'run', '-d', '--name', name, '-e', variable, *extra,
-            '-p', f'127.0.0.1:{host_port}:{port}', image, env=env)
+        run('docker', 'build', '-q', '--target', target, '-t', f'{name}-fixture', '.')
+        recreate(name, env)
         print(f'{name} on 127.0.0.1:{host_port}')
 
 

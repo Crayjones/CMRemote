@@ -2,13 +2,16 @@
 # Wraps the built binary in "build/gpui/CMRemote GPUI.app" so it can be started
 # in the background with `open -g` (tools/parity/capture.py) and shows the
 # CMRemote icon. Usage: gpui/bundle.sh [debug|release]
+# CMR_BUNDLE_BIN and CMR_BUNDLE_APP override the binary and the bundle path
+# (tools/parity/bench.py bundles its release builds separately).
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PROFILE=${1:-debug}
-APP="$ROOT/build/gpui/CMRemote GPUI.app"
+APP=${CMR_BUNDLE_APP:-"$ROOT/build/gpui/CMRemote GPUI.app"}
+BIN=${CMR_BUNDLE_BIN:-"$ROOT/build/gpui/target/$PROFILE/cmremote-gpui"}
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$ROOT/build/gpui/target/$PROFILE/cmremote-gpui" "$APP/Contents/MacOS/cmremote-gpui"
+cp "$BIN" "$APP/Contents/MacOS/cmremote-gpui"
 ICON=$(ls "$ROOT"/app/assets/branding/*.icns 2>/dev/null | head -1)
 [ -n "$ICON" ] && cp "$ICON" "$APP/Contents/Resources/cmremote.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
