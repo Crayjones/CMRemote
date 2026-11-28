@@ -1,0 +1,97 @@
+{
+ "dialog-options-dark": {
+  "exact": 0.998085,
+  "near": 0.999687,
+  "ssim": 0.99952
+ },
+ "dialog-options-light": {
+  "exact": 0.998336,
+  "near": 0.999367,
+  "ssim": 0.999353
+ },
+ "dialog-options-panels-light": {
+  "exact": 0.998724,
+  "near": 0.999636,
+  "ssim": 0.99994
+ },
+ "dialog-options-rdp-light": {
+  "exact": 0.991056,
+  "near": 0.999395,
+  "ssim": 0.999907
+ },
+ "dialog-options-updates-light": {
+  "exact": 0.996809,
+  "near": 0.999746,
+  "ssim": 0.999959
+ },
+ "main-default-dark": {
+  "exact": 0.994185,
+  "near": 0.998986,
+  "ssim": 0.999456
+ },
+ "main-default-light": {
+  "exact": 0.993834,
+  "near": 0.997656,
+  "ssim": 0.999437
+ },
+ "main-folder-expanded-dark": {
+  "exact": 0.992823,
+  "near": 0.998504,
+  "ssim": 0.998839
+ },
+ "main-folder-expanded-light": {
+  "exact": 0.993588,
+  "near": 0.997527,
+  "ssim": 0.998695
+ },
+ "main-folder-selected-light": {
+  "exact": 0.992845,
+  "near": 0.996699,
+  "ssim": 0.997633
+ },
+ "main-large-light": {
+  "exact": 0.99695,
+  "near": 0.998666,
+  "ssim": 0.99909
+ },
+ "main-notifications-dark": {
+  "exact": 0.993585,
+  "near": 0.998884,
+  "ssim": 0.999654
+ },
+ "main-notifications-light": {
+  "exact": 0.993197,
+  "near": 0.997416,
+  "ssim": 0.99957
+ },
+ "main-small-light": {
+  "exact": 0.986548,
+  "near": 0.99486,
+  "ssim": 0.999153
+ },
+ "main-ssh-selected-light": {
+  "exact": 0.993538,
+  "near": 0.997398,
+  "ssim": 0.999018
+ },
+ "main-vnc-selected-light": {
+  "exact": 0.993381,
+  "near": 0.997404,
+  "ssim": 0.998446
+ },
+ "menu-tree-connection-dark": {
+  "exact": 0.989916,
+  "near": 0.998513,
+  "ssim": 0.99959
+ },
+ "menu-tree-connection-light": {
+  "exact": 0.991675,
+  "near": 0.997482,
+  "ssim": 0.999618
+ },
+ "menu-tree-root-light": {
+  "exact": 0.990504,
+  "near": 0.996865,
+  "ssim": 0.9994
+ }
+}
