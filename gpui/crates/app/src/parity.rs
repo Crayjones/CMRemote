@@ -3,7 +3,7 @@
 //! `capture PATH` renders the window offscreen with GPUI's Metal renderer
 //! (a covered or background window is captured without being shown).
 
-use crate::shell::Shell;
+use crate::shell::{Selection, Shell};
 use futures::channel::mpsc;
 use futures::StreamExt;
 use gpui_kit::*;
@@ -50,8 +50,24 @@ pub fn serve(path: String, window: AnyWindowHandle, shell: Entity<Shell>, cx: &m
     .detach();
 }
 
+/// Lays out and paints the hidden parity window once, as a shown window's display
+/// link would (sessions resize their grids and present frames while painting).
+#[cfg(feature = "parity")]
+fn draw(window: AnyWindowHandle, cx: &mut App) {
+    let _ = window.update(cx, |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+}
+
+#[cfg(not(feature = "parity"))]
+fn draw(_: AnyWindowHandle, _: &mut App) {}
+
 fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App) -> String {
     let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
+    if matches!(command, "session-state" | "session-text" | "frame-hash" | "sessions" | "size") {
+        draw(window, cx);
+    }
     let words: Vec<&str> = line.split_whitespace().collect();
     match command {
         "wait-ready" => {
@@ -112,6 +128,14 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
             cx.notify();
             "ok".into()
         }),
+        // Clicks the open popup's item with that object name.
+        "menu-pick" if words.len() == 2 => shell.update(cx, |shell, cx| {
+            let Some(menu) = &shell.menu else { return "error no-menu".into() };
+            let index = menu.items.iter().position(|item| matches!(item, crate::menu::Item::Action { name, .. } if *name == words[1]));
+            let Some(index) = index else { return format!("error no-item {}", words[1]) };
+            shell.pick_menu(index, cx);
+            "ok".into()
+        }),
         "menu-dump" => {
             let origin = window.update(cx, |_, window, _| window.bounds().origin).ok();
             let Some(origin) = origin else { return "error no-window".into() };
@@ -140,6 +164,150 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 None => format!("error no-window {}", words[1]),
             }
         }
+        // The credentials prompt's answer for a profile: its password, read from a file.
+        "credentials" if words.len() >= 3 => shell.update(cx, |shell, _| {
+            let (name, path) = rest.rsplit_once(' ').unwrap_or((rest, ""));
+            let Some(Selection::Profile(id)) = shell.find(name) else { return format!("error no-item {name}") };
+            match std::fs::read_to_string(path) {
+                Ok(password) => {
+                    shell.credentials.insert(id, password.trim_end_matches(['\n', '\r']).to_string());
+                    "ok".into()
+                }
+                Err(e) => format!("error read {e}"),
+            }
+        }),
+        "connect" => shell.update(cx, |shell, cx| {
+            let Some(Selection::Profile(id)) = shell.find(rest) else { return format!("error no-item {rest}") };
+            shell.reveal(&Selection::Profile(id.clone()));
+            shell.select(Selection::Profile(id.clone()));
+            match shell.connect_profile(&id, cx) {
+                Ok(()) => "ok".into(),
+                Err(e) => format!("error {e}"),
+            }
+        }),
+        "sessions" => {
+            let shell = shell.read(cx);
+            format!("ok {} {}", shell.sessions.len(), shell.active_session.map(|i| i.to_string()).unwrap_or("-".into()))
+        }
+        "session-state" => {
+            let shell = shell.read(cx);
+            match shell.active_session.and_then(|i| shell.sessions.get(i)) {
+                Some(tab) => format!("ok {} {}", tab.protocol, tab.describe(cx)),
+                None => "error no-session".into(),
+            }
+        }
+        "session-text" => {
+            let shell = shell.read(cx);
+            match shell.active_session.and_then(|i| shell.sessions.get(i)).map(|t| &t.view) {
+                Some(crate::sessions::View::Terminal(view)) => format!("ok {}", view.read(cx).text().join("\u{1f}")),
+                _ => "error no-terminal".into(),
+            }
+        }
+        "host-key" if words.len() == 2 => {
+            let trust = words[1] == "trust";
+            let view = {
+                let shell = shell.read(cx);
+                match shell.active_session.and_then(|i| shell.sessions.get(i)).map(|t| &t.view) {
+                    Some(crate::sessions::View::Terminal(view)) => Some(view.clone()),
+                    _ => None,
+                }
+            };
+            match view {
+                Some(view) => view.update(cx, |view, cx| {
+                    let result = view.session.answer_host(trust);
+                    cx.notify();
+                    match result {
+                        Ok(()) => "ok".into(),
+                        Err(e) => format!("error {e}"),
+                    }
+                }),
+                None => "error no-terminal".into(),
+            }
+        }
+        "type" => {
+            let (view, desktop) = {
+                let shell = shell.read(cx);
+                let tab = shell.active_session.and_then(|i| shell.sessions.get(i));
+                match tab.map(|t| &t.view) {
+                    Some(crate::sessions::View::Terminal(view)) => (Some(view.clone()), None),
+                    Some(crate::sessions::View::Desktop(view)) => (None, Some(view.clone())),
+                    None => (None, None),
+                }
+            };
+            let text = rest.replace("\\n", "\n");
+            if let Some(view) = view {
+                return view.update(cx, |view, _| {
+                    let mut result = Ok(());
+                    for (i, line) in text.split('\n').enumerate() {
+                        if i > 0 {
+                            result = result.and(view.send_key(cmremote_terminal::Key::Enter, 0));
+                        }
+                        if !line.is_empty() {
+                            result = result.and(view.send_text(line));
+                        }
+                    }
+                    match result {
+                        Ok(()) => "ok".into(),
+                        Err(e) => format!("error {e}"),
+                    }
+                });
+            }
+            match desktop.as_ref().and_then(|v| v.read(cx).session()) {
+                Some(session) => {
+                    crate::sessions::type_into_desktop(session, &text);
+                    "ok".into()
+                }
+                None => "error no-session".into(),
+            }
+        }
+        // A click at desktop coordinates: button 1 left, 3 right.
+        "click" if words.len() == 4 => {
+            let (Ok(x), Ok(y), Ok(button)) = (words[1].parse::<u32>(), words[2].parse::<u32>(), words[3].parse::<u8>()) else { return "error click".into() };
+            let bit = if button == 3 { 4 } else { 1 };
+            let shell = shell.read(cx);
+            match shell.active_session.and_then(|i| shell.sessions.get(i)).and_then(|t| t.desktop_session(cx)) {
+                Some(session) => {
+                    session.pointer(x, y, 0, 0, 0);
+                    session.pointer(x, y, bit, 0, 0);
+                    session.pointer(x, y, 0, bit, 0);
+                    "ok".into()
+                }
+                None => "error no-desktop".into(),
+            }
+        }
+        "key" if words.len() == 2 => {
+            let shell = shell.read(cx);
+            let Some((scancode, keysym)) = cmremote_remote_protocols::keys::lookup(words[1]) else { return "error key".into() };
+            match shell.active_session.and_then(|i| shell.sessions.get(i)).and_then(|t| t.desktop_session(cx)) {
+                Some(session) => {
+                    session.key(true, scancode, keysym);
+                    session.key(false, scancode, keysym);
+                    "ok".into()
+                }
+                None => "error no-desktop".into(),
+            }
+        }
+        // A digest of the desktop framebuffer, to observe remote changes.
+        "frame-hash" => {
+            let shell = shell.read(cx);
+            match shell.active_session.and_then(|i| shell.sessions.get(i)).and_then(|t| t.desktop_session(cx)) {
+                Some(session) => {
+                    use std::hash::{Hash, Hasher};
+                    let fb = session.framebuffer();
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    fb.pixels().hash(&mut hasher);
+                    format!("ok {:016x}", hasher.finish())
+                }
+                None => "error no-desktop".into(),
+            }
+        }
+        "disconnect" => shell.update(cx, |shell, cx| match shell.active_session {
+            Some(index) => {
+                shell.close_session(index, cx);
+                "ok".into()
+            }
+            None => "error no-session".into(),
+        }),
         "close-popups" => shell.update(cx, |shell, cx| {
             if shell.modal {
                 shell.close_options(cx);

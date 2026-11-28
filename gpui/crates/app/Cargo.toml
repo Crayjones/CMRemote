@@ -9,6 +9,7 @@ publish.workspace = true
 gpui-kit.workspace = true
 cmremote-remote-protocols = { path = "../remote-protocols" }
 cmremote-remote-view = { path = "../remote-view" }
+cmremote-terminal = { path = "../terminal" }
 remotemanager-core = { path = "../../../core" }
 cmremote-assets = { path = "../assets" }
 cmremote-connections = { path = "../connections" }

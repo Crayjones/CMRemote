@@ -1,0 +1,174 @@
+# Phase 6 — Functional parity (RDP, VNC, SSH)
+
+The GPUI app now opens real sessions from the connection tree. RDP and VNC use the Phase 3
+desktop view. SSH uses a new terminal that runs the same core transport and the same
+libvterm screen model as Qt. One command checks the result against owned loopback fixtures:
+
+```
+python3 tools/parity/fixtures.py up            # build and start the Dockerfile fixture targets
+.dev/parity-venv/bin/python tools/parity/functional.py
+python3 tools/parity/fixtures.py down
+```
+
+## What was built
+
+| Piece | Where | Qt counterpart |
+|---|---|---|
+| Terminal screen | `gpui/crates/terminal/shim/terminal_shim.c` | `TerminalScreen.cpp`, ported to C without Qt: libvterm 0.3.3 (the same library and version), damage, scroll, the 256-color ramp, key and text encoding, and a 32 KiB output cap. |
+| SSH session | `gpui/crates/terminal/src/lib.rs` (`SshSession`, `HostKeys`) | `SshSession` and `ssh_bridge`. Both sides call the same `remotemanager_core::ssh::transport`. Names resolve off the UI thread, stored host keys are accepted silently, and an unknown key becomes a challenge. |
+| Terminal view | `gpui/crates/app/src/sessions.rs` (`TerminalView`) | `TerminalView`: Menlo 12 pt, Classic colors (fg 187,187,187 on black), block cursor, keys and text, grid fit on layout. The pty size goes to the server only while connected (`SessionPane`: `if (active_) emit resized`). |
+| Session tabs | `sessions.rs` (`SessionTab`), `shell.rs` (`connect_profile`, `session_panel`) | `SessionPane` plus the General panel strip. Double-clicking a connection connects, an open profile focuses its tab, and closing a tab disconnects. |
+| Data | data dir `freerdp/`, `ssh-host-keys.json` | Same files and formats (`encode_host_keys` / `decode_host_keys`). |
+
+## Harness
+
+`tools/parity/functional.py` launches the release-identical debug bundle with `--parity --rdp`.
+It runs against a separate data directory (`/Users/Shared/cmremote-parity/functional`) and a
+generated `confCons.xml`. It drives the app over the parity socket the same way a user would:
+- it supplies credentials as the credentials prompt would;
+- it connects from the tree;
+- it types and clicks through the session's own input path.
+
+Each check observes the remote side, not the client's own state:
+- **SSH:** the shell's echoed output and `stty size`.
+- **RDP:** the fixture's Tk app logs every key and button it receives (`/tmp/rm-input` in the container).
+- **VNC:** frame hashes change when the remote desktop reacts.
+
+The app is never shown or focused, so the user's work is not interrupted. Secrets are read from
+`build/parity/fixture-secret` and `build/parity/ssh/id_ed25519`. They are never printed or put on a
+command line.
+
+## Results (macOS 27, Apple silicon)
+
+11 of 11 pass. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
+scratch. The full report is in `phase6/report.json`.
+
+| Test | Result |
+|---|---|
+| `ssh_password` | Password login. The unknown host key is trusted and saved, and `echo parity-$((6*7))` comes back as `parity-42`. |
+| `ssh_key_trusted` | ed25519 key login. The saved host key is reused with no prompt. |
+| `ssh_resize` | A window resize changes the grid from 124×39 to 189×67, and the remote `stty size` reports `67 189`. |
+| `ssh_wrong_password` | The session ends as failed. |
+| `ssh_unreachable` | A closed port fails cleanly. |
+| `vnc` | VncAuth login at 1280×800. A right-click opens the remote desktop menu, and Escape closes it. |
+| `vnc_wrong_password` | The session fails with `VNC connection failed`. |
+| `rdp` | NLA login at 1024×768. Typing `parity` and a click at (200,150) arrive in the remote app. |
+| `rdp_wrong_password` | xrdp shows its own login screen, and the user session receives nothing. |
+| `tabs` | Connecting an open profile focuses its tab. Disconnect closes the tabs. |
+| `tree_menu` | Disconnect is disabled with no session. Context menu → Connect opens the session, after which Disconnect is enabled, and Disconnect closes the tab. |
+
+Screenshots (offscreen captures of the real window): `phase6/ssh-session.png`,
+`phase6/rdp-session.png`, `phase6/vnc-session.png`.
+
+## Parity matrix
+
+Status values:
+- **Verified:** an automated check against a fixture.
+- **Ported:** implemented the same way as Qt, but not covered by a test.
+- **Partial:** implemented with a known difference.
+- **Missing:** not ported yet.
+
+### Sessions (common)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Connect from the tree (double-click, context menu Connect, folder Connect) | Verified | `tree_menu` picks Connect from the real popup. Double-click takes the same `connect_profile` path. A folder connects every connectable member at once. Qt sequences them through its credential prompts, which are not ported. |
+| Tree Disconnect (enabled only with a session in scope; closes the tabs) | Verified | `tree_menu` |
+| Other tree menu commands (Duplicate, Rename, Delete, Import, Export, Sort, Move, file commands) | Missing | The popup is pixel-matched (Phase 4b), but picking these items only closes it. |
+| Focus an existing session for the same profile | Verified | `tabs` |
+| Close tab disconnects | Verified | `tabs` |
+| Session message surface (connecting, failed, host key) | Partial | Text and colors follow `#sessionMessage` (`#dddddd` on `#191919`). There is no Qt reference capture for session states yet. |
+| Credentials prompt (RDP, SSH and VNC dialogs) | Missing | Credentials come from the profile or the parity driver. A profile without a password reports an error instead of prompting. |
+| Save to Connections from the prompt | Missing | Depends on the prompt. |
+| Reconnect, Connect with different credentials | Missing | |
+| Session tab context menu | Missing | Rename tab, Move to panel, Save as connection, Share clipboard, SmartSize and Capture mouse are not ported. |
+| Multiple session panels, drag tabs, tear out to a window | Missing | Needs the custom docking layer (audit finding 2). |
+| Per-session fullscreen window with the floating bar | Missing | |
+| Middle-click to close a tab | Missing | |
+| Panel focus highlight (accent strip when focused) | Missing | Focus is not tracked, so the strip always draws unfocused. |
+| Notifications for connection errors | Missing | |
+
+### RDP
+
+| Feature | Status | Notes |
+|---|---|---|
+| NLA login (FreeRDP 3, same C API and settings path) | Verified | `rdp` |
+| Wrong password does not reach the session | Verified | `rdp_wrong_password` |
+| Keyboard (US-layout scancodes) | Verified | `rdp` |
+| Mouse buttons and position mapping through letterboxing | Verified | `rdp` (the click lands at the exact desktop pixel) |
+| Vertical wheel | Ported | |
+| Modifier tracking, ⌘ as Ctrl preference | Partial | Modifiers are sent. The `command_as_control` mapping is not applied yet. |
+| Fit to window, letterboxing | Verified | Screenshot. Bars are `#191919`. |
+| Dynamic resize (DISP) to the panel size | Missing | The desktop opens at RdpWorker's default 1024×768 and is scaled to fit. Qt sends DISP updates when the panel resizes. |
+| Fixed resolutions, color depth, SmartSize | Partial | 32-bit color only. The profile's resolution and color depth are not mapped yet. |
+| Security policies, gateway, console session | Missing | Core supports them, but the profile → `Target` mapping is minimal (host, port, user, domain, password). |
+| H.264 / GFX (OpenH264) | Missing | The OpenH264 download preference is stored but not used. |
+| Server cursors | Missing | The system arrow is shown. |
+| Clipboard text and files | Missing | |
+| Drive and sound redirection | Missing | |
+| Unicode key fallback, ISO key swap | Missing | |
+| Pointer capture | Missing | |
+
+### VNC
+
+| Feature | Status | Notes |
+|---|---|---|
+| VncAuth login (LibVNCClient) | Verified | `vnc` |
+| Wrong password | Verified | `vnc_wrong_password` |
+| Keyboard and mouse | Verified | `vnc` (right-click menu, Escape) |
+| Fit to window | Verified | Screenshot |
+| VeNCrypt Plain/TLS/X509, certificate prompt | Missing | Only VncAuth is mapped. |
+| Username + password variant | Missing | |
+| Clipboard text, view-only | Missing | |
+
+### SSH
+
+| Feature | Status | Notes |
+|---|---|---|
+| Password login | Verified | `ssh_password` |
+| Private key login (OpenSSH ed25519) | Verified | `ssh_key_trusted` |
+| Key passphrase | Partial | The transport accepts one, but there is no prompt to enter it. |
+| Unknown host key: trust and save | Verified | `ssh_password` (`host-key trust`, then saved to `ssh-host-keys.json`) |
+| Stored host key accepted silently | Verified | `ssh_key_trusted` |
+| Host key prompt UI (`SshHostKeyDialog`) | Partial | A message overlay with the fingerprint is shown in the session surface. The Qt message box and its buttons are not ported. |
+| Changed host key warning | Partial | The core detects it and a challenge is raised. The warning dialog is not ported. |
+| Failure states (auth, unreachable) | Verified | `ssh_wrong_password`, `ssh_unreachable` |
+| Terminal emulation (libvterm 0.3.3, same screen model) | Verified | Prompt and command output are read back from the grid. |
+| Window resize to pty size | Verified | `ssh_resize` |
+| Keys: text, Enter, Tab, Backspace, Escape, arrows, Home/End, PgUp/PgDn, Insert/Delete, Ctrl/Alt | Ported | `Key` covers TerminalScreen's key map. |
+| Function keys F1–F12 | Missing | |
+| Terminal appearance (font, size, colors, cursor, `terminal-appearance.json`) | Partial | Classic defaults only. The settings page is not ported. |
+| Scrollback | Missing | |
+| Selection, Copy, Paste, terminal context menu | Missing | |
+| Bold, underline, reverse attributes | Partial | Colors and reverse are applied. Bold and underline styling are not yet drawn. |
+| SCP file transfer | Missing | |
+| Multi SSH broadcast toolbar | Missing | |
+
+### Shared infrastructure
+
+| Feature | Status | Notes |
+|---|---|---|
+| Separate application data | Verified | Every run uses `/Users/Shared/cmremote-parity/*`. |
+| Saved (encrypted) `confCons.xml` passwords | Missing | The file loads through the same `remotemanager-core` reader as Qt, but saved passwords are not decrypted yet. Qt prompts when none is saved. |
+| External tools, Check host status, import and export | Missing | |
+| Auto-update | Missing | |
+
+The Phase 5 visual gate still passes 19/19 with the session code in place.
+
+## Discrepancies found and fixed during this phase
+
+- **Pty resize before the session was active** closed the stream ("The SSH session no longer
+  accepts input or output"). Qt only forwards a resize while `active_`. The GPUI view now holds
+  the size and sends it when the session connects.
+- **RDP fixture profile** needed `Resolution` and `Colors` attributes. Qt rejects the profile in
+  the same way without them, so this is a fixture issue, not a port difference.
+- **Hidden parity windows don't render in GPUI.** The driver draws the window before every
+  session query. This affects the test harness only.
+
+## Test oracle notes
+
+- Tk writes `event.type` as a number (`2` is KeyPress, `4` is ButtonPress).
+- xrdp without NLA enforcement accepts a wrong password at the protocol level and shows its own
+  login dialog. The check is therefore that no input reaches the user session.
+- The VNC panel clock changes between frames, so "the menu closed" is checked as a change from
+  the menu-open frame.

@@ -53,6 +53,12 @@ pub struct Shell {
     /// A window-modal dialog (the Settings sheet) is open: the window ignores input.
     pub modal: bool,
     options_events: Option<Subscription>,
+    /// Open sessions in the session panel, and the open tab.
+    pub sessions: Vec<crate::sessions::SessionTab>,
+    pub active_session: Option<usize>,
+    /// Passwords the credentials prompt supplied, by profile id. The prompt
+    /// itself (CredentialsDialog) is not ported; the parity driver fills this.
+    pub credentials: HashMap<String, String>,
 }
 
 /// One visible tree row.
@@ -158,6 +164,9 @@ impl Shell {
             parity,
             modal: false,
             options_events: None,
+            sessions: Vec::new(),
+            active_session: None,
+            credentials: HashMap::new(),
         }
     }
 
@@ -263,9 +272,107 @@ impl Shell {
             Selection::Root => None,
             Selection::Profile(id) => Some(id.as_str()),
         };
-        let items = crate::menu::tree_menu(&crate::menu::TreeTarget { doc, id, rdp: self.rdp, active: false });
+        let active = id.is_some_and(|id| self.sessions.iter().any(|s| crate::menu::in_scope(doc, id, &s.profile)));
+        let items = crate::menu::tree_menu(&crate::menu::TreeTarget { doc, id, rdp: self.rdp, active });
         let Some(fonts) = qtext::fonts(cx) else { return };
         self.menu = Some(crate::menu::Menu::new(x, y, items, fonts));
+    }
+
+    /// MainWindow::connectSelected for one connection: an open session of the
+    /// profile is shown instead (and reconnected when it ended); otherwise a new
+    /// session tab opens in the session panel.
+    pub fn connect_profile(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        if let Some(index) = self.sessions.iter().position(|s| s.profile == id) {
+            self.active_session = Some(index);
+            cx.notify();
+            return Ok(());
+        }
+        let doc = self.document.as_ref().ok_or("No connection file is open.")?;
+        if crate::menu::connectable_profiles(doc, id, self.rdp).is_empty() {
+            return Err("This connection cannot be opened.".into());
+        }
+        let profile = doc.get(id).ok_or("No such connection.")?;
+        let e = &profile.effective;
+        let text = |key: &str| e.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let protocol = text("protocol");
+        let port = e.get("port").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(match protocol.as_str() {
+            "rdp" => 3389,
+            "vnc" => 5900,
+            _ => 22,
+        }) as u16;
+        let key_path = if text("ssh_auth") == "private_key" { text("ssh_key_path") } else { String::new() };
+        let password = match self.credentials.get(id) {
+            Some(password) => password.clone(),
+            None if !key_path.is_empty() => String::new(),
+            // Saved passwords need the file's crypto (not ported); Qt prompts here.
+            None => return Err("Credentials are required. The credentials prompt is not ported yet.".into()),
+        };
+        let connect = crate::sessions::Connect {
+            profile: id.to_string(),
+            name: profile.name.clone(),
+            protocol,
+            host: text("host"),
+            port,
+            username: text("username"),
+            domain: text("domain"),
+            password,
+            key_path,
+        };
+        let tab = crate::sessions::SessionTab::open(connect, &self.data, cx)?;
+        self.sessions.push(tab);
+        self.active_session = Some(self.sessions.len() - 1);
+        cx.notify();
+        Ok(())
+    }
+
+    /// SessionPane::disconnect and close: the tab goes away.
+    /// Runs the popup's item at `index` and closes the popup (QMenu triggers, then hides).
+    pub fn pick_menu(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.take() else { return };
+        cx.notify();
+        let Some(crate::menu::Item::Action { name, enabled: true, submenu: false, .. }) = menu.items.get(index) else { return };
+        if let Err(error) = self.trigger(name, cx) {
+            self.notices.push(crate::notifications::Notice::error(error));
+        }
+    }
+
+    /// The tree menu's commands. Others are not ported yet; picking them only closes the menu.
+    fn trigger(&mut self, name: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let Selection::Profile(id) = self.selection.clone() else { return Ok(()) };
+        match name {
+            // connectCommitted: a folder connects every connection beneath it.
+            "actionTreeConnect" => {
+                let members = match &self.document {
+                    Some(doc) => crate::menu::connectable_profiles(doc, &id, self.rdp),
+                    None => Vec::new(),
+                };
+                if members.is_empty() {
+                    return Err("This folder has no connections that can be opened.".into());
+                }
+                for member in members {
+                    self.connect_profile(&member, cx)?;
+                }
+            }
+            // disconnectSelected: ends every session of the item or beneath it and closes its tab.
+            "actionTreeDisconnect" => {
+                let Some(doc) = &self.document else { return Ok(()) };
+                let scoped: Vec<usize> = (0..self.sessions.len()).rev().filter(|&i| crate::menu::in_scope(doc, &id, &self.sessions[i].profile)).collect();
+                for index in scoped {
+                    self.close_session(index, cx);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn close_session(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.sessions.len() {
+            let tab = self.sessions.remove(index);
+            tab.close(cx);
+            self.active_session = if self.sessions.is_empty() { None } else { Some(index.min(self.sessions.len() - 1)) };
+            cx.notify();
+        }
     }
 
     /// MainWindow::showOptions → openSettings: the Settings dialog as a sheet of `main`.
@@ -382,7 +489,7 @@ impl Render for Shell {
         root = root.child(self.title_row(&ctx, &layout, cx));
         root = root.child(self.connections_pane(&ctx, &layout, cx));
         root = root.child(self.config_pane(&ctx, &layout, cx));
-        root = root.child(self.general_panel(&ctx, &layout));
+        root = root.child(self.general_panel(&ctx, &layout, cx));
         if self.notifications_open {
             root = root.child(crate::notifications::pane(self, &ctx, &layout_bottom(&layout), cx));
         }
@@ -403,13 +510,9 @@ impl Render for Shell {
                     })
                 }
             };
-            // Commands are not wired yet (milestone 4b ports the menu itself); picking closes it.
             let pick = {
                 let entity = entity.clone();
-                move |_: usize, cx: &mut App| entity.update(cx, |this, cx| {
-                    this.menu = None;
-                    cx.notify();
-                })
+                move |index: usize, cx: &mut App| entity.update(cx, |this, cx| this.pick_menu(index, cx))
             };
             // A click outside closes the popup, as QMenu does.
             let dismiss = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
@@ -550,6 +653,43 @@ pub fn dock_area(p: &Palette, x: f32, y: f32, w: f32, h: f32, title: &str, focus
 }
 
 impl Shell {
+    /// A session panel (theme.qss `sessionPanel`): the tab strip on the window
+    /// color over a 2 px mid line, then the open session on the session surface.
+    fn session_panel(&self, ctx: &Ctx, x: f32, y: f32, w: f32, h: f32, cx: &mut App) -> Div {
+        let p = ctx.p;
+        // Session focus is not tracked yet: the strip shows the unfocused colors.
+        let focused = false;
+        let strip_line = if focused { p.accent } else { p.mid };
+        let mut strip = at(0., 0., w - 2., m::DOCK_TITLE).bg(p.window).child(at(0., m::DOCK_TITLE - 2., w - 2., 2.).bg(strip_line));
+        let mut tab_x = 0.;
+        for (index, tab) in self.sessions.iter().enumerate() {
+            let active = self.active_session == Some(index);
+            // padding 0 2 0 8; the label, then the 16 px close button.
+            let advance = qtext::fonts(cx).map(|f| f.width(&tab.name, Weight::Regular, font::SIZE)).unwrap_or(0.).round();
+            let text_w = 8. + advance + 2. + 16. + 2.;
+            let mut cell = at(tab_x, 0., text_w, m::DOCK_TITLE - 2.);
+            if active {
+                cell = cell.bg(if focused { p.accent } else { p.mid });
+            }
+            let color = if active && focused { p.highlighted_text } else { p.text };
+            cell = cell
+                .child(at(8., 0., text_w - 28., m::DOCK_TITLE - 2.).child(qtext::text(tab.name.clone(), color, Weight::Regular, Align::Left, false).size_full()))
+                .child(at(text_w - 18., 2.5, 16., 16.).child(glyph(Glyph::Close, color).size_full()));
+            strip = strip.child(cell);
+            tab_x += text_w;
+        }
+        let body = match self.active_session.and_then(|i| self.sessions.get(i)) {
+            Some(tab) => div().size_full().bg(cmremote_theme::SESSION_SURFACE).child(tab.element()),
+            None => div().size_full().bg(cmremote_theme::SESSION_SURFACE),
+        };
+        at(x, y, w, h)
+            .bg(p.window)
+            .border_1()
+            .border_color(p.button)
+            .child(strip)
+            .child(at(0., m::DOCK_TITLE, w - 2., h - 2. - m::DOCK_TITLE).child(body))
+    }
+
     fn title_row(&self, ctx: &Ctx, layout: &Layout, cx: &mut Context<Self>) -> Div {
         let p = ctx.p;
         let mut row = at(0., 0., layout.width, m::TITLE_ROW)
@@ -677,6 +817,14 @@ impl Shell {
                     }
                     if !on_branch || !toggles {
                         this.select(selection.clone());
+                    }
+                    // A double-click on a connection opens it (folders toggle instead).
+                    if event.click_count == 2 && !toggles {
+                        if let Selection::Profile(id) = &selection {
+                            if let Err(error) = this.connect_profile(&id.clone(), cx) {
+                                this.notices.push(crate::notifications::Notice::error(error));
+                            }
+                        }
                     }
                     cx.notify();
                 }),
@@ -859,9 +1007,12 @@ impl Shell {
             .child(at(5., 22., width - 10., height - 27.).overflow_hidden().child(qtext::paragraph(text, p.window_text, Weight::Regular, Align::Left).size_full()))
     }
 
-    fn general_panel(&self, ctx: &Ctx, layout: &Layout) -> Div {
+    fn general_panel(&self, ctx: &Ctx, layout: &Layout, cx: &mut App) -> Div {
         let p = ctx.p;
         let x = m::LEFT_COLUMN + m::SPLITTER;
+        if !self.sessions.is_empty() {
+            return self.session_panel(ctx, x, m::TITLE_ROW, layout.width - x, layout.main_h, cx);
+        }
         at(x, m::TITLE_ROW, layout.width - x, layout.main_h)
             .bg(p.base)
             .border_1()

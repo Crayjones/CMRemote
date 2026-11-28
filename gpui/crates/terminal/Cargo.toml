@@ -1,0 +1,14 @@
+[package]
+name = "cmremote-terminal"
+description = "SSH terminal sessions without UI: libvterm 0.3.3 screens (TerminalScreen.cpp, Qt-free) over the core's russh transport."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+links = "cmremote_terminal_shim"
+
+[dependencies]
+remotemanager-core = { path = "../../../core" }
+
+[build-dependencies]
+cc = "=1.12.0"

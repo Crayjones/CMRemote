@@ -237,6 +237,18 @@ pub fn connectable_profiles(doc: &Document, id: &str, rdp: bool) -> Vec<String> 
     result
 }
 
+/// MainWindow::profileInScope: the session's profile is the item or lies beneath it.
+pub fn in_scope(doc: &Document, id: &str, profile: &str) -> bool {
+    let mut current = Some(profile);
+    while let Some(p) = current {
+        if p == id {
+            return true;
+        }
+        current = doc.get(p).and_then(|p| p.parent.as_deref());
+    }
+    false
+}
+
 /// MainWindow::siblingMove: whether the profile has a sibling in that direction.
 fn sibling_move(doc: &Document, id: &str, delta: i32) -> bool {
     let Some(profile) = doc.get(id) else { return false };

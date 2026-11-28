@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Functional parity tests of the GPUI app against the repository's protocol
+fixtures (Phase 6). The real app is driven through the parity control socket,
+exactly as a user would use it: credentials are supplied the way the
+credentials prompt would supply them, connections open from the tree, input
+goes through the session, and every check observes the remote side.
+
+  .dev/parity-venv/bin/python tools/parity/functional.py [--only NAME]
+
+Fixtures (Dockerfile targets, loopback only):
+  rdp-fixture  127.0.0.1:33389  xrdp; its Tk app logs key and button events to /tmp/rm-input
+  vnc-fixture  127.0.0.1:35900  TigerVNC VncAuth with an XFCE desktop
+  ssh-fixture  127.0.0.1:32222  OpenSSH, password and ed25519 key login, prompt 'owned-ssh> '
+
+Secrets: build/parity/fixture-secret (synthetic test password shared by the
+fixtures) and build/parity/ssh/id_ed25519. Neither is printed or passed on a
+command line. Data lives in /Users/Shared/cmremote-parity/functional, never the
+user's application data.
+
+Output: build/parity/functional/report.json and a screenshot per session test.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import capture  # noqa: E402  (Control, APPS)
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA = Path('/Users/Shared/cmremote-parity/functional')
+OUT = ROOT / 'build/parity/functional'
+SECRET = ROOT / 'build/parity/fixture-secret'
+KEY = ROOT / 'build/parity/ssh/id_ed25519'
+WRONG = OUT / 'wrong-secret'
+SOCKET = '/tmp/cmremote-functional-gpui.sock'
+
+
+def connection_file():
+    """The parity fixture's file header (same default-key protection) with fixture connections."""
+    header = (ROOT / 'tools/parity/fixtures/confCons.xml').read_text().split('<Node', 1)[0]
+    nodes = [
+        ('11', 'rdp-fixture', 'RDP', '33389', 'rdpfixture', ' Resolution="FitToWindow" Colors="Colors32Bit"'),
+        ('12', 'vnc-fixture', 'VNC', '35900', '', ''),
+        ('13', 'ssh-fixture', 'SSH2', '32222', 'sshfixture', ''),
+        ('14', 'ssh-key-fixture', 'SSH2', '32222', 'sshfixture', f' RmSshAuth="private_key" RmSshKeyPath="{KEY}"'),
+        ('15', 'ssh-closed-port', 'SSH2', '1', 'sshfixture', ''),
+    ]
+    body = ''.join(
+        f'<Node xmlns="" Id="00000000-0000-4000-8000-0000000000{i}" Type="Connection" Name="{name}" Protocol="{protocol}" '
+        f'Hostname="127.0.0.1" Port="{port}" Username="{user}" Domain="" Descr="" Icon="" Password="" InheritPassword="false"{extra}/>'
+        for i, name, protocol, port, user, extra in nodes)
+    return header + body + '</Connections>'
+
+
+def reset():
+    if DATA.exists():
+        shutil.rmtree(DATA)
+    DATA.mkdir(parents=True)
+    DATA.chmod(0o700)
+    (DATA / 'confCons.xml').write_text(connection_file())
+    (DATA / 'preferences.json').write_text(json.dumps({'version': 1, 'categorized': True, 'property_help': True, 'quick_connect': True,
+                                                      'lock_toolbars': False, 'openh264': False, 'theme': 'light'}))
+    OUT.mkdir(parents=True, exist_ok=True)
+    WRONG.write_text('not-the-password\n')
+    WRONG.chmod(0o600)
+
+
+def launch():
+    spec = capture.APPS['gpui']
+    subprocess.run(['pkill', '-f', spec['process']], check=False)
+    time.sleep(0.5)
+    if os.path.exists(SOCKET):
+        os.unlink(SOCKET)
+    subprocess.run(['open', '-g', '-n', '-a', str(spec['bundle']), '--args', '--parity', '--rdp', '--data', str(DATA), '--control', SOCKET,
+                    '--theme', 'light'], check=True)
+    control = capture.Control(SOCKET)
+    control.connect()
+    for _ in range(150):
+        try:
+            control.send('wait-ready')
+            return control
+        except RuntimeError:
+            time.sleep(0.1)
+    raise SystemExit('the GPUI app never became ready')
+
+
+class Check:
+    def __init__(self, control):
+        self.c = control
+
+    def ask(self, line):
+        try:
+            return self.c.send(line)
+        except RuntimeError as error:
+            return 'ERR ' + str(error)
+
+    def until(self, what, predicate, line, timeout=25):
+        deadline = time.time() + timeout
+        last = None
+        while time.time() < deadline:
+            last = self.ask(line)
+            if predicate(last):
+                return last
+            time.sleep(0.2)
+        raise AssertionError(f'{what}: timed out, last reply {last!r}')
+
+    def screen(self):
+        return self.ask('session-text').split('\x1f')
+
+    def grab(self, name):
+        self.c.send(f'grab MainWindow {OUT / (name + ".png")}')
+
+
+def rdp_input():
+    result = subprocess.run(['docker', 'exec', 'cmremote-gpui-rdp', 'sh', '-c', 'cat /tmp/rm-input 2>/dev/null; rm -f /tmp/rm-input'],
+                            capture_output=True, text=True)
+    return result.stdout
+
+
+# ---- Tests -----------------------------------------------------------------------
+
+def ssh_password(t):
+    t.c.send(f'credentials ssh-fixture {SECRET}')
+    t.c.send('connect ssh-fixture')
+    # An unknown host key needs the user's decision; "Trust and save".
+    t.until('host-key prompt', lambda r: 'waitingtrust' in r, 'session-state')
+    t.c.send('host-key trust')
+    t.until('shell prompt', lambda r: 'owned-ssh>' in r, 'session-text')
+    t.c.send('type echo parity-$((6*7))\\n')
+    t.until('command output', lambda r: any(line.strip() == 'parity-42' for line in r.split('\x1f')), 'session-text')
+    t.grab('ssh-session')
+    stored = (DATA / 'ssh-host-keys.json').exists()
+    assert stored, 'the trusted host key was not saved'
+    return 'password login, unknown host key trusted and saved, command output read back'
+
+
+def ssh_key_trusted(t):
+    # Same host and port: the saved key is accepted without a prompt (UseTrusted).
+    t.c.send('connect ssh-key-fixture')
+    reply = t.until('shell prompt', lambda r: 'owned-ssh>' in r or 'waitingtrust' in r, 'session-text')
+    state = t.ask('session-state')
+    assert 'waitingtrust' not in state, 'a saved host key was asked again'
+    t.c.send('type whoami\\n')
+    t.until('whoami', lambda r: any(line.strip() == 'sshfixture' for line in r.split('\x1f')), 'session-text')
+    return 'ed25519 key login; saved host key reused without a prompt'
+
+
+def ssh_resize(t):
+    t.c.send('connect ssh-key-fixture')
+    t.until('shell prompt', lambda r: 'owned-ssh>' in r, 'session-text')
+    before = t.ask('session-state').split()[2]
+    t.c.send('size 1600 1000')
+    after = t.until('grid resize', lambda r: r.split()[2] != before, 'session-state').split()[2]
+    columns, rows = after.split('x')
+    t.c.send('type stty size\\n')
+    t.until('remote pty size', lambda r: any(line.strip() == f'{rows} {columns}' for line in r.split('\x1f')), 'session-text')
+    t.c.send('size 1129 603')
+    return f'window resize {before} -> {after}; the remote pty reports {rows} {columns}'
+
+
+def ssh_wrong_password(t):
+    t.c.send(f'credentials ssh-fixture {WRONG}')
+    t.c.send('connect ssh-fixture')
+    state = t.until('rejection', lambda r: 'failed' in r, 'session-state')
+    return 'wrong password ends the session as failed: ' + state
+
+
+def ssh_unreachable(t):
+    t.c.send(f'credentials ssh-closed-port {SECRET}')
+    t.c.send('connect ssh-closed-port')
+    state = t.until('failure', lambda r: 'failed' in r, 'session-state')
+    return 'closed port fails cleanly: ' + state
+
+
+def vnc(t):
+    t.c.send(f'credentials vnc-fixture {SECRET}')
+    t.c.send('connect vnc-fixture')
+    state = t.until('desktop frames', lambda r: r.startswith('vnc connected') and int(r.split()[3]) > 0, 'session-state')
+    size = state.split()[2]
+    time.sleep(2)  # let the XFCE desktop settle
+    base = t.ask('frame-hash')
+    w, h = (int(v) for v in size.split('x'))
+    # A right-click on the desktop opens XFCE's desktop menu; Escape closes it.
+    t.c.send(f'click {w // 2} {h // 2} 3')
+    t.until('remote reacts to the pointer', lambda r: r != base and not r.startswith('ERR'), 'frame-hash')
+    t.grab('vnc-session')
+    menu = t.ask('frame-hash')
+    t.c.send('key escape')
+    # The panel clock can change too, so "closed" is checked as a change from the menu frame.
+    t.until('remote reacts to the keyboard', lambda r: r != menu and not r.startswith('ERR'), 'frame-hash', timeout=10)
+    return f'VncAuth login, {size} desktop; right-click opened the desktop menu and Escape closed it'
+
+
+def vnc_wrong_password(t):
+    t.c.send(f'credentials vnc-fixture {WRONG}')
+    t.c.send('connect vnc-fixture')
+    state = t.until('rejection', lambda r: 'failed' in r or 'disconnected' in r, 'session-state')
+    return 'wrong password: ' + state
+
+
+def rdp(t):
+    rdp_input()
+    t.c.send(f'credentials rdp-fixture {SECRET}')
+    t.c.send('connect rdp-fixture')
+    state = t.until('desktop frames', lambda r: r.startswith('rdp connected') and int(r.split()[3]) > 0, 'session-state', timeout=40)
+    time.sleep(2)
+    t.c.send('type parity')
+    t.c.send('click 200 150 1')
+    deadline = time.time() + 10
+    log = ''
+    while time.time() < deadline:
+        log += rdp_input()
+        # Tk writes event.type numerically: 2 KeyPress, 4 ButtonPress (with root coordinates).
+        events = [line.split() for line in log.splitlines()]
+        keys = ''.join(e[1] for e in events if e[0] in ('2', 'KeyPress') and len(e[1]) == 1)
+        clicks = [e for e in events if e[0] in ('4', 'ButtonPress')]
+        if keys.endswith('parity') and clicks:
+            break
+        time.sleep(0.5)
+    t.grab('rdp-session')
+    assert keys.endswith('parity'), f'keys not received: {log!r}'
+    assert clicks and clicks[-1][2:4] == ['200', '150'], f'click not received at 200,150: {log!r}'
+    return f'NLA login, {state.split()[2]} desktop; typed keys and a click arrived in the remote app'
+
+
+def rdp_wrong_password(t):
+    # xrdp accepts the connection and shows its own login screen when NLA is not
+    # used, so a wrong password must not reach the user's session: no input arrives.
+    rdp_input()
+    t.c.send(f'credentials rdp-fixture {WRONG}')
+    t.c.send('connect rdp-fixture')
+    state = t.until('a result', lambda r: 'failed' in r or 'disconnected' in r or (r.startswith('rdp connected') and int(r.split()[3]) > 0),
+                    'session-state', timeout=40)
+    if 'connected' in state:
+        time.sleep(2)
+        t.c.send('type x')
+        time.sleep(2)
+        assert not rdp_input(), 'input reached the user session with a wrong password'
+        return 'wrong password: xrdp shows its login screen; the user session receives nothing'
+    return 'wrong password: ' + state
+
+
+def tabs(t):
+    t.c.send(f'credentials ssh-fixture {SECRET}')
+    t.c.send('connect ssh-key-fixture')
+    t.c.send('connect ssh-fixture')
+    t.c.send('connect ssh-key-fixture')
+    count = t.ask('sessions').split()
+    assert count[0] == '2' and count[1] == '0', f'expected 2 tabs with the first open again, got {count}'
+    t.c.send('disconnect')
+    t.c.send('disconnect')
+    assert t.ask('sessions').split()[0] == '0'
+    return 'connecting an open profile shows its tab; disconnect closes tabs'
+
+
+def tree_menu(t):
+    def disconnect_enabled():
+        t.c.send('menu tree ssh-key-fixture')
+        items = t.ask('menu-dump').split(';')
+        t.c.send('close-popups')
+        row = next(i for i in items if i.startswith('actionTreeDisconnect|'))
+        return 'e' in row.split('|')[3]
+    assert not disconnect_enabled(), 'Disconnect is enabled with no session'
+    t.c.send('menu tree ssh-key-fixture')
+    t.c.send('menu-pick actionTreeConnect')
+    state = t.until('a session from the menu', lambda r: 'connected' in r or 'waitingtrust' in r, 'session-state')
+    if 'waitingtrust' in state:  # run on its own, the host key is not saved yet
+        t.c.send('host-key trust')
+        t.until('connected from the menu', lambda r: 'connected' in r, 'session-state')
+    assert disconnect_enabled(), 'Disconnect is disabled with an open session'
+    t.c.send('menu tree ssh-key-fixture')
+    t.c.send('menu-pick actionTreeDisconnect')
+    assert t.ask('sessions').split()[0] == '0', 'Disconnect left the tab open'
+    return 'context menu Connect opens the session; Disconnect enables with it and closes the tab'
+
+
+TESTS = [ssh_password, ssh_key_trusted, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, rdp, rdp_wrong_password, tabs, tree_menu]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--only', action='append', default=[])
+    args = parser.parse_args()
+    reset()
+    control = launch()
+    t = Check(control)
+    results = {}
+    try:
+        for test in TESTS:
+            if args.only and test.__name__ not in args.only:
+                continue
+            started = time.time()
+            try:
+                detail = test(t)
+                results[test.__name__] = {'pass': True, 'detail': detail}
+            except Exception as error:  # record and continue
+                results[test.__name__] = {'pass': False, 'detail': str(error)}
+            results[test.__name__]['seconds'] = round(time.time() - started, 2)
+            # Each test leaves no session behind.
+            while not t.ask('sessions').startswith('0'):
+                t.ask('disconnect')
+            mark = 'pass' if results[test.__name__]['pass'] else 'FAIL'
+            print(f'{mark}  {test.__name__:20} {results[test.__name__]["seconds"]:6.2f}s  {results[test.__name__]["detail"]}', flush=True)
+    finally:
+        try:
+            control.send('quit')
+        except Exception:
+            pass
+    (OUT / 'report.json').write_text(json.dumps(results, indent=1))
+    failed = [n for n, r in results.items() if not r['pass']]
+    print('PASS' if not failed else 'FAIL ' + ', '.join(failed))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

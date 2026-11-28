@@ -109,6 +109,12 @@ impl RemoteDesktopView {
     pub fn stats(&self) -> FrameStats { self.stats }
     pub fn session(&self) -> Option<&Session> { self.session.as_ref() }
 
+    /// Ends the session (Session's Drop stops the protocol thread and joins it).
+    pub fn disconnect(&mut self) {
+        self.session = None;
+        self.status = "Disconnected.".into();
+    }
+
     fn state_changed(&mut self, state: SessionState, cx: &mut Context<Self>) {
         self.status = match &state {
             SessionState::Connecting => "Connecting…".into(),

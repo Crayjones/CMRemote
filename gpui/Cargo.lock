@@ -1115,6 +1115,7 @@ dependencies = [
  "cmremote-connections",
  "cmremote-remote-protocols",
  "cmremote-remote-view",
+ "cmremote-terminal",
  "cmremote-theme",
  "core-graphics 0.24.0",
  "core-text",
@@ -1143,6 +1144,14 @@ dependencies = [
  "gpui-kit",
  "image",
  "smallvec",
+]
+
+[[package]]
+name = "cmremote-terminal"
+version = "0.2.3"
+dependencies = [
+ "cc",
+ "remotemanager-core",
 ]
 
 [[package]]
