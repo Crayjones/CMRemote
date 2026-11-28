@@ -43,7 +43,7 @@ command line.
 
 ## Results (macOS 27, Apple silicon)
 
-19 of 19 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
+21 of 21 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
 scratch. The full report is in `phase6/report.json`.
 
 | Test | Result |
@@ -64,6 +64,7 @@ scratch. The full report is in `phase6/report.json`.
 | `folder_connect` | Connect on a folder of two SSH connections opens one prompt, then the second only after the first session opens, as `continueFolderConnect` does. Both sessions reach the shell. |
 | `ssh_saved`, `vnc_saved`, `rdp_saved` | A password the Qt app saved and reviewed (`qt_parity_driver --save-passwords`, the same `ConnectionXml` code) signs in with no prompt. VNC sends it only for the server's VncAuth challenge. |
 | `review_passwords` | The same file without CMRemote's bindings (a native mRemoteNG file) opens "Review imported passwords" on Connect. Cancel connects nothing; Yes binds the passwords in memory and signs in with them. |
+| `rdp_clipboard`, `vnc_clipboard` | Session clipboard sharing in both directions against the app's private clipboard (parity runs never touch the user's). `clipboard-focus on` stands in for a focused desktop in an active window, since the parity app is never focused. The RDP fixture runs its clipboard mode (`tests/rdp-fixture/session_features.py`) in a fresh container; the VNC fixture image now includes `xclip`. |
 | `server_cursors` | Over the presented desktop the view shows the server's cursor (TigerVNC's XFCE pointer, the RDP session's 32×32 pointer at 64×64 device pixels on a 2× display); outside it, the local arrow. |
 
 Screenshots (offscreen captures of the real window): `phase6/ssh-session.png`,
@@ -119,7 +120,8 @@ Status values:
 | Failure texts | Ported | `rdpFailureText` with the FreeRDP error name and hint; the disconnect texts are RdpWorker's. |
 | H.264 / GFX | Ported | RdpGraphicsPolicy::Gfx (Qt's default): the GFX pipeline with RemoteFX, H.264 when FreeRDP can load OpenH264, publishing once per frame as `RdpGfxPipeline` does. The OpenH264 download preference (OpenH264Codec) is not ported. |
 | Server cursors | Ported | `remote-view/src/cursor.rs`: `scaleRemoteCursor`'s size and hotspot, set as an `NSCursor` while the pointer is over the presented desktop (or buttons are held); the arrow elsewhere. A hidden server cursor is blank. `server_cursors` checks VNC and RDP. |
-| Clipboard text and files | Missing | |
+| Clipboard text | Verified | `rdp_clipboard`. `rdp_shim.c` ports `ClipboardProtocol`'s text path (Qt's capability flags, format lists, one outstanding request, the 15 s response timeout); `app/src/clipboard.rs` ports `SessionClipboard` and the endpoint (permission, route and host-revision stamps, echo suppression, focus). Sharing starts on connect from the connection's Clipboard or the prompt's check box. A remote copy with a newline and an emoji reaches the host clipboard; host text pastes remotely; a blurred session fetches nothing. |
+| Clipboard files | Missing | `ClipboardFiles.cpp` (file lists, contents streaming, locks) is not ported; file formats the server offers are ignored. |
 | Shared folder, sound redirection | Ported | `applyRdpSharedFolder` (one folder as a drive) and `applyRdpAudio`. |
 | Unicode key fallback, ISO key swap | Missing | |
 | Pointer capture | Missing | |
@@ -135,7 +137,8 @@ Status values:
 | Lossless encodings and settings as `VncWorker` (no JPEG, same order, compression 6) | Ported | Fixed in Phase 7. |
 | VeNCrypt Plain/TLS/X509, certificate prompt | Missing | Only VncAuth is mapped. |
 | Username + password variant | Missing | |
-| Clipboard text, view-only | Missing | |
+| Clipboard text | Verified | `vnc_clipboard`: host text reaches Xvnc as ISO 8859-1 cut text (other characters become `?`, as `latin1CutText`), and a server copy reaches the host clipboard. |
+| View-only | Missing | |
 
 ### SSH
 
@@ -184,7 +187,7 @@ The RDP prompt (a plain `QDialog` from `PromptCredentialProvider`) and `SshCrede
 | SSH checks on OK (username, key path, secret length) with the error label | Same messages |
 | Empty username after OK: "SSH requires a username." | Same notice |
 | Folder Connect waits for each prompt (`continueFolderConnect`) | Same queue; cancel continues with the next member |
-| Clipboard-sharing checkbox (RDP) | Shown; session clipboard is not ported, so it has no effect yet |
+| Clipboard-sharing checkbox (RDP) | Ported: the session shares the clipboard when it or the connection's Clipboard is set |
 
 The line edit follows `QLineEdit::paintEvent` with the QSS padding:
 - text in a line rectangle 2 px inside the padding, vertically centered in integer arithmetic;
@@ -217,8 +220,7 @@ Settings theme combo's text by 1 px to Qt's position (dialog-options-light 99.83
   address, the 30 s stage deadline that pauses while a prompt is open, the same LibVNCClient
   settings and security types, `handshakeFailure`'s texts from LibVNCClient's log lines, the
   framebuffer limits, and the "crosses the internet unencrypted" notice. Server cursor shapes,
-  clipboard text and desktop resizing reach the Rust side as events but aren't used by the UI
-  yet (Missing rows below).
+  clipboard text and desktop resizing are used as Qt uses them (rows below).
 - **The VNC prompt** opens when the server's challenge arrives, in its own titled window
   ("Password"), at Qt's measured position.
 - **The session pane** had been drawn after the preview window's `#sessionMessage` overlay. The

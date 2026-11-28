@@ -73,7 +73,7 @@ but not covered by a test. One SSH row (the host-key dialog) is not applicable t
 Missing work that matters most:
 - credential prompts (RDP and SSH since ported; VNC's handshake prompt remains) and saved-password
   decryption;
-- clipboard;
+- clipboard (text since ported; files remain);
 - RDP dynamic resize, server cursors, H.264 and the security, gateway and redirection settings;
 - VeNCrypt;
 - terminal scrollback, selection and appearance;

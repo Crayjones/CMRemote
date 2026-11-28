@@ -22,6 +22,10 @@ enum { CMR_CONNECTING = 0, CMR_CONNECTED = 1, CMR_DISCONNECTED = 2, CMR_FAILED =
 /* cmr_vnc_credentials results besides 1 (delivered) and 0 (not waiting). */
 enum { CMR_CREDENTIALS_INVALID_PASSWORD = -1, CMR_CREDENTIALS_PASSWORD_NEEDED = -2, CMR_CREDENTIALS_USERNAME_NEEDED = -3 };
 
+/* ClipboardStamp: the permission, route and host revision a clipboard transfer was
+ * made under (SessionClipboard rejects stale ones). */
+typedef struct cmr_clipboard_stamp { uint64_t permission, route, host; } cmr_clipboard_stamp;
+
 typedef struct cmr_sink {
     void* user;
     /* Called on the session thread after each paint batch. `data` is the whole
@@ -38,6 +42,9 @@ typedef struct cmr_sink {
     /* Optional. The server cursor (BGRA, w*h*4 bytes, straight alpha); w = 0 hides it,
      * w = -1 restores the default (local) cursor. */
     void (*cursor)(void* user, int hot_x, int hot_y, int w, int h, const uint8_t* bgra);
+    /* Optional. RDP: the server's CF_UNICODETEXT data (UTF-16LE, `length` bytes,
+     * undecoded) for a request made under `stamp`. */
+    void (*rdp_clipboard)(void* user, const uint8_t* utf16, int length, cmr_clipboard_stamp stamp);
 } cmr_sink;
 
 typedef struct cmr_rdp cmr_rdp;
@@ -79,6 +86,11 @@ int cmr_rdp_key(cmr_rdp* session, int down, uint16_t scancode, int repeat);
 int cmr_rdp_unicode(cmr_rdp* session, uint16_t code_unit);
 /* DISP monitor layout for the panel size (dynamic resize sessions). */
 int cmr_rdp_resize(cmr_rdp* session, int width, int height);
+/* ClipboardControl for the clipboard channel (RdpWorker::configureClipboard). */
+int cmr_rdp_clipboard_control(cmr_rdp* session, int enabled, int focused, cmr_clipboard_stamp stamp);
+/* The host clipboard's text as CF_UNICODETEXT (encodeClipboardText), or NULL with
+ * length -1 when it cannot be carried (RdpWorker::clipboardText). */
+int cmr_rdp_clipboard_text(cmr_rdp* session, const uint8_t* utf16, int length, cmr_clipboard_stamp stamp);
 void cmr_rdp_free(cmr_rdp* session);
 
 typedef struct cmr_vnc cmr_vnc;

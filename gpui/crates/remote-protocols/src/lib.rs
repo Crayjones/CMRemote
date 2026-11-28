@@ -13,6 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+pub mod clipboard;
+pub use clipboard::{ClipboardControl, ClipboardDelivery, ClipboardStamp};
+
 mod ffi {
     use super::*;
     #[repr(C)]
@@ -24,6 +27,7 @@ mod ffi {
         pub notice: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
         pub resizable: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
         pub cursor: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int, *const u8)>,
+        pub rdp_clipboard: Option<unsafe extern "C" fn(*mut c_void, *const u8, c_int, ClipboardStamp)>,
     }
     /// `cmr_rdp_config` (remote_shim.h).
     #[repr(C)]
@@ -70,6 +74,8 @@ mod ffi {
         pub fn cmr_rdp_key(s: *mut Rdp, down: c_int, scancode: u16, repeat: c_int) -> c_int;
         pub fn cmr_rdp_unicode(s: *mut Rdp, code_unit: u16) -> c_int;
         pub fn cmr_rdp_resize(s: *mut Rdp, width: c_int, height: c_int) -> c_int;
+        pub fn cmr_rdp_clipboard_control(s: *mut Rdp, enabled: c_int, focused: c_int, stamp: ClipboardStamp) -> c_int;
+        pub fn cmr_rdp_clipboard_text(s: *mut Rdp, utf16: *const u8, length: c_int, stamp: ClipboardStamp) -> c_int;
         pub fn cmr_rdp_free(s: *mut Rdp);
         pub fn cmr_vnc_new(host: *const c_char, port: c_int, username: *const c_char, password: *const c_char, sink: Sink) -> *mut Vnc;
         pub fn cmr_vnc_run(s: *mut Vnc) -> c_int;
@@ -147,7 +153,7 @@ pub enum SessionEvent {
     /// A notice for the notification area (VncWorker::securityWarning).
     Notice(String),
     /// Remote clipboard text.
-    Clipboard(String),
+    Clipboard(ClipboardDelivery),
     /// Whether the server accepts desktop resize requests.
     Resizable(bool),
     /// The server cursor changed.
@@ -244,6 +250,8 @@ struct Shared {
     stats: SessionStats,
     /// Set once the protocol object exists, so the state callback can read the prompt.
     vnc: std::sync::atomic::AtomicPtr<ffi::Vnc>,
+    /// VncWorker::clipboard_: the latest ClipboardControl (VNC filters on it here).
+    clipboard: Mutex<ClipboardControl>,
 }
 
 unsafe extern "C" fn frame_callback(user: *mut c_void, data: *const u8, width: c_int, height: c_int, stride: c_int,
@@ -305,7 +313,19 @@ unsafe extern "C" fn clipboard_callback(user: *mut c_void, text: *const c_char, 
     if text.is_null() || length < 0 { return; }
     // Classic RFB cut text is ISO 8859-1.
     let bytes = unsafe { std::slice::from_raw_parts(text as *const u8, length as usize) };
-    (shared.on_event)(SessionEvent::Clipboard(bytes.iter().map(|&b| b as char).collect()));
+    // VncWorker::gotCutText ignores more than 1 MiB.
+    if bytes.len() > 1 << 20 || !shared.clipboard.lock().unwrap().enabled { return; }
+    let text = bytes.iter().map(|&b| b as char).collect();
+    (shared.on_event)(SessionEvent::Clipboard(ClipboardDelivery { text, stamp: None }));
+}
+
+unsafe extern "C" fn rdp_clipboard_callback(user: *mut c_void, utf16: *const u8, length: c_int, stamp: ClipboardStamp) {
+    let shared = unsafe { &*(user as *const Shared) };
+    let bytes = if utf16.is_null() || length <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(utf16, length as usize) } };
+    // ClipboardProtocol::response delivers only text decodeClipboardText accepts.
+    if let Some(text) = clipboard::decode_text(bytes) {
+        (shared.on_event)(SessionEvent::Clipboard(ClipboardDelivery { text, stamp: Some(stamp) }));
+    }
 }
 
 unsafe extern "C" fn notice_callback(user: *mut c_void, message: *const c_char) {
@@ -460,6 +480,7 @@ impl Session {
             on_event: Box::new(on_event),
             stats: SessionStats::default(),
             vnc: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+            clipboard: Mutex::new(ClipboardControl::default()),
         });
         let sink = ffi::Sink {
             user: Arc::as_ptr(&shared) as *mut c_void,
@@ -469,6 +490,7 @@ impl Session {
             notice: Some(notice_callback),
             resizable: Some(resizable_callback),
             cursor: Some(cursor_callback),
+            rdp_clipboard: Some(rdp_clipboard_callback),
         };
         let text = |s: &str| CString::new(s).map_err(|_| "text contains NUL".to_string());
         let handle = match &target {
@@ -614,12 +636,42 @@ impl Session {
         }
     }
 
-    /// Text for the server's clipboard (VNC: ISO 8859-1 with LF line ends; other
-    /// characters become '?', as Qt's latin1CutText does).
-    pub fn send_clipboard(&self, text: &str) -> bool {
-        let Handle::Vnc(raw) = *self.handle else { return false };
-        let latin1: Vec<u8> = text.replace("\r\n", "\n").replace('\r', "\n").chars().map(|c| u8::try_from(c as u32).unwrap_or(b'?')).collect();
-        unsafe { ffi::cmr_vnc_clipboard(raw, latin1.as_ptr() as *const c_char, latin1.len() as c_int) != 0 }
+    /// The workers' configureClipboard. VNC keeps it here; RDP queues it for the
+    /// clipboard channel.
+    pub fn clipboard_control(&self, control: ClipboardControl) {
+        *self.shared.clipboard.lock().unwrap() = control;
+        if let Handle::Rdp(raw) = *self.handle {
+            unsafe { ffi::cmr_rdp_clipboard_control(raw, control.enabled as c_int, control.focused as c_int, control.stamp) };
+        }
+    }
+
+    /// The latest ClipboardControl (VncWorker::takeClipboard stamps deliveries with it).
+    pub fn current_clipboard_control(&self) -> ClipboardControl {
+        *self.shared.clipboard.lock().unwrap()
+    }
+
+    /// The workers' clipboardText: the host clipboard's text for the server.
+    /// VNC sends ISO 8859-1 cut text at once; RDP offers it on the clipboard channel.
+    pub fn clipboard_text(&self, text: &str, stamp: ClipboardStamp) {
+        if clipboard::units(text) > clipboard::MAX_TEXT_UNITS {
+            return;
+        }
+        match *self.handle {
+            Handle::Vnc(raw) => {
+                let control = self.current_clipboard_control();
+                if !control.enabled || stamp.permission != control.stamp.permission {
+                    return;
+                }
+                let latin1 = clipboard::latin1_cut_text(text);
+                unsafe { ffi::cmr_vnc_clipboard(raw, latin1.as_ptr() as *const c_char, latin1.len() as c_int) };
+            }
+            Handle::Rdp(raw) => {
+                match clipboard::encode_text(text) {
+                    Some(bytes) => unsafe { ffi::cmr_rdp_clipboard_text(raw, bytes.as_ptr(), bytes.len() as c_int, stamp) },
+                    None => unsafe { ffi::cmr_rdp_clipboard_text(raw, std::ptr::null(), -1, stamp) },
+                };
+            }
+        }
     }
 
     /// Asks the server for a desktop size (VNC ExtendedDesktopSize, RDP DISP).

@@ -376,6 +376,30 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 None => "error no-desktop".into(),
             }
         }
+        // Session clipboard sharing against the app's private clipboard (parity runs never
+        // touch the user's). "clipboard-focus on" treats the open desktop session as focused
+        // in an active window, since the parity app is never focused.
+        "clipboard-focus" if words.len() == 2 => shell.update(cx, |shell, cx| {
+            shell.parity_clipboard_focus = words[1] == "on";
+            shell.refresh_clipboard_focus(None, cx);
+            "ok".into()
+        }),
+        "clipboard-set" => shell.update(cx, |shell, cx| {
+            shell.parity_clipboard(Some(rest.replace("\\n", "\n")), cx);
+            "ok".into()
+        }),
+        "clipboard-get" => shell.update(cx, |shell, cx| match shell.parity_clipboard(None, cx) {
+            Some(text) => format!("ok {}", text.replace('\n', "\\n")),
+            None => "error empty".into(),
+        }),
+        // "<sharing> <owner>" for the open session: whether it shares and owns the route.
+        "clipboard-state" => {
+            let shell = shell.read(cx);
+            match shell.active_session.and_then(|i| shell.sessions.get(i)) {
+                Some(tab) => format!("ok {} {}", shell.clipboard_sharing(tab.id), shell.clipboard_owner() == Some(tab.id)),
+                None => "error no-session".into(),
+            }
+        }
         // The remote cursor and whether the desktop view shows it (L5).
         "remote-cursor" => match active_desktop(shell, cx) {
             Some(view) => format!("ok {}", view.read(cx).cursor_state()),

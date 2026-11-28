@@ -25,6 +25,7 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -54,8 +55,9 @@ def connection_file():
         ('15', 'ssh-closed-port', 'SSH2', '1', 'sshfixture', ''),
         # Saved, reviewed passwords (written by the Qt app in reset()).
         ('16', 'ssh-saved', 'SSH2', '32222', 'sshfixture', ''),
-        ('17', 'vnc-saved', 'VNC', '35900', '', ''),
-        ('18', 'rdp-saved', 'RDP', '33389', 'rdpfixture', ' Resolution="FitToWindow" Colors="Colors32Bit"'),
+        ('17', 'vnc-saved', 'VNC', '35900', '', ' RedirectClipboard="true"'),
+        # vnc-saved and rdp-saved share the clipboard (vnc_clipboard, rdp_clipboard).
+        ('18', 'rdp-saved', 'RDP', '33389', 'rdpfixture', ' Resolution="FitToWindow" Colors="Colors32Bit" RedirectClipboard="true"'),
     ]
     folder = ('<Node xmlns="" Id="00000000-0000-4000-8000-000000000020" Type="Container" Name="folder-fixture" Expanded="true" '
               'Protocol="SSH2" Port="32222" Hostname="127.0.0.1" Username="sshfixture" Domain="" Descr="" Icon="" Password="" InheritPassword="false">'
@@ -401,6 +403,97 @@ def server_cursors(t):
     return '; '.join(details)
 
 
+def vnc_clipboard_tool(*args, text=None):
+    """xclip on the fixture's first display (port 5900), as the desktop's user."""
+    return subprocess.run(['docker', 'exec', '-i', '-u', 'vncfixture', '-e', 'DISPLAY=:1', 'cmremote-gpui-vnc', 'xclip', '-selection', 'clipboard', *args],
+                          input=text, capture_output=True, text=True, timeout=10).stdout
+
+
+def vnc_clipboard(t):
+    # SessionClipboard over RFB cut text (ISO 8859-1), on the app's private clipboard.
+    fresh_vnc()
+    t.c.send('clipboard-focus on')
+    try:
+        t.c.send('connect vnc-saved')
+        t.until('desktop frames', lambda r: r.startswith('vnc connected') and int(r.split()[3]) > 0, 'session-state')
+        t.until('sharing, owning the route', lambda r: r == 'true true', 'clipboard-state', timeout=10)
+        # Host copy → the server's clipboard; Latin-1 survives, other characters become '?'.
+        t.c.send('clipboard-set host-vnc-clipboard é\\nline two 😀')
+        deadline = time.time() + 10
+        remote = ''
+        while time.time() < deadline and not remote.startswith('host-vnc-clipboard'):
+            remote = vnc_clipboard_tool('-o')
+            time.sleep(0.3)
+        assert remote == 'host-vnc-clipboard é\nline two ??', f'server clipboard: {remote!r}'
+        # Server copy → host clipboard. xclip -i keeps serving the selection in the background.
+        subprocess.Popen(['docker', 'exec', '-i', '-u', 'vncfixture', '-e', 'DISPLAY=:1', 'cmremote-gpui-vnc', 'sh', '-c',
+                          'printf "server-vnc-clipboard ü" | xclip -selection clipboard -i >/dev/null 2>&1'],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).wait(timeout=10)
+        t.until('the server copy on the host clipboard', lambda r: r == 'server-vnc-clipboard ü', 'clipboard-get', timeout=10)
+        return 'host text reaches the server as ISO 8859-1 cut text; a server copy reaches the host clipboard'
+    finally:
+        t.ask('disconnect')
+        t.ask('clipboard-focus off')
+
+
+def fresh_rdp(features=False):
+    """A new RDP fixture container (xrdp keeps the desktop session between logins). With
+    `features`, its Tk app runs the clipboard fixture: F6 copies remote text, F8 pastes."""
+    fixtures.recreate('cmremote-gpui-rdp')
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        try:
+            socket.create_connection(('127.0.0.1', 33389), timeout=1).close()
+            break
+        except OSError:
+            time.sleep(0.3)
+    if features:
+        subprocess.run(['docker', 'exec', 'cmremote-gpui-rdp', 'touch', '/tmp/rm-session-features'], check=True)
+
+
+def rdp_file(path):
+    return subprocess.run(['docker', 'exec', 'cmremote-gpui-rdp', 'sh', '-c', f'cat {path} 2>/dev/null'],
+                          capture_output=True, text=True).stdout
+
+
+def rdp_clipboard(t):
+    # SessionClipboard over cliprdr, on the app's private clipboard, through the fixture's
+    # clipboard mode (tests/rdp-fixture/session_features.py).
+    fresh_rdp(features=True)
+    try:
+        # Focused from the start, as a desktop the user is looking at.
+        t.c.send('clipboard-focus on')
+        t.c.send('connect rdp-saved')
+        t.until('desktop frames', lambda r: r.startswith('rdp connected') and int(r.split()[3]) > 0, 'session-state', timeout=40)
+        t.until('sharing, owning the route', lambda r: r == 'true true', 'clipboard-state', timeout=10)
+        deadline = time.time() + 20
+        while time.time() < deadline and subprocess.run(['docker', 'exec', 'cmremote-gpui-rdp', 'test', '-f', '/tmp/rm-session-ready']).returncode:
+            time.sleep(0.3)
+        # Remote copy (F6) → host clipboard, newline and emoji intact.
+        t.c.send('key f6')
+        t.until('the remote copy on the host clipboard', lambda r: r == 'server-session-clipboard\\nemoji: 😀', 'clipboard-get', timeout=15)
+        # Host copy → remote paste (F8); the fixture answers by copying 'paste-verified'.
+        t.c.send('clipboard-set host-session-clipboard\\nemoji: 😀')
+        time.sleep(0.5)
+        t.c.send('key f8')
+        t.until('the host text pasted remotely', lambda r: r == 'paste-verified', 'clipboard-get', timeout=15)
+        pasted = rdp_file('/tmp/rm-session-paste')
+        assert pasted == 'host-session-clipboard\nemoji: 😀', f'remote paste: {pasted!r}'
+        # Blurred, the session keeps the route (SessionClipboard::setFocused) but its worker
+        # stops fetching: a remote copy no longer reaches the host clipboard.
+        t.c.send('clipboard-focus off')
+        time.sleep(0.3)
+        t.c.send('key f7')
+        time.sleep(1.5)
+        held = t.ask('clipboard-get')
+        assert held == 'paste-verified', f'a blurred session changed the host clipboard: {held!r}'
+        return 'remote copy (newline, emoji) reaches the host clipboard; host text pastes remotely; a blurred session fetches nothing'
+    finally:
+        t.ask('disconnect')
+        t.ask('clipboard-focus off')
+        fresh_rdp()
+
+
 def rdp_saved(t):
     t.c.send('connect rdp-saved')
     no_prompt(t)
@@ -448,7 +541,7 @@ def review_passwords(t):
 
 TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
          rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords,
-         server_cursors]
+         server_cursors, rdp_clipboard, vnc_clipboard]
 
 
 def main():

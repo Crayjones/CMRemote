@@ -70,6 +70,19 @@ pub struct Shell {
     credential_events: Option<Subscription>,
     /// The main window's bounds at the last render, where prompts open as sheets.
     window_bounds: Bounds<Pixels>,
+    /// The host clipboard endpoint and every session's SessionClipboard.
+    clipboards: crate::clipboard::Clipboards,
+    /// Parity runs use a private clipboard and never touch the user's.
+    host_clipboard: HostClipboard,
+    /// Each desktop session's clipboard focus as last applied (SessionPane::refreshClipboardFocus),
+    /// and whether its desktop had keyboard focus in the active window at the last render.
+    clipboard_focus: Vec<(u64, bool)>,
+    desktop_focused: Vec<(u64, bool)>,
+    /// Parity: treat the window as active and the open desktop session as focused (the
+    /// parity app is never shown or focused, so as not to disturb the user).
+    pub parity_clipboard_focus: bool,
+    clipboard_poll: Option<Task<()>>,
+    next_session_id: u64,
     /// The window's content size and its display's size at the last render.
     viewport: (f32, f32),
     screen_size: Option<(u32, u32)>,
@@ -157,11 +170,38 @@ fn cell(text: impl Into<SharedString>, color: Rgba, weight: Weight) -> Div {
     div().size_full().child(qtext::text(text, color, weight, Align::Left, true).size_full())
 }
 
+/// The host clipboard the sessions share.
+pub enum HostClipboard {
+    System,
+    Memory(crate::clipboard::Memory),
+}
+
+/// [`HostClipboard`] as the clipboard module's [`crate::clipboard::Host`].
+struct HostAccess<'a> {
+    clipboard: &'a mut HostClipboard,
+    cx: &'a mut App,
+}
+
+impl crate::clipboard::Host for HostAccess<'_> {
+    fn read(&mut self) -> Option<String> {
+        match self.clipboard {
+            HostClipboard::System => crate::clipboard::readable(self.cx.read_from_clipboard().and_then(|item| item.text())),
+            HostClipboard::Memory(memory) => memory.read(),
+        }
+    }
+    fn write(&mut self, text: &str) {
+        match self.clipboard {
+            HostClipboard::System => self.cx.write_to_clipboard(ClipboardItem::new_string(text.to_string())),
+            HostClipboard::Memory(memory) => memory.write(text),
+        }
+    }
+}
+
 impl Shell {
     pub fn new(data: &PathBuf, preferences: &crate::Preferences, parity: bool) -> Self {
         let path = data.join("confCons.xml");
         let mut notices = Vec::new();
-        let document = match Document::open(&path) {
+        let document = match Document::open(&path, preferences.clipboard) {
             Ok(doc) => {
                 notices.push(crate::notifications::Notice::information(format!("Opened {}", doc.path.display())));
                 Some(doc)
@@ -203,6 +243,13 @@ impl Shell {
             vnc_prompts: Vec::new(),
             credential_events: None,
             window_bounds: Bounds::default(),
+            clipboards: Default::default(),
+            host_clipboard: if parity { HostClipboard::Memory(Default::default()) } else { HostClipboard::System },
+            clipboard_focus: Vec::new(),
+            desktop_focused: Vec::new(),
+            parity_clipboard_focus: false,
+            clipboard_poll: None,
+            next_session_id: 1,
             viewport: (0., 0.),
             screen_size: None,
         }
@@ -364,6 +411,8 @@ impl Shell {
             rdp: crate::sessions::rdp_options(e),
             panel: self.desktop_area(),
             screen: self.screen_size,
+            // The connection's Clipboard (inheriting Settings' default).
+            clipboard: e.get("clipboard").and_then(|v| v.as_bool()).unwrap_or(false),
         };
         if let Some(source) = folder.and_then(|f| doc.get(f)) {
             if connect.username.is_empty() {
@@ -508,10 +557,12 @@ impl Shell {
             this.resume_folder_connect(cx);
             let (Event::Accepted(answer), Some(mut connect)) = (event, pending) else { return };
             match answer {
-                Answer::Rdp { username, domain, password } => {
+                Answer::Rdp { username, domain, password, clipboard } => {
                     connect.username = username.clone();
                     connect.domain = domain.clone();
                     connect.password = password.clone();
+                    // credentials->clipboard || target.options.clipboard.
+                    connect.clipboard |= *clipboard;
                 }
                 Answer::Vnc { .. } => return,
                 Answer::Ssh { username, key_path, secret, private_key } => {
@@ -575,6 +626,8 @@ impl Shell {
         // ConnectionIcons::profile for the session dock's icon.
         let icon = self.document.as_ref().and_then(|doc| doc.get(&connect.profile)).map(|p| p.effective_str("icon").to_string()).unwrap_or_default();
         let mut tab = crate::sessions::SessionTab::open(connect, crate::config::icon_path(&icon, false), &self.data, cx)?;
+        tab.id = self.next_session_id;
+        self.next_session_id += 1;
         // MainWindow::attachSession's notification.
         self.notices.push(crate::notifications::Notice::information(format!("Opening {}", tab.description)));
         let profile = tab.profile.clone();
@@ -624,7 +677,23 @@ impl Shell {
                     // SessionPane::closeVncPassword on every other phase.
                     _ => self.close_vnc_prompt(profile, cx),
                 }
+                self.session_clipboard_state(profile, state, cx);
                 self.session_state(profile, crate::sessions::state_name(state), state.detail(), cx);
+            }
+            // SessionPane's clipboardAvailable handler.
+            RemoteDesktopEvent::Session(SessionEvent::Clipboard(delivery)) => {
+                let Some(tab) = self.sessions.iter().find(|tab| tab.profile == profile) else { return };
+                let id = tab.id;
+                let Some(session) = tab.desktop_session(cx) else { return };
+                // VncWorker::takeClipboard stamps with the control current now.
+                let stamp = delivery.stamp.or_else(|| {
+                    let control = session.current_clipboard_control();
+                    control.enabled.then_some(control.stamp)
+                });
+                if let (true, Some(stamp)) = (tab.connected && self.clipboards.enabled(id), stamp) {
+                    let text = delivery.text.clone();
+                    self.with_clipboard(cx, |clipboards, host| clipboards.receive(host, id, &text, stamp));
+                }
             }
             // SessionPane::notice → MainWindow::notification(…, Warning).
             RemoteDesktopEvent::Session(SessionEvent::Notice(text)) => {
@@ -632,6 +701,152 @@ impl Shell {
                 cx.notify();
             }
             RemoteDesktopEvent::Session(_) => {}
+        }
+    }
+
+    /// SessionPane's clipboard handling of a state change: sharing starts with the
+    /// connection's Clipboard consent once connected and stops when the session ends.
+    fn session_clipboard_state(&mut self, profile: &str, state: &cmremote_remote_protocols::SessionState, cx: &mut Context<Self>) {
+        use cmremote_remote_protocols::SessionState;
+        let Some(tab) = self.sessions.iter_mut().find(|tab| tab.profile == profile) else { return };
+        let id = tab.id;
+        match state {
+            SessionState::Connected => {
+                tab.connected = true;
+                let consent = tab.clipboard_consent;
+                self.refresh_clipboard_focus(None, cx);
+                self.set_clipboard_sharing(id, consent, cx);
+            }
+            SessionState::Disconnected(_) | SessionState::Failed(_) => {
+                tab.connected = false;
+                self.with_clipboard(cx, |clipboards, host| clipboards.reset(host, id));
+            }
+            _ => {}
+        }
+    }
+
+    /// SessionPane::setClipboardSharingEnabled.
+    pub fn set_clipboard_sharing(&mut self, id: u64, enabled: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.sessions.iter().find(|tab| tab.id == id) else { return };
+        if enabled && !tab.clipboard_available(cx) {
+            return;
+        }
+        self.with_clipboard(cx, |clipboards, host| clipboards.set_enabled(host, id, enabled));
+    }
+
+    /// Runs a clipboard operation against the host clipboard and sends its signals to
+    /// the sessions' workers.
+    fn with_clipboard<R>(
+        &mut self,
+        cx: &mut Context<Self>,
+        operation: impl FnOnce(&mut crate::clipboard::Clipboards, &mut dyn crate::clipboard::Host) -> R,
+    ) -> R {
+        let result = {
+            let mut host = HostAccess { clipboard: &mut self.host_clipboard, cx };
+            operation(&mut self.clipboards, &mut host)
+        };
+        for action in self.clipboards.take_actions() {
+            use crate::clipboard::Action;
+            let id = match &action { Action::Configure(id, _) | Action::LocalText(id, ..) => *id };
+            let Some(session) = self.sessions.iter().find(|tab| tab.id == id).and_then(|tab| tab.desktop_session(cx)) else { continue };
+            match action {
+                Action::Configure(_, control) => session.clipboard_control(control),
+                Action::LocalText(_, text, stamp) => session.clipboard_text(&text, stamp),
+            }
+        }
+        self.schedule_clipboard_poll(cx);
+        result
+    }
+
+    /// SessionPane::refreshClipboardFocus for every desktop session: available, the open
+    /// tab, its desktop focused and the window active. `window` None keeps the last
+    /// window state (state changes arrive outside render).
+    pub fn refresh_clipboard_focus(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
+        if let Some(window) = window {
+            self.desktop_focused = self
+                .sessions
+                .iter()
+                .filter_map(|tab| match &tab.view {
+                    crate::sessions::View::Desktop(view) => {
+                        Some((tab.id, view.read(cx).focus_handle().is_focused(window) && window.is_window_active()))
+                    }
+                    crate::sessions::View::Terminal(_) => None,
+                })
+                .collect();
+        }
+        let wanted: Vec<(u64, bool)> = self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| matches!(tab.view, crate::sessions::View::Desktop(_)))
+            .map(|(index, tab)| {
+                let focused = self.desktop_focused.iter().any(|(id, focused)| *id == tab.id && *focused);
+                let open = self.active_session == Some(index);
+                (tab.id, tab.clipboard_available(cx) && open && (focused || self.parity_clipboard_focus))
+            })
+            .collect();
+        if wanted == self.clipboard_focus {
+            return;
+        }
+        let changes: Vec<(u64, bool)> = wanted.iter().filter(|w| !self.clipboard_focus.contains(w)).copied().collect();
+        self.clipboard_focus = wanted;
+        // Losing focus first, so the newly focused session claims the route last.
+        let (lost, gained): (Vec<_>, Vec<_>) = changes.into_iter().partition(|(_, focused)| !focused);
+        for (id, focused) in lost.into_iter().chain(gained) {
+            self.with_clipboard(cx, |clipboards, host| clipboards.set_focused(host, id, focused));
+        }
+    }
+
+    /// QClipboard::dataChanged: while a session owns the route, the host clipboard is
+    /// checked twice a second and a change is offered to that session.
+    fn schedule_clipboard_poll(&mut self, cx: &mut Context<Self>) {
+        if self.clipboards.owner().is_none() {
+            self.clipboard_poll = None;
+            return;
+        }
+        if self.clipboard_poll.is_some() {
+            return;
+        }
+        self.clipboard_poll = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+            let keep = this.update(cx, |this, cx| {
+                if this.clipboards.owner().is_none() {
+                    this.clipboard_poll = None;
+                    return false;
+                }
+                let text = {
+                    let mut host = HostAccess { clipboard: &mut this.host_clipboard, cx };
+                    crate::clipboard::Host::read(&mut host)
+                };
+                if this.clipboards.stale(&text) {
+                    this.with_clipboard(cx, |clipboards, host| clipboards.changed(host));
+                }
+                true
+            });
+            if !matches!(keep, Ok(true)) {
+                break;
+            }
+        }));
+    }
+
+    pub fn clipboard_sharing(&self, id: u64) -> bool {
+        self.clipboards.enabled(id)
+    }
+
+    pub fn clipboard_owner(&self) -> Option<u64> {
+        self.clipboards.owner()
+    }
+
+    /// The parity driver's clipboard: set its text (a host copy) or read it.
+    pub fn parity_clipboard(&mut self, text: Option<String>, cx: &mut Context<Self>) -> Option<String> {
+        let HostClipboard::Memory(memory) = &mut self.host_clipboard else { return None };
+        match text {
+            Some(text) => {
+                memory.0 = Some(text);
+                self.with_clipboard(cx, |clipboards, host| clipboards.changed(host));
+                None
+            }
+            None => memory.0.clone(),
         }
     }
 
@@ -734,6 +949,10 @@ impl Shell {
     pub fn close_session(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.sessions.len() {
             let tab = self.sessions.remove(index);
+            let id = tab.id;
+            self.with_clipboard(cx, |clipboards, host| clipboards.remove(host, id));
+            self.clipboard_focus.retain(|(member, _)| *member != id);
+            self.desktop_focused.retain(|(member, _)| *member != id);
             // MainWindow::closePane.
             if tab.active(cx) {
                 self.notices.push(crate::notifications::Notice::information(format!("Disconnecting {}", tab.description)));
@@ -790,6 +1009,14 @@ impl Shell {
         self.help_visible = preferences.property_help;
         self.quick_connect = preferences.quick_connect;
         apply_theme(&preferences.theme, cx);
+        // MainWindow::applyClipboardDefault.
+        if preferences.clipboard != self.preferences.clipboard {
+            if let Some(doc) = self.document.as_mut() {
+                if let Err(error) = doc.set_clipboard_default(preferences.clipboard) {
+                    self.notices.push(crate::notifications::Notice::error(error));
+                }
+            }
+        }
         self.preferences = preferences;
         cx.notify();
     }
@@ -841,6 +1068,10 @@ impl Ctx<'_> {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window_bounds = window.bounds();
+        if self.sessions.iter().any(|tab| matches!(tab.view, crate::sessions::View::Desktop(_))) {
+            // Focus and activation changes re-render the window; apply them after this frame.
+            cx.defer_in(window, |this, window, cx| this.refresh_clipboard_focus(Some(window), cx));
+        }
         self.viewport = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
         self.screen_size = window.display(cx).map(|display| {
             let size = display.bounds().size;

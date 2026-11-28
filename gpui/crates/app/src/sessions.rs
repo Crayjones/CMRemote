@@ -32,6 +32,9 @@ pub struct Connect {
     pub rdp: cmremote_remote_protocols::RdpOptions,
     pub panel: (u32, u32),
     pub screen: Option<(u32, u32)>,
+    /// Share the clipboard once connected (the connection's Clipboard, or the RDP
+    /// prompt's "Allow text clipboard sharing for this session").
+    pub clipboard: bool,
 }
 
 /// `sessionTarget(const QJsonObject&)`: a profile's effective RDP values, with Qt's
@@ -72,6 +75,8 @@ pub enum View {
 }
 
 pub struct SessionTab {
+    /// Unique per session (the SessionClipboard owner).
+    pub id: u64,
     pub profile: String,
     pub protocol: String,
     /// The dock tab's icon (ConnectionIcons::profile) and caption ("VNC · name").
@@ -81,6 +86,9 @@ pub struct SessionTab {
     pub description: String,
     pub view: View,
     pub subscriptions: Vec<Subscription>,
+    /// SessionPane::connected_ and the clipboard consent the session started with.
+    pub connected: bool,
+    pub clipboard_consent: bool,
 }
 
 /// A session's state as SessionPane emits it ("connecting", "connected", "failed",
@@ -148,7 +156,18 @@ impl SessionTab {
             }
             other => return Err(format!("{other} sessions are not supported")),
         };
-        Ok(Self { profile: connect.profile, protocol: connect.protocol, icon, caption, description, view, subscriptions: Vec::new() })
+        Ok(Self {
+            id: 0,
+            profile: connect.profile,
+            protocol: connect.protocol,
+            icon,
+            caption,
+            description,
+            view,
+            subscriptions: Vec::new(),
+            connected: false,
+            clipboard_consent: connect.clipboard,
+        })
     }
 
     /// SessionPane's status label: the state's text, hidden (None) while connected.
@@ -175,6 +194,11 @@ impl SessionTab {
             View::Desktop(view) => view.read(cx).session().is_some(),
             View::Terminal(view) => view.read(cx).failure.is_none(),
         }
+    }
+
+    /// SessionPane::clipboardSharingAvailable: an RDP or VNC session, active and connected.
+    pub fn clipboard_available(&self, cx: &App) -> bool {
+        matches!(self.view, View::Desktop(_)) && self.active(cx) && self.connected
     }
 
     pub fn element(&self) -> AnyView {

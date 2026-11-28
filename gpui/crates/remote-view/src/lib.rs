@@ -291,6 +291,10 @@ impl RemoteDesktopView {
         }
     }
 
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
+
     /// The centre of the presented desktop in window coordinates.
     pub fn desktop_center(&self) -> Option<Point<Pixels>> {
         self.placement.get().map(|p| p.image.center())

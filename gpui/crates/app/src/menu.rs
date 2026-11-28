@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn widths_match_qt() {
         let mut fonts = qtext::Fonts::load().unwrap();
-        let doc = Document::open(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/parity/fixtures/confCons.xml")).unwrap();
+        let doc = Document::open(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/parity/fixtures/confCons.xml"), true).unwrap();
         let rdp = doc.profiles.iter().find(|p| p.name == "rdp-01").unwrap().id.clone();
         let menu = Menu::new(0., 0., tree_menu(&TreeTarget { doc: &doc, id: Some(&rdp), rdp: false, active: false }), &mut fonts);
         assert_eq!((menu.width, menu.height()), (242., 370.));

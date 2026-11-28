@@ -32,7 +32,8 @@ pub enum Request {
 
 /// The accepted answer. Secrets are plain strings for the session's lifetime.
 pub enum Answer {
-    Rdp { username: String, domain: String, password: String },
+    /// `clipboard`: "Allow text clipboard sharing for this session".
+    Rdp { username: String, domain: String, password: String, clipboard: bool },
     Ssh { username: String, private_key: bool, key_path: String, secret: String },
     /// `password` None: use the saved password.
     Vnc { username: String, password: Option<String> },
@@ -140,7 +141,7 @@ impl CredentialsDialog {
         let answer = match &self.request {
             Request::Rdp { .. } => {
                 let domain = self.domain.as_ref().map(|d| d.read(cx).text().to_string()).unwrap_or_default();
-                Answer::Rdp { username, domain, password: secret }
+                Answer::Rdp { username, domain, password: secret, clipboard: self.clipboard }
             }
             Request::Ssh { private_key, .. } => {
                 let key_path = self.key_path.as_ref().map(|k| k.read(cx).text().to_string()).unwrap_or_default();
@@ -274,8 +275,7 @@ impl CredentialsDialog {
         )
     }
 
-    /// "Allow text clipboard sharing for this session". Session clipboard sharing is
-    /// not ported yet, so the choice is shown but not used.
+    /// "Allow text clipboard sharing for this session".
     fn check(&self, x: f32, y: f32, w: f32, text: &str, p: &Palette, dark: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         // QCheckBox 21 px tall: the 14 px indicator centered, the label at 19 (as in Settings).
         at(x, y, w, 21.)

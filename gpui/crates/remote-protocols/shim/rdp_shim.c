@@ -2,9 +2,11 @@
  * uses: RdpSecurity.cpp (security/gateway/audio/shared folder settings, certificate
  * policy, failure texts), RdpGraphics.cpp (graphics policy, the GFX pipeline that
  * publishes once per frame, desktop resize), RdpCursor.cpp (server cursors) and the
- * DISP channel for dynamic resize. Damage is delivered as one bounding rectangle per
- * publish. Not ported yet: the clipboard channel (cliprdr) and gateway credential
- * prompts (FreeRDP's AuthenticateEx is refused, as when the prompt is canceled). */
+ * DISP channel for dynamic resize, and the clipboard channel's text transfer
+ * (ClipboardTransfer.cpp's ClipboardProtocol). Damage is delivered as one bounding
+ * rectangle per publish. Not ported yet: clipboard file transfer (ClipboardFiles.cpp)
+ * and gateway credential prompts (FreeRDP's AuthenticateEx is refused, as when the
+ * prompt is canceled). */
 #include "remote_shim.h"
 
 #include <pthread.h>
@@ -16,9 +18,11 @@
 
 #include <freerdp/addin.h>
 #include <freerdp/channels/channels.h>
+#include <freerdp/channels/cliprdr.h>
 #include <freerdp/channels/disp.h>
 #include <freerdp/client.h>
 #include <freerdp/client/channels.h>
+#include <freerdp/client/cliprdr.h>
 #include <freerdp/client/disp.h>
 #include <freerdp/client/rdpgfx.h>
 #include <freerdp/codec/color.h>
@@ -33,6 +37,8 @@
 #include <freerdp/input.h>
 #include <freerdp/settings.h>
 #include <winpr/synch.h>
+#include <winpr/sysinfo.h>
+#include <winpr/user.h>
 #include <winpr/wlog.h>
 
 /* ---- settings (RdpSecurity.cpp, RdpGraphics.cpp) --------------------------------- */
@@ -272,6 +278,69 @@ enum { COMMAND_MOUSE, COMMAND_KEY, COMMAND_UNICODE, COMMAND_RESIZE };
 
 typedef struct gfx_pipeline gfx_pipeline;
 
+/* ClipboardProtocol (ClipboardTransfer.cpp), text formats only. Worker/channel-thread
+ * state under cmr_rdp.clipboard_lock. CLIPRDR format data has no response IDs: never
+ * replace an outstanding request. */
+typedef struct {
+    int enabled, focused; cmr_clipboard_stamp stamp;
+    int ready, advertise, advertised, offered;
+    uint64_t offer, requested;
+    int outstanding; uint64_t out_offer; cmr_clipboard_stamp out_stamp; uint64_t out_deadline;
+    uint8_t* local; int local_len; /* local == NULL: no text */
+} clip_protocol;
+
+static int same_stamp(cmr_clipboard_stamp a, cmr_clipboard_stamp b) { return a.permission == b.permission && a.route == b.route && a.host == b.host; }
+
+static void clip_set_local(clip_protocol* p, uint8_t* bytes, int length) { free(p->local); p->local = bytes; p->local_len = bytes ? length : 0; }
+
+static void clip_control(clip_protocol* p, int enabled, int focused, cmr_clipboard_stamp stamp) {
+    if (!enabled || !same_stamp(stamp, p->stamp)) { clip_set_local(p, NULL, 0); if (p->advertised) p->advertise = 1; }
+    if (!enabled || stamp.permission != p->stamp.permission || stamp.route != p->stamp.route) { p->offered = 0; ++p->offer; }
+    p->enabled = enabled; p->focused = focused; p->stamp = stamp;
+}
+static void clip_ready(clip_protocol* p) { p->ready = 1; if (p->enabled && p->local) p->advertise = 1; }
+static void clip_reset(clip_protocol* p) { clip_set_local(p, NULL, 0); memset(p, 0, sizeof *p); }
+static int clip_accepts_local(const clip_protocol* p, cmr_clipboard_stamp stamp) { return p->enabled && p->focused && same_stamp(stamp, p->stamp); }
+/* Takes ownership of `bytes` (NULL: text that cannot be carried). */
+static void clip_local(clip_protocol* p, uint8_t* bytes, int length, cmr_clipboard_stamp stamp) {
+    if (!clip_accepts_local(p, stamp)) { free(bytes); return; }
+    if ((!bytes && !p->local) || (bytes && p->local && length == p->local_len && !memcmp(bytes, p->local, (size_t)length))) { free(bytes); return; }
+    clip_set_local(p, bytes, length); p->advertise = p->local != NULL || p->advertised;
+}
+static void clip_offer(clip_protocol* p, int unicode_text) {
+    /* The server now owns the clipboard. Withdrawing our old formats would replace its copy. */
+    clip_set_local(p, NULL, 0); p->advertised = 0; p->advertise = 0;
+    ++p->offer; p->offered = p->enabled && unicode_text;
+}
+/* 1 with *text set when a format list is due. */
+static int clip_advertisement(clip_protocol* p, int* text) {
+    if (!p->ready || !p->advertise) return 0;
+    p->advertise = 0; *text = p->enabled && p->local != NULL; p->advertised = *text; return 1;
+}
+static int clip_request(clip_protocol* p) {
+    if (!p->ready || !p->enabled || !p->focused || p->outstanding) return 0;
+    if (!p->offered || p->requested == p->offer) return 0;
+    p->requested = p->offer;
+    p->outstanding = 1; p->out_offer = p->offer; p->out_stamp = p->stamp; p->out_deadline = GetTickCount64() + 15000;
+    return 1;
+}
+/* Milliseconds until the outstanding request times out, or -1. */
+static int64_t clip_response_wait(const clip_protocol* p) {
+    if (!p->outstanding) return -1;
+    const uint64_t now = GetTickCount64();
+    return now >= p->out_deadline ? 0 : (int64_t)(p->out_deadline - now);
+}
+/* 1 when the response is a delivery for the current control (stamp in *stamp). */
+static int clip_response(clip_protocol* p, int success, cmr_clipboard_stamp* stamp) {
+    const int had = p->outstanding; const uint64_t offer = p->out_offer; *stamp = p->out_stamp; p->outstanding = 0;
+    if (!had || !success || !p->enabled || offer != p->offer) return 0;
+    return same_stamp(*stamp, p->stamp);
+}
+static const uint8_t* clip_local_reply(const clip_protocol* p, int* length) {
+    if (!p->ready || !p->enabled || !p->focused || !p->local) return NULL;
+    *length = p->local_len; return p->local;
+}
+
 struct cmr_rdp {
     freerdp* instance;
     cmr_sink sink;
@@ -293,6 +362,13 @@ struct cmr_rdp {
     UINT64 max_area;
     int resize_width, resize_height;
     gfx_pipeline* gfx;
+    /* RdpInputQueue's clipboard part (under lock): the latest control and text. */
+    int clip_control_pending; int clip_enabled, clip_focused; cmr_clipboard_stamp clip_control_stamp;
+    int clip_text_dirty; uint8_t* clip_text; int clip_text_len; cmr_clipboard_stamp clip_text_stamp;
+    /* Channels.clipboardLock: cliprdr callbacks run on FreeRDP's channel thread. */
+    pthread_mutex_t clipboard_lock;
+    CliprdrClientContext* clipboard;
+    clip_protocol clip;
 };
 
 typedef struct { rdpContext base; gfx_pipeline* pipeline; cmr_rdp* session; } rdp_context;
@@ -605,6 +681,119 @@ static UINT display_caps(DispClientContext* d, UINT32 monitors, UINT32 a, UINT32
     return CHANNEL_RC_OK;
 }
 
+/* RdpWorker's clipboardBatch: the queued control and text, applied to the protocol. */
+static void clip_refresh(cmr_rdp* s) {
+    pthread_mutex_lock(&s->lock);
+    const int control = s->clip_control_pending, enabled = s->clip_enabled, focused = s->clip_focused;
+    const cmr_clipboard_stamp control_stamp = s->clip_control_stamp, text_stamp = s->clip_text_stamp;
+    const int dirty = s->clip_text_dirty, length = s->clip_text_len;
+    uint8_t* text = s->clip_text;
+    s->clip_control_pending = 0; s->clip_text_dirty = 0; s->clip_text = NULL;
+    pthread_mutex_unlock(&s->lock);
+    if (control) clip_control(&s->clip, enabled, focused, control_stamp);
+    if (dirty) clip_local(&s->clip, text, length, text_stamp); else free(text);
+}
+
+static UINT clip_pump(cmr_rdp* s) {
+    clip_refresh(s);
+    CliprdrClientContext* c = s->clipboard;
+    if (!c || s->stopping) return CHANNEL_RC_OK;
+    int text = 0;
+    if (clip_advertisement(&s->clip, &text)) {
+        CLIPRDR_FORMAT format = {0};
+        format.formatId = CF_UNICODETEXT;
+        CLIPRDR_FORMAT_LIST list = {0};
+        list.common.msgType = CB_FORMAT_LIST;
+        list.numFormats = text ? 1 : 0; list.formats = text ? &format : NULL;
+        const UINT status = c->ClientFormatList(c, &list);
+        if (status != CHANNEL_RC_OK) return status;
+    }
+    if (clip_request(&s->clip)) {
+        CLIPRDR_FORMAT_DATA_REQUEST message = {0};
+        message.common.msgType = CB_FORMAT_DATA_REQUEST; message.requestedFormatId = CF_UNICODETEXT;
+        const UINT status = c->ClientFormatDataRequest(c, &message);
+        if (status != CHANNEL_RC_OK) return status;
+    }
+    return CHANNEL_RC_OK;
+}
+
+static cmr_rdp* clip_session(CliprdrClientContext* c) { return (cmr_rdp*)c->custom; }
+
+static UINT clip_monitor_ready(CliprdrClientContext* c, const CLIPRDR_MONITOR_READY* ready) {
+    (void)ready;
+    cmr_rdp* s = clip_session(c);
+    pthread_mutex_lock(&s->clipboard_lock);
+    CLIPRDR_GENERAL_CAPABILITY_SET general = {0};
+    general.capabilitySetType = CB_CAPSTYPE_GENERAL; general.capabilitySetLength = CB_CAPSTYPE_GENERAL_LEN;
+    /* Qt's flags; the channel drops any flag the server did not also advertise. */
+    general.version = CB_CAPS_VERSION_2;
+    general.generalFlags = CB_USE_LONG_FORMAT_NAMES | CB_STREAM_FILECLIP_ENABLED | CB_FILECLIP_NO_FILE_PATHS | CB_CAN_LOCK_CLIPDATA | CB_HUGE_FILE_SUPPORT_ENABLED;
+    CLIPRDR_CAPABILITIES caps = {0};
+    caps.common.msgType = CB_CLIP_CAPS; caps.cCapabilitiesSets = 1;
+    caps.capabilitySets = (CLIPRDR_CAPABILITY_SET*)&general;
+    UINT status = c->ClientCapabilities(c, &caps);
+    if (status == CHANNEL_RC_OK) { clip_refresh(s); clip_ready(&s->clip); status = clip_pump(s); }
+    pthread_mutex_unlock(&s->clipboard_lock);
+    return status;
+}
+
+static UINT clip_server_capabilities(CliprdrClientContext* c, const CLIPRDR_CAPABILITIES* caps) {
+    (void)c; (void)caps; /* CB_CAN_LOCK_CLIPDATA matters only to file lists. */
+    return CHANNEL_RC_OK;
+}
+
+static UINT clip_format_list_response(CliprdrClientContext* c, const CLIPRDR_FORMAT_LIST_RESPONSE* response) {
+    (void)c; (void)response;
+    return CHANNEL_RC_OK;
+}
+
+static UINT clip_formats(CliprdrClientContext* c, const CLIPRDR_FORMAT_LIST* list) {
+    cmr_rdp* s = clip_session(c);
+    pthread_mutex_lock(&s->clipboard_lock);
+    CLIPRDR_FORMAT_LIST_RESPONSE response = {0};
+    response.common.msgType = CB_FORMAT_LIST_RESPONSE; response.common.msgFlags = CB_RESPONSE_OK;
+    UINT status = c->ClientFormatListResponse(c, &response);
+    if (status == CHANNEL_RC_OK) {
+        clip_refresh(s);
+        int unicode = 0;
+        if (list->formats) for (UINT32 i = 0; i < list->numFormats; ++i) unicode |= list->formats[i].formatId == CF_UNICODETEXT;
+        clip_offer(&s->clip, unicode);
+        status = clip_pump(s);
+    }
+    pthread_mutex_unlock(&s->clipboard_lock);
+    return status;
+}
+
+static UINT clip_data_response(CliprdrClientContext* c, const CLIPRDR_FORMAT_DATA_RESPONSE* response) {
+    cmr_rdp* s = clip_session(c);
+    pthread_mutex_lock(&s->clipboard_lock);
+    clip_refresh(s);
+    cmr_clipboard_stamp stamp;
+    /* decodeClipboardText runs on the receiving side; it drops what it cannot decode. */
+    if (clip_response(&s->clip, (response->common.msgFlags & CB_RESPONSE_OK) != 0, &stamp) && !s->stopping && s->sink.rdp_clipboard)
+        s->sink.rdp_clipboard(s->sink.user, response->requestedFormatData, (int)response->common.dataLen, stamp);
+    const UINT status = clip_pump(s);
+    pthread_mutex_unlock(&s->clipboard_lock);
+    return status;
+}
+
+static UINT clip_data_request(CliprdrClientContext* c, const CLIPRDR_FORMAT_DATA_REQUEST* request) {
+    cmr_rdp* s = clip_session(c);
+    pthread_mutex_lock(&s->clipboard_lock);
+    clip_refresh(s);
+    CLIPRDR_FORMAT_DATA_RESPONSE response = {0};
+    response.common.msgType = CB_FORMAT_DATA_RESPONSE; response.common.msgFlags = CB_RESPONSE_FAIL;
+    int length = 0;
+    const uint8_t* bytes = request->requestedFormatId == CF_UNICODETEXT ? clip_local_reply(&s->clip, &length) : NULL;
+    if (!s->stopping && bytes) {
+        response.common.msgFlags = CB_RESPONSE_OK; response.common.dataLen = (UINT32)length;
+        response.requestedFormatData = bytes;
+    }
+    const UINT status = c->ClientFormatDataResponse(c, &response);
+    pthread_mutex_unlock(&s->clipboard_lock);
+    return status;
+}
+
 static void channel_connected(void* c, const ChannelConnectedEventArgs* event) {
     rdp_context* context = (rdp_context*)c;
     cmr_rdp* s = context->session;
@@ -614,6 +803,17 @@ static void channel_connected(void* c, const ChannelConnectedEventArgs* event) {
             report(s, CMR_FAILED, "RDP graphics channel initialization failed; closing session");
             setChannelError(&context->base, ERROR_INTERNAL_ERROR, "RDP graphics channel initialization failed");
         }
+        return;
+    }
+    if (!strcmp(event->name, CLIPRDR_SVC_CHANNEL_NAME)) {
+        pthread_mutex_lock(&s->clipboard_lock);
+        CliprdrClientContext* clip = (CliprdrClientContext*)event->pInterface;
+        clip->custom = s;
+        clip->MonitorReady = clip_monitor_ready; clip->ServerCapabilities = clip_server_capabilities;
+        clip->ServerFormatList = clip_formats; clip->ServerFormatListResponse = clip_format_list_response;
+        clip->ServerFormatDataRequest = clip_data_request; clip->ServerFormatDataResponse = clip_data_response;
+        s->clipboard = clip;
+        pthread_mutex_unlock(&s->clipboard_lock);
         return;
     }
     if (!strcmp(event->name, DISP_DVC_CHANNEL_NAME)) {
@@ -634,6 +834,12 @@ static void channel_disconnected(void* c, const ChannelDisconnectedEventArgs* ev
             report(s, CMR_FAILED, "RDP graphics channel cleanup failed");
             setChannelError(&context->base, ERROR_INTERNAL_ERROR, "RDP graphics channel cleanup failed");
         }
+        return;
+    }
+    if (!strcmp(event->name, CLIPRDR_SVC_CHANNEL_NAME)) {
+        pthread_mutex_lock(&s->clipboard_lock);
+        s->clipboard = NULL; clip_reset(&s->clip);
+        pthread_mutex_unlock(&s->clipboard_lock);
         return;
     }
     if (!strcmp(event->name, DISP_DVC_CHANNEL_NAME)) {
@@ -730,6 +936,11 @@ cmr_rdp* cmr_rdp_new(const cmr_rdp_config* config, cmr_sink sink) {
     s->gfx = calloc(1, sizeof *s->gfx);
     pthread_mutex_init(&s->lock, NULL);
     pthread_mutex_init(&s->channels, NULL);
+    pthread_mutexattr_t recursive;
+    pthread_mutexattr_init(&recursive);
+    pthread_mutexattr_settype(&recursive, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&s->clipboard_lock, &recursive);
+    pthread_mutexattr_destroy(&recursive);
     s->wake = CreateEvent(NULL, TRUE, FALSE, NULL);
     for (int i = 0; i < 14; ++i) if (!s->strings[i]) { cmr_rdp_free(s); return NULL; }
     if (!s->password || !s->gfx || !s->wake) { cmr_rdp_free(s); return NULL; }
@@ -828,8 +1039,9 @@ int cmr_rdp_run(cmr_rdp* s) {
         freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE) &&
         apply_graphics(settings, o->gfx, o->gfx && software_avc_available()) &&
         freerdp_settings_set_bool(settings, FreeRDP_SupportDynamicChannels, TRUE) &&
-        /* The clipboard channel is not ported yet. */
-        freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, FALSE);
+        freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE) &&
+        freerdp_settings_set_uint32(settings, FreeRDP_ClipboardFeatureMask, CLIPRDR_FLAG_LOCAL_TO_REMOTE | CLIPRDR_FLAG_REMOTE_TO_LOCAL |
+            CLIPRDR_FLAG_LOCAL_TO_REMOTE_FILES | CLIPRDR_FLAG_REMOTE_TO_LOCAL_FILES);
     wipe_password(s);
     const BOOL connected = configured && !s->stopping && freerdp_connect(instance);
     if (!connected && !s->stopping) {
@@ -853,6 +1065,10 @@ int cmr_rdp_run(cmr_rdp* s) {
             }
         }
         if (s->stopping) break;
+        pthread_mutex_lock(&s->clipboard_lock);
+        const UINT clipboard_status = clip_pump(s);
+        pthread_mutex_unlock(&s->clipboard_lock);
+        if (clipboard_status != CHANNEL_RC_OK) { report(s, CMR_FAILED, "RDP clipboard send failed; closing session"); failed = 1; break; }
         if (resize_w > 0 && resize_h > 0 && o->dynamic_resize) {
             pthread_mutex_lock(&s->channels);
             if (s->display && s->display_ready) {
@@ -870,7 +1086,11 @@ int cmr_rdp_run(cmr_rdp* s) {
         const DWORD count = freerdp_get_event_handles(instance->context, events, 63);
         if (!count || count > 63) { report(s, CMR_FAILED, "RDP event handle count rejected"); failed = 1; break; }
         events[count] = s->wake;
-        const DWORD status = WaitForMultipleObjects(count + 1, events, FALSE, INFINITE);
+        pthread_mutex_lock(&s->clipboard_lock);
+        const int64_t clipboard_wait = clip_response_wait(&s->clip);
+        pthread_mutex_unlock(&s->clipboard_lock);
+        if (clipboard_wait == 0) { report(s, CMR_FAILED, "RDP clipboard response timed out; reconnect the session"); failed = 1; break; }
+        const DWORD status = WaitForMultipleObjects(count + 1, events, FALSE, clipboard_wait < 0 ? INFINITE : (DWORD)clipboard_wait);
         if (status == WAIT_TIMEOUT) continue;
         if (status == WAIT_FAILED || status >= WAIT_OBJECT_0 + count + 1) { report(s, CMR_FAILED, "RDP event wait failed"); failed = 1; break; }
         if (!s->stopping && !freerdp_check_event_handles(instance->context)) { protocol_failure = 1; break; }
@@ -883,6 +1103,9 @@ int cmr_rdp_run(cmr_rdp* s) {
     pthread_mutex_lock(&s->channels);
     s->display = NULL;
     pthread_mutex_unlock(&s->channels);
+    pthread_mutex_lock(&s->clipboard_lock);
+    s->clipboard = NULL; clip_reset(&s->clip);
+    pthread_mutex_unlock(&s->clipboard_lock);
     /* Channel callbacks and codecs must be gone before GDI/context storage. */
     if (gfx_close(s->gfx) != CHANNEL_RC_OK) report(s, CMR_FAILED, "RDP graphics channel cleanup failed");
     if (instance->context->gdi) gdi_free(instance);
@@ -922,9 +1145,38 @@ int cmr_rdp_resize(cmr_rdp* s, int width, int height) {
     return push(s, (rdp_command){COMMAND_RESIZE, width, height, 0});
 }
 
+int cmr_rdp_clipboard_control(cmr_rdp* s, int enabled, int focused, cmr_clipboard_stamp stamp) {
+    if (s->stopping) return 0;
+    pthread_mutex_lock(&s->lock);
+    s->clip_control_pending = 1; s->clip_enabled = enabled != 0; s->clip_focused = focused != 0; s->clip_control_stamp = stamp;
+    if (!enabled) { free(s->clip_text); s->clip_text = NULL; s->clip_text_dirty = 0; }
+    SetEvent(s->wake);
+    pthread_mutex_unlock(&s->lock);
+    return 1;
+}
+
+int cmr_rdp_clipboard_text(cmr_rdp* s, const uint8_t* utf16, int length, cmr_clipboard_stamp stamp) {
+    if (s->stopping) return 0;
+    uint8_t* copy = NULL;
+    if (utf16 && length > 0) {
+        copy = malloc((size_t)length);
+        if (!copy) return 0;
+        memcpy(copy, utf16, (size_t)length);
+    }
+    pthread_mutex_lock(&s->lock);
+    free(s->clip_text);
+    s->clip_text = copy; s->clip_text_len = copy ? length : -1; s->clip_text_stamp = stamp; s->clip_text_dirty = 1;
+    SetEvent(s->wake);
+    pthread_mutex_unlock(&s->lock);
+    return 1;
+}
+
 void cmr_rdp_free(cmr_rdp* s) {
     if (!s) return;
     wipe_password(s);
+    free(s->clip_text);
+    clip_reset(&s->clip);
+    pthread_mutex_destroy(&s->clipboard_lock);
     for (int i = 0; i < 16; ++i) free(s->strings[i]);
     free(s->gfx);
     if (s->wake) CloseHandle(s->wake);

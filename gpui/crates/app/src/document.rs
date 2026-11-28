@@ -40,12 +40,27 @@ pub struct Document {
     pub vault: Vault,
     /// The master that unlocked the file (DocumentStore keeps it while unlocked).
     master: Option<Secret>,
+    /// The core holding the projection (effective values follow its clipboard default).
+    core: Core,
+}
+
+fn snapshot(core: &Core) -> Result<Vec<Profile>, String> {
+    let snapshot: Value = serde_json::from_str(&core.snapshot()?).map_err(|e| e.to_string())?;
+    Ok(snapshot["profiles"].as_array().cloned().unwrap_or_default().into_iter().map(|p| Profile {
+        id: p["id"].as_str().unwrap_or_default().to_string(),
+        name: p["name"].as_str().unwrap_or_default().to_string(),
+        kind: if p["kind"] == "folder" { Kind::Folder } else { Kind::Connection },
+        parent: p["parent"].as_str().map(str::to_string),
+        overrides: p["overrides"].clone(),
+        effective: p["effective"].clone(),
+    }).collect())
 }
 
 impl Document {
     /// DocumentStore::open: reads the file and unlocks it with the default master
     /// when that is its master (a file with its own master stays locked).
-    pub fn open(path: &Path) -> Result<Self, String> {
+    /// `clipboard_default`: Settings' Clipboard, inherited by connections that never set it.
+    pub fn open(path: &Path, clipboard_default: bool) -> Result<Self, String> {
         let xml = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut vault = Vault::read(&xml)?;
         let master = vault.unlock(DEFAULT_MASTER).then(|| Secret::new(DEFAULT_MASTER.to_vec()));
@@ -55,17 +70,11 @@ impl Document {
             None => r#"{"schema_version":2,"profiles":[]}"#.to_string(),
         };
         let mut core = Core::detached();
+        core.set_clipboard_default(clipboard_default);
         core.load_document(&projection)?;
-        let snapshot: Value = serde_json::from_str(&core.snapshot()?).map_err(|e| e.to_string())?;
-        let profiles = snapshot["profiles"].as_array().cloned().unwrap_or_default().into_iter().map(|p| Profile {
-            id: p["id"].as_str().unwrap_or_default().to_string(),
-            name: p["name"].as_str().unwrap_or_default().to_string(),
-            kind: if p["kind"] == "folder" { Kind::Folder } else { Kind::Connection },
-            parent: p["parent"].as_str().map(str::to_string),
-            overrides: p["overrides"].clone(),
-            effective: p["effective"].clone(),
-        }).collect();
+        let profiles = snapshot(&core)?;
         Ok(Self {
+            core,
             path: path.to_path_buf(),
             profiles,
             unlocked: vault.unlocked(),
@@ -74,6 +83,13 @@ impl Document {
             vault,
             master,
         })
+    }
+
+    /// DocumentContext::setClipboardDefault: effective values follow Settings' Clipboard.
+    pub fn set_clipboard_default(&mut self, value: bool) -> Result<(), String> {
+        self.core.set_clipboard_default(value);
+        self.profiles = snapshot(&self.core)?;
+        Ok(())
     }
 
     /// DocumentService::lookup: the saved password `profile` may send to `account`.
