@@ -127,27 +127,21 @@ def rdp_input():
 def ssh_password(t):
     t.c.send(f'credentials ssh-fixture {SECRET}')
     t.c.send('connect ssh-fixture')
-    # An unknown host key needs the user's decision; "Trust and save".
-    t.until('host-key prompt', lambda r: 'waitingtrust' in r, 'session-state')
-    t.c.send('host-key trust')
+    # SessionPane accepts the server key without prompting or saving trust.
     t.until('shell prompt', lambda r: 'owned-ssh>' in r, 'session-text')
     t.c.send('type echo parity-$((6*7))\\n')
     t.until('command output', lambda r: any(line.strip() == 'parity-42' for line in r.split('\x1f')), 'session-text')
     t.grab('ssh-session')
-    stored = (DATA / 'ssh-host-keys.json').exists()
-    assert stored, 'the trusted host key was not saved'
-    return 'password login, unknown host key trusted and saved, command output read back'
+    assert not (DATA / 'ssh-host-keys.json').exists(), 'a host key was saved; Qt saves none'
+    return 'password login with no host-key prompt and nothing saved, as Qt; command output read back'
 
 
-def ssh_key_trusted(t):
-    # Same host and port: the saved key is accepted without a prompt (UseTrusted).
+def ssh_key(t):
     t.c.send('connect ssh-key-fixture')
-    reply = t.until('shell prompt', lambda r: 'owned-ssh>' in r or 'waitingtrust' in r, 'session-text')
-    state = t.ask('session-state')
-    assert 'waitingtrust' not in state, 'a saved host key was asked again'
+    t.until('shell prompt', lambda r: 'owned-ssh>' in r, 'session-text')
     t.c.send('type whoami\\n')
     t.until('whoami', lambda r: any(line.strip() == 'sshfixture' for line in r.split('\x1f')), 'session-text')
-    return 'ed25519 key login; saved host key reused without a prompt'
+    return 'ed25519 key login'
 
 
 def ssh_resize(t):
@@ -268,10 +262,7 @@ def tree_menu(t):
     assert not disconnect_enabled(), 'Disconnect is enabled with no session'
     t.c.send('menu tree ssh-key-fixture')
     t.c.send('menu-pick actionTreeConnect')
-    state = t.until('a session from the menu', lambda r: 'connected' in r or 'waitingtrust' in r, 'session-state')
-    if 'waitingtrust' in state:  # run on its own, the host key is not saved yet
-        t.c.send('host-key trust')
-        t.until('connected from the menu', lambda r: 'connected' in r, 'session-state')
+    t.until('connected from the menu', lambda r: r.startswith('ssh connected'), 'session-state')
     assert disconnect_enabled(), 'Disconnect is disabled with an open session'
     t.c.send('menu tree ssh-key-fixture')
     t.c.send('menu-pick actionTreeDisconnect')
@@ -279,7 +270,7 @@ def tree_menu(t):
     return 'context menu Connect opens the session; Disconnect enables with it and closes the tab'
 
 
-TESTS = [ssh_password, ssh_key_trusted, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, rdp, rdp_wrong_password, tabs, tree_menu]
+TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, rdp, rdp_wrong_password, tabs, tree_menu]
 
 
 def main():

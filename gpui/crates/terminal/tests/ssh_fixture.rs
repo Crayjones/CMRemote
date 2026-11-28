@@ -1,7 +1,7 @@
 //! End-to-end SSH against the repository's ssh-fixture container (Dockerfile
 //! `ssh-fixture`). Ignored unless CMR_SSH_FIXTURE=host:port is set; the password
 //! comes from the file in CMR_SSH_PASSWORD_FILE and the key from CMR_SSH_KEY.
-use cmremote_terminal::{Appearance, Auth, HostKeys, Screen, SshSession, State};
+use cmremote_terminal::{Appearance, Auth, Screen, SshSession, State};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -16,27 +16,19 @@ fn run(auth: Auth, label: &str) {
         eprintln!("CMR_SSH_FIXTURE not set; skipped");
         return;
     };
-    let store = std::env::temp_dir().join(format!("cmr-ssh-host-keys-{label}-{}.json", std::process::id()));
-    let _ = std::fs::remove_file(&store);
     let (wake_tx, wake) = mpsc::channel::<()>();
-    let mut session = SshSession::start(&host, port, "sshfixture", auth, 24, 80, HostKeys::new(store.clone()), move || {
+    let mut session = SshSession::start(&host, port, "sshfixture", auth, 24, 80, move || {
         let _ = wake_tx.send(());
     })
     .expect("start");
     let mut screen = Screen::new(24, 80, &Appearance::classic()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut sent = false;
-    let mut challenged = false;
     loop {
         assert!(Instant::now() < deadline, "timed out in {:?}: {:?}", session.state(), session.error());
         let _ = wake.recv_timeout(Duration::from_millis(200));
         for packet in session.poll() {
             screen.feed(&packet);
-        }
-        if session.challenge().is_some() {
-            // The user's "Trust and save" on the unknown-key prompt.
-            challenged = true;
-            session.answer_host(true).unwrap();
         }
         assert_ne!(session.state(), State::Failed, "{:?}", session.error());
         let text: Vec<String> = (0..24).map(|r| screen.row_text(r)).collect();
@@ -50,12 +42,7 @@ fn run(auth: Auth, label: &str) {
             break;
         }
     }
-    assert!(challenged, "an unknown host key must be presented for a decision");
-    // The trusted key is reused without a prompt on the next connection.
-    let stored = std::fs::read(&store).unwrap();
-    assert!(!stored.is_empty());
     session.stop();
-    let _ = std::fs::remove_file(&store);
 }
 
 #[test]

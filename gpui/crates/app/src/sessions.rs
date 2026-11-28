@@ -11,7 +11,7 @@
 
 use cmremote_remote_protocols::{keys, Session, SessionState, Target};
 use cmremote_remote_view::RemoteDesktopView;
-use cmremote_terminal::{Appearance, Auth, HostKeys, Key, Screen, SshSession, State, ALT, CTRL, SHIFT};
+use cmremote_terminal::{Appearance, Auth, Key, Screen, SshSession, State, ALT, CTRL, SHIFT};
 use futures::StreamExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -71,8 +71,7 @@ impl SessionTab {
                 } else {
                     Auth::PrivateKey { path: connect.key_path.clone(), passphrase: Vec::new() }
                 };
-                let host_keys = HostKeys::new(data.join("ssh-host-keys.json"));
-                let view = TerminalView::connect(&connect.host, connect.port, &connect.username, auth, host_keys, cx)?;
+                let view = TerminalView::connect(&connect.host, connect.port, &connect.username, auth, cx)?;
                 View::Terminal(view)
             }
             other => return Err(format!("{other} sessions are not supported")),
@@ -112,6 +111,25 @@ impl SessionTab {
                 let state = format!("{:?}", view.session.state()).to_lowercase();
                 format!("{state} {}x{} {}", view.screen.columns(), view.screen.rows(), view.screen.revision())
             }
+        }
+    }
+
+    /// Benchmark counters, in the Qt driver's format: "terminal REVISION" or
+    /// "desktop WxH FRAMES PRESENTED".
+    pub fn stats(&self, cx: &App) -> String {
+        match &self.view {
+            View::Desktop(view) => {
+                let view = view.read(cx);
+                match view.session() {
+                    Some(session) => {
+                        let fb = session.framebuffer();
+                        let frames = session.stats().frames.load(std::sync::atomic::Ordering::Relaxed);
+                        format!("desktop {}x{} {frames} {}", fb.width(), fb.height(), view.stats().presented)
+                    }
+                    None => "desktop 0x0 0 0".into(),
+                }
+            }
+            View::Terminal(view) => format!("terminal {}", view.read(cx).screen.revision()),
         }
     }
 
@@ -175,12 +193,12 @@ pub struct TerminalView {
 const FONT_FAMILY: &str = "Menlo";
 
 impl TerminalView {
-    pub fn connect(host: &str, port: u16, user: &str, auth: Auth, host_keys: HostKeys, cx: &mut App) -> Result<Entity<Self>, String> {
+    pub fn connect(host: &str, port: u16, user: &str, auth: Auth, cx: &mut App) -> Result<Entity<Self>, String> {
         let appearance = Appearance::classic();
         let (rows, columns) = (24, 80);
         let screen = Screen::new(rows, columns, &appearance).ok_or("The terminal could not be created.")?;
         let (wake_tx, mut wake_rx) = futures::channel::mpsc::unbounded::<()>();
-        let session = SshSession::start(host, port, user, auth, rows, columns, host_keys, move || {
+        let session = SshSession::start(host, port, user, auth, rows, columns, move || {
             let _ = wake_tx.unbounded_send(());
         })?;
         Ok(cx.new(|cx| {
@@ -322,15 +340,8 @@ impl Render for TerminalView {
             cells.push((0..columns).map(|c| self.screen.cell(r, c)).collect::<Vec<_>>());
         }
         let cursor = self.screen.cursor();
-        let message = match (self.session.state(), self.session.error(), self.session.challenge()) {
-            (_, _, Some(challenge)) => Some(format!(
-                "{} key for {}:{} ({}). The host-key prompt is not ported yet; the parity driver answers it.",
-                if challenge.previous.is_some() { "Changed" } else { "Unknown" },
-                challenge.identity.host,
-                challenge.identity.port,
-                challenge.identity.fingerprint
-            )),
-            (State::Failed, Some(error), _) => Some(error.to_string()),
+        let message = match (self.session.state(), self.session.error()) {
+            (State::Failed, Some(error)) => Some(error.to_string()),
             _ => None,
         };
         let entity = cx.entity();

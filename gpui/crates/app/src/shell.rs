@@ -42,6 +42,8 @@ pub struct Shell {
     pub notices: Vec<crate::notifications::Notice>,
     /// The open context menu, if any.
     pub menu: Option<crate::menu::Menu>,
+    /// Parity runs with --show: the window is on screen and renders by itself.
+    pub shown: bool,
     /// RM_WITH_RDP: whether this build can open RDP sessions (the parity
     /// reference driver is built without it).
     pub rdp: bool,
@@ -158,6 +160,7 @@ impl Shell {
             quick_connect: preferences.quick_connect,
             notices,
             menu: None,
+            shown: false,
             rdp: true,
             data: data.clone(),
             preferences: preferences.clone(),

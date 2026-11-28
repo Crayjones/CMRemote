@@ -65,7 +65,7 @@ fn draw(_: AnyWindowHandle, _: &mut App) {}
 
 fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App) -> String {
     let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
-    if matches!(command, "session-state" | "session-text" | "frame-hash" | "sessions" | "size") {
+    if !shell.read(cx).shown && matches!(command, "session-state" | "session-text" | "frame-hash" | "sessions" | "size") {
         draw(window, cx);
     }
     let words: Vec<&str> = line.split_whitespace().collect();
@@ -196,32 +196,18 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 None => "error no-session".into(),
             }
         }
+        "session-stats" => {
+            let shell = shell.read(cx);
+            match shell.active_session.and_then(|i| shell.sessions.get(i)) {
+                Some(tab) => format!("ok {}", tab.stats(cx)),
+                None => "error no-session".into(),
+            }
+        }
         "session-text" => {
             let shell = shell.read(cx);
             match shell.active_session.and_then(|i| shell.sessions.get(i)).map(|t| &t.view) {
                 Some(crate::sessions::View::Terminal(view)) => format!("ok {}", view.read(cx).text().join("\u{1f}")),
                 _ => "error no-terminal".into(),
-            }
-        }
-        "host-key" if words.len() == 2 => {
-            let trust = words[1] == "trust";
-            let view = {
-                let shell = shell.read(cx);
-                match shell.active_session.and_then(|i| shell.sessions.get(i)).map(|t| &t.view) {
-                    Some(crate::sessions::View::Terminal(view)) => Some(view.clone()),
-                    _ => None,
-                }
-            };
-            match view {
-                Some(view) => view.update(cx, |view, cx| {
-                    let result = view.session.answer_host(trust);
-                    cx.notify();
-                    match result {
-                        Ok(()) => "ok".into(),
-                        Err(e) => format!("error {e}"),
-                    }
-                }),
-                None => "error no-terminal".into(),
             }
         }
         "type" => {

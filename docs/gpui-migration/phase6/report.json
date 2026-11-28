@@ -1,18 +1,18 @@
 {
  "ssh_password": {
   "pass": true,
-  "detail": "password login, unknown host key trusted and saved, command output read back",
-  "seconds": 0.77
+  "detail": "password login with no host-key prompt and nothing saved, as Qt; command output read back",
+  "seconds": 0.53
  },
- "ssh_key_trusted": {
+ "ssh_key": {
   "pass": true,
-  "detail": "ed25519 key login; saved host key reused without a prompt",
-  "seconds": 0.45
+  "detail": "ed25519 key login",
+  "seconds": 0.44
  },
  "ssh_resize": {
   "pass": true,
   "detail": "window resize 124x39 -> 189x67; the remote pty reports 67 189",
-  "seconds": 0.5
+  "seconds": 0.48
  },
  "ssh_wrong_password": {
   "pass": true,
@@ -27,7 +27,7 @@
  "vnc": {
   "pass": true,
   "detail": "VncAuth login, 1280x800 desktop; right-click opened the desktop menu and Escape closed it",
-  "seconds": 2.85
+  "seconds": 2.83
  },
  "vnc_wrong_password": {
   "pass": true,
@@ -37,21 +37,21 @@
  "rdp": {
   "pass": true,
   "detail": "NLA login, 1024x768 desktop; typed keys and a click arrived in the remote app",
-  "seconds": 2.7
+  "seconds": 2.74
  },
  "rdp_wrong_password": {
   "pass": true,
   "detail": "wrong password: xrdp shows its login screen; the user session receives nothing",
-  "seconds": 6.61
+  "seconds": 6.07
  },
  "tabs": {
   "pass": true,
   "detail": "connecting an open profile shows its tab; disconnect closes tabs",
-  "seconds": 0.0
+  "seconds": 0.01
  },
  "tree_menu": {
   "pass": true,
   "detail": "context menu Connect opens the session; Disconnect enables with it and closes the tab",
-  "seconds": 0.21
+  "seconds": 0.22
  }
 }

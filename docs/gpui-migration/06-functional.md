@@ -15,10 +15,10 @@ python3 tools/parity/fixtures.py down
 | Piece | Where | Qt counterpart |
 |---|---|---|
 | Terminal screen | `gpui/crates/terminal/shim/terminal_shim.c` | `TerminalScreen.cpp`, ported to C without Qt: libvterm 0.3.3 (the same library and version), damage, scroll, the 256-color ramp, key and text encoding, and a 32 KiB output cap. |
-| SSH session | `gpui/crates/terminal/src/lib.rs` (`SshSession`, `HostKeys`) | `SshSession` and `ssh_bridge`. Both sides call the same `remotemanager_core::ssh::transport`. Names resolve off the UI thread, stored host keys are accepted silently, and an unknown key becomes a challenge. |
+| SSH session | `gpui/crates/terminal/src/lib.rs` (`SshSession`) | `SshWorker` and `ssh_bridge`. Both sides call the same `remotemanager_core::ssh::transport`. Names resolve off the UI thread. Server host keys are accepted without prompting or saving, as `SessionPane` does. |
 | Terminal view | `gpui/crates/app/src/sessions.rs` (`TerminalView`) | `TerminalView`: Menlo 12 pt, Classic colors (fg 187,187,187 on black), block cursor, keys and text, grid fit on layout. The pty size goes to the server only while connected (`SessionPane`: `if (active_) emit resized`). |
 | Session tabs | `sessions.rs` (`SessionTab`), `shell.rs` (`connect_profile`, `session_panel`) | `SessionPane` plus the General panel strip. Double-clicking a connection connects, an open profile focuses its tab, and closing a tab disconnects. |
-| Data | data dir `freerdp/`, `ssh-host-keys.json` | Same files and formats (`encode_host_keys` / `decode_host_keys`). |
+| Data | data dir `freerdp/` | Same directory as Qt. Sessions write no `ssh-host-keys.json`, and neither does Qt. |
 
 ## Harness
 
@@ -45,8 +45,8 @@ scratch. The full report is in `phase6/report.json`.
 
 | Test | Result |
 |---|---|
-| `ssh_password` | Password login. The unknown host key is trusted and saved, and `echo parity-$((6*7))` comes back as `parity-42`. |
-| `ssh_key_trusted` | ed25519 key login. The saved host key is reused with no prompt. |
+| `ssh_password` | Password login with no host-key prompt and no key saved, as Qt. `echo parity-$((6*7))` comes back as `parity-42`. |
+| `ssh_key` | ed25519 key login. |
 | `ssh_resize` | A window resize changes the grid from 124×39 to 189×67, and the remote `stty size` reports `67 189`. |
 | `ssh_wrong_password` | The session ends as failed. |
 | `ssh_unreachable` | A closed port fails cleanly. |
@@ -77,7 +77,7 @@ Status values:
 | Other tree menu commands (Duplicate, Rename, Delete, Import, Export, Sort, Move, file commands) | Missing | The popup is pixel-matched (Phase 4b), but picking these items only closes it. |
 | Focus an existing session for the same profile | Verified | `tabs` |
 | Close tab disconnects | Verified | `tabs` |
-| Session message surface (connecting, failed, host key) | Partial | Text and colors follow `#sessionMessage` (`#dddddd` on `#191919`). There is no Qt reference capture for session states yet. |
+| Session message surface (connecting, failed) | Partial | Text and colors follow `#sessionMessage` (`#dddddd` on `#191919`). There is no Qt reference capture for session states yet. |
 | Credentials prompt (RDP, SSH and VNC dialogs) | Missing | Credentials come from the profile or the parity driver. A profile without a password reports an error instead of prompting. |
 | Save to Connections from the prompt | Missing | Depends on the prompt. |
 | Reconnect, Connect with different credentials | Missing | |
@@ -126,12 +126,10 @@ Status values:
 | Feature | Status | Notes |
 |---|---|---|
 | Password login | Verified | `ssh_password` |
-| Private key login (OpenSSH ed25519) | Verified | `ssh_key_trusted` |
+| Private key login (OpenSSH ed25519) | Verified | `ssh_key` |
 | Key passphrase | Partial | The transport accepts one, but there is no prompt to enter it. |
-| Unknown host key: trust and save | Verified | `ssh_password` (`host-key trust`, then saved to `ssh-host-keys.json`) |
-| Stored host key accepted silently | Verified | `ssh_key_trusted` |
-| Host key prompt UI (`SshHostKeyDialog`) | Partial | A message overlay with the fingerprint is shown in the session surface. The Qt message box and its buttons are not ported. |
-| Changed host key warning | Partial | The core detects it and a challenge is raised. The warning dialog is not ported. |
+| Server host key accepted without prompting or saving (`SessionPane`) | Verified | `ssh_password`: no prompt, and no `ssh-host-keys.json` afterwards. Qt behaves the same, as checked by the Qt driver during Phase 7. |
+| Host-key dialog (`SshHostKeyDialog`) | Not applicable to sessions | Qt uses it only for SCP transfer, which is not ported. |
 | Failure states (auth, unreachable) | Verified | `ssh_wrong_password`, `ssh_unreachable` |
 | Terminal emulation (libvterm 0.3.3, same screen model) | Verified | Prompt and command output are read back from the grid. |
 | Window resize to pty size | Verified | `ssh_resize` |
@@ -157,6 +155,12 @@ The Phase 5 visual gate still passes 19/19 with the session code in place.
 
 ## Discrepancies found and fixed during this phase
 
+- **SSH host keys.** The first port prompted for unknown keys and saved trusted keys to
+  `ssh-host-keys.json`, following the store and dialog code. Driving the Qt release build in
+  Phase 7 showed that `SessionPane` answers every host-key request with "accept" and saves
+  nothing (`app/SessionPane.cpp`: "Server keys are accepted without prompting or saving
+  trust"). The dialog and store are used only by SCP transfer. The GPUI session now does the
+  same, and the tests assert it.
 - **Pty resize before the session was active** closed the stream ("The SSH session no longer
   accepts input or output"). Qt only forwards a resize while `active_`. The GPUI view now holds
   the size and sends it when the session connects.

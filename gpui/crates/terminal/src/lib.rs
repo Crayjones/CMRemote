@@ -5,14 +5,11 @@
 //!   color conversion).
 //! * [`SshSession`]: the core's russh transport (`ssh::transport`), driven as
 //!   `app/SshWorker.cpp` drives it: the UI resolves the host name, hands the
-//!   addresses to the backend, polls output on each wake-up and answers host-key
-//!   challenges.
-//! * [`HostKeys`]: `ssh-host-keys.json` in the application data directory, in the
-//!   core's encoding (`SshHostKeyStore`).
+//!   addresses to the backend, polls output on each wake-up and accepts the
+//!   server's host key without prompting or saving it, as SessionPane does.
 
-use remotemanager_core::ssh::{self, ffi::HostKeyIdentity, transport::Phase, BackendControl};
+use remotemanager_core::ssh::{self, transport::Phase, BackendControl};
 use std::ffi::c_char;
-use std::path::PathBuf;
 
 mod ffi {
     use std::ffi::c_char;
@@ -267,66 +264,17 @@ pub enum Auth {
     PrivateKey { path: String, passphrase: Vec<u8> },
 }
 
-/// A host key the user must decide on (SshHostKeyStatus::Unknown or Changed).
-#[derive(Clone, Debug)]
-pub struct HostChallenge {
-    pub request: String,
-    pub identity: HostKeyIdentity,
-    /// The stored key for this host and port when it changed.
-    pub previous: Option<HostKeyIdentity>,
-}
-
-/// `ssh-host-keys.json`, encoded by the core as the Qt store does.
-pub struct HostKeys {
-    path: PathBuf,
-}
-
-impl HostKeys {
-    pub fn new(path: PathBuf) -> Self {
-        Self { path }
-    }
-
-    fn load(&self) -> Result<Vec<HostKeyIdentity>, String> {
-        match std::fs::read(&self.path) {
-            Ok(bytes) => ssh::decode_host_keys(&bytes).map_err(|e| e.to_string()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-
-    /// SshHostKeyStore::inspect: trusted, or the stored key for this host when it differs.
-    pub fn inspect(&self, candidate: &HostKeyIdentity) -> Result<(bool, Option<HostKeyIdentity>), String> {
-        let records = self.load()?;
-        if records.iter().any(|r| r == candidate) {
-            return Ok((true, None));
-        }
-        Ok((false, records.into_iter().find(|r| r.host == candidate.host && r.port == candidate.port)))
-    }
-
-    /// TrustAndSave / ReplaceAndConnect: store the key, replacing any for the same host and port.
-    pub fn trust(&self, identity: &HostKeyIdentity) -> Result<(), String> {
-        let mut records = self.load()?;
-        records.retain(|r| !(r.host == identity.host && r.port == identity.port));
-        records.push(identity.clone());
-        let encoded = ssh::encode_host_keys(&records).map_err(|e| e.to_string())?;
-        let temporary = self.path.with_extension("json.tmp");
-        std::fs::write(&temporary, encoded).and_then(|_| std::fs::rename(&temporary, &self.path)).map_err(|e| e.to_string())
-    }
-}
-
 pub struct SshSession {
     control: BackendControl,
     state: State,
     error: Option<String>,
-    challenge: Option<HostChallenge>,
     ended: bool,
-    host_keys: HostKeys,
 }
 
 impl SshSession {
     /// Starts the backend thread. `wake` runs on the backend's threads whenever
-    /// output, a phase change or a host challenge is ready; the owner then calls `poll`.
-    pub fn start(host: &str, port: u16, user: &str, auth: Auth, rows: u16, columns: u16, host_keys: HostKeys,
+    /// output or a phase change is ready; the owner then calls `poll`.
+    pub fn start(host: &str, port: u16, user: &str, auth: Auth, rows: u16, columns: u16,
                  wake: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
         let (kind, key_path, authentication) = match auth {
             Auth::Password(password) => ("password", String::new(), ssh::password_auth(password)),
@@ -353,11 +301,12 @@ impl SshSession {
             resolver.resolved(addresses);
         }).map_err(|e| e.to_string())?;
         std::thread::Builder::new().name("ssh-backend".into()).spawn(move || backend.run()).map_err(|e| e.to_string())?;
-        Ok(Self { control, state: State::Resolving, error: None, challenge: None, ended: false, host_keys })
+        Ok(Self { control, state: State::Resolving, error: None, ended: false })
     }
 
-    /// Drains output and status. A host key already in the store is accepted here
-    /// (SshHostKeyDecision::UseTrusted); others become a pending challenge.
+    /// Drains output and status. SessionPane answers every host-key request with
+    /// "accept" and stores nothing: "Server keys are accepted without prompting or
+    /// saving trust."
     pub fn poll(&mut self) -> Vec<Vec<u8>> {
         let drained = self.control.drain();
         self.state = drained.phase.into();
@@ -365,16 +314,7 @@ impl SshSession {
             self.error = Some(error.to_string());
         }
         if let Some(host) = drained.host {
-            match self.host_keys.inspect(&host.identity) {
-                Ok((true, _)) => {
-                    self.control.host_answer(&host.request, true);
-                }
-                Ok((false, previous)) => self.challenge = Some(HostChallenge { request: host.request, identity: host.identity, previous }),
-                Err(error) => {
-                    self.error = Some(format!("The SSH host-key store could not be read: {error}"));
-                    self.control.host_answer(&host.request, false);
-                }
-            }
+            self.control.host_answer(&host.request, true);
         }
         self.ended |= drained.stream.ended;
         drained.stream.packets
@@ -388,22 +328,8 @@ impl SshSession {
         self.error.as_deref()
     }
 
-    pub fn challenge(&self) -> Option<&HostChallenge> {
-        self.challenge.as_ref()
-    }
-
     pub fn ended(&self) -> bool {
         self.ended
-    }
-
-    /// The user's decision on the pending host key: trust and save, or cancel.
-    pub fn answer_host(&mut self, trust: bool) -> Result<(), String> {
-        let Some(challenge) = self.challenge.take() else { return Err("no host key is pending".into()) };
-        if trust {
-            self.host_keys.trust(&challenge.identity)?;
-        }
-        self.control.host_answer(&challenge.request, trust);
-        Ok(())
     }
 
     pub fn input(&self, bytes: &[u8]) -> Result<(), String> {

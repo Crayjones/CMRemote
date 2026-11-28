@@ -113,6 +113,8 @@ fn main() {
     let _ = std::fs::create_dir_all(&data);
     let control = option(&args, "--control");
     let rdp = args.iter().any(|a| a == "--rdp");
+    // Benchmarks: show the parity window (still unfocused) so it renders as the Qt window does.
+    let show = parity && args.iter().any(|a| a == "--show");
     let preferences = Preferences::load(&data);
     // --theme overrides only when preferences do not name one, as in the Qt driver.
     let theme = option(&args, "--theme").filter(|_| preferences.theme == "system").unwrap_or_else(|| preferences.theme.clone());
@@ -138,7 +140,7 @@ fn main() {
             // Their window is never shown: captures render offscreen, and an ordered-front
             // window of a background app can be activated when another instance quits.
             focus: !parity,
-            show: !parity,
+            show: !parity || show,
             ..Default::default()
         };
         let data = data.clone();
@@ -147,7 +149,10 @@ fn main() {
         if let Some(control) = control.clone() {
             // The reference driver is built without RM_WITH_RDP (connectableProfiles skips
             // RDP), so visual parity runs match it; functional runs pass --rdp.
-            shell.update(cx, |shell, _| shell.rdp = rdp);
+            shell.update(cx, |shell, _| {
+                shell.rdp = rdp;
+                shell.shown = show;
+            });
             parity::serve(control, handle, shell, cx);
         }
     });
