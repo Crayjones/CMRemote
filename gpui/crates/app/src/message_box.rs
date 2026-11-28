@@ -11,9 +11,10 @@ use cmremote_theme::{font, CmTheme};
 use gpui_kit::*;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     Warning,
+    Critical,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +119,7 @@ impl Render for MessageBox {
                 }
                 _ => {}
             }));
-        if let Some(image) = alert_icon(self.icon, window.scale_factor(), cx) {
+        if let Some(image) = alert_image(self.icon, ICON, window.scale_factor(), crate::icons::Mode::Normal, cx) {
             body = body.child(at(MARGIN_X, MARGIN_TOP, ICON, ICON).child(img(image).size_full()));
         }
         // setTextFormat(Qt::PlainText): QLabel lays it out without the rich-text
@@ -142,23 +143,27 @@ impl Render for MessageBox {
 }
 
 #[derive(Default)]
-struct AlertIcons(std::collections::HashMap<(u32, u32), Option<Arc<RenderImage>>>);
+struct AlertIcons(std::collections::HashMap<(Icon, u32, u32, crate::icons::Mode), Option<Arc<RenderImage>>>);
 
 impl Global for AlertIcons {}
 
-/// QCocoaTheme::standardPixmap(MessageBoxWarning): the workspace icon for the
-/// 'caut' type, drawn into a 48 pt bitmap at the window's scale.
-fn alert_icon(icon: Icon, scale: f32, cx: &mut App) -> Option<Arc<RenderImage>> {
-    let key = (icon as u32, (scale * 100.).round() as u32);
+/// QCommonStyle::standardIcon(SP_MessageBoxWarning / SP_MessageBoxCritical) on macOS,
+/// painted at `logical` pixels: the QIcon holds the Cocoa theme's pixmaps at its
+/// IconPixmapSizes (16 … 512 px); QIcon::pixmap takes the smallest one covering the
+/// device size and smooth-scales it down, then applies the icon mode.
+pub fn alert_image(icon: Icon, logical: f32, scale: f32, mode: crate::icons::Mode, cx: &mut App) -> Option<Arc<RenderImage>> {
+    let device = (logical * scale).round() as u32;
+    let key = (icon, device, (logical * 100.).round() as u32, mode);
     if let Some(found) = cx.try_global::<AlertIcons>().and_then(|icons| icons.0.get(&key)) {
         return found.clone();
     }
-    let device = (ICON * scale).round() as u32;
-    // QCommonStyle::standardIcon builds the QIcon from the theme's IconPixmapSizes
-    // (16 … 512 px); QIcon::pixmap takes the smallest one covering the device size
-    // and smooth-scales it down.
     let source = [16, 32, 64, 128, 256, 512].into_iter().find(|&s| s >= device).unwrap_or(512);
     let image = platform_icon(icon, source).map(|rgba| if source == device { rgba } else { downscale(&rgba, device) }).map(|mut rgba| {
+        match mode {
+            crate::icons::Mode::Normal => {}
+            crate::icons::Mode::Disabled(window) => crate::icons::disabled_image(&mut rgba, window),
+            crate::icons::Mode::Selected(highlight) => crate::icons::selected_image(&mut rgba, highlight),
+        }
         // RenderImage holds BGRA.
         for pixel in rgba.pixels_mut() {
             pixel.0.swap(0, 2);
@@ -167,6 +172,13 @@ fn alert_icon(icon: Icon, scale: f32, cx: &mut App) -> Option<Arc<RenderImage>> 
     });
     cx.default_global::<AlertIcons>().0.insert(key, image.clone());
     image
+}
+
+/// The image `alert_image` paints, straight-alpha RGBA (the parity driver's `icon-pixmap`).
+pub fn alert_pixels(icon: Icon, logical: f32, scale: f32) -> Option<image::RgbaImage> {
+    let device = (logical * scale).round() as u32;
+    let source = [16, 32, 64, 128, 256, 512].into_iter().find(|&s| s >= device).unwrap_or(512);
+    platform_icon(icon, source).map(|rgba| if source == device { rgba } else { downscale(&rgba, device) })
 }
 
 // objc 0.2's msg_send! checks a `cargo-clippy` feature this crate doesn't declare.
@@ -200,6 +212,7 @@ fn platform_icon(icon: Icon, device: u32) -> Option<image::RgbaImage> {
     }
     let type_code = match icon {
         Icon::Warning => c"'caut'",
+        Icon::Critical => c"'stop'",
     };
     unsafe {
         let pool: *mut Object = msg_send![class!(NSAutoreleasePool), new];

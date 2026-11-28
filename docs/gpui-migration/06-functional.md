@@ -98,7 +98,7 @@ Status values:
 | Per-session fullscreen window with the floating bar | Missing | |
 | Middle-click to close a tab | Missing | |
 | Panel focus highlight (accent strip when focused) | Missing | Focus is not tracked, so the strip always draws unfocused. |
-| Notifications for sessions (Opening, each state, Disconnecting) | Verified | `notifications` compares a VNC login with the Qt app's list (recorded with the Qt driver's `notices`). Levels follow MainWindow: Error when failed, Warning when disconnected and for session notices. The Warning and Error icons (Cocoa alert images) are not ported. |
+| Notifications for sessions (Opening, each state, Disconnecting) | Verified | `notifications` compares a VNC login with the Qt app's list (recorded with the Qt driver's `notices`). Levels follow MainWindow: Error when failed, Warning when disconnected and for session notices. The Warning and Error icons are the Cocoa theme's alert images ('caut', 'stop') from AppKit; the 16 px pixmaps match the Qt driver's `icon-pixmap` output to within 1 level. |
 
 ### RDP
 

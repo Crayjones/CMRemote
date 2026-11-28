@@ -36,6 +36,7 @@
 //   dialog-accept                  press OK on the visible credentials dialog as it is
 //   dialog-cancel                  press Cancel on the visible credentials dialog
 //   notices                        the notification list, oldest first: "LEVEL|TEXT" joined by U+001F
+//   icon-pixmap warning|critical SIZE PATH   save style()->standardIcon(SP_MessageBox…).pixmap(SIZE) at 2x as PNG
 //   message-button TEXT            press the button showing TEXT (mnemonic '&' ignored) on the visible QMessageBox
 //   click OBJECTNAME               click the visible QPushButton with that objectName (e.g. sshTrustSave)
 //   session-text                   the first terminal's visible rows, joined by U+001F
@@ -69,6 +70,7 @@
 #include <QLocalSocket>
 #include <QMenu>
 #include <QMessageBox>
+#include <QStyle>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QWidget>
@@ -261,6 +263,12 @@ int main(int argc, char** argv) {
             for (int i = 0; i < list->count(); ++i)
                 out << list->item(i)->data(Qt::UserRole + 2).toString() + "|" + list->item(i)->data(Qt::UserRole + 1).toString();
             return "ok " + out.join(QChar(0x1f));
+        }
+        if (command == "icon-pixmap" && words.size() == 4) {
+            const auto which = words[1] == "critical" ? QStyle::SP_MessageBoxCritical : QStyle::SP_MessageBoxWarning;
+            const int side = words[2].toInt();
+            const auto pixmap = QApplication::style()->standardIcon(which).pixmap(QSize(side, side), 2.0);
+            return pixmap.save(words[3], "PNG") ? "ok" : "error save";
         }
         if (command == "message-button" && words.size() == 2) {
             for (auto* top : QApplication::topLevelWidgets()) {

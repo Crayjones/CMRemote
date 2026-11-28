@@ -9,7 +9,6 @@ use crate::icons;
 use crate::qtext::{self, Align, Weight};
 use crate::shell::{dock_area, BottomArea, Ctx, Pane, Shell};
 use cmremote_theme::metrics as m;
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 /// MainWindow::Notice.
@@ -43,11 +42,21 @@ impl Notice {
 
     /// Information uses the themed StatusInformation icon. Warnings and errors use
     /// style()->standardIcon(SP_MessageBoxWarning / SP_MessageBoxCritical), the Cocoa
-    /// platform theme's alert images, which are not ported yet, so they show no icon.
-    fn icon(&self) -> Option<&'static str> {
-        match self.level {
-            Level::Information => Some("original/StatusInformation_16x.png"),
-            Level::Warning | Level::Error => None,
+    /// platform theme's alert images.
+    fn icon(&self, mode: icons::Mode, filter: icons::Filter, ctx: &Ctx, cx: &mut App) -> AnyElement {
+        let alert = match self.level {
+            Level::Information => {
+                return match filter {
+                    icons::Filter::Nearest => ctx.item_icon("original/StatusInformation_16x.png", true, mode, cx),
+                    icons::Filter::Smooth => ctx.icon_mode("original/StatusInformation_16x.png", true, mode, cx),
+                }
+            }
+            Level::Warning => crate::message_box::Icon::Warning,
+            Level::Error => crate::message_box::Icon::Critical,
+        };
+        match crate::message_box::alert_image(alert, icons::ICON, ctx.scale, mode, cx) {
+            Some(image) => img(image).size_full().into_any_element(),
+            None => div().into_any_element(),
         }
     }
 
@@ -103,9 +112,7 @@ pub fn pane(shell: &Shell, ctx: &Ctx, area: &BottomArea, cx: &mut App) -> Div {
         let text_w = details_w - 2. * MARGIN_X;
         let text_h = inner_h - text_y - MARGIN_Y;
         details = details
-            .when_some(notice.icon(), |details, icon| {
-                details.child(at(MARGIN_X, MARGIN_Y, icons::ICON, icons::ICON).child(ctx.icon_mode(icon, true, icons::Mode::Normal, cx)))
-            })
+            .child(at(MARGIN_X, MARGIN_Y, icons::ICON, icons::ICON).child(notice.icon(icons::Mode::Normal, icons::Filter::Smooth, ctx, cx)))
             .child(
                 at(MARGIN_X + icons::ICON + SPACING, MARGIN_Y - 0.5, date_width, heading_h)
                     .child(qtext::text(date, p.placeholder_text, Weight::Italic, Align::Left, false).size_full()),
@@ -128,9 +135,7 @@ pub fn pane(shell: &Shell, ctx: &Ctx, area: &BottomArea, cx: &mut App) -> Div {
         }
         let mode = if selected { selected_mode } else { icons::Mode::Normal };
         let color = if selected { p.highlighted_text } else { p.text };
-        if let Some(icon) = notice.icon() {
-            row = row.child(at(3., 1., icons::ICON, icons::ICON).child(ctx.item_icon(icon, true, mode, cx)));
-        }
+        row = row.child(at(3., 1., icons::ICON, icons::ICON).child(notice.icon(mode, icons::Filter::Nearest, ctx, cx)));
         row = row
             .child(
                 at(25., -1., list_w - 25. - 3., m::TREE_ROW)

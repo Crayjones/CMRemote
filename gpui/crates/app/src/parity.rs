@@ -224,6 +224,19 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 Err(e) => format!("error read {e}"),
             }
         }
+        // Saves the alert image the app paints at SIZE logical pixels, at 2x (the Qt
+        // driver's command of the same name saves style()->standardIcon's pixmap).
+        "icon-pixmap" if words.len() == 4 => {
+            let icon = if words[1] == "critical" { crate::message_box::Icon::Critical } else { crate::message_box::Icon::Warning };
+            let size: f32 = words[2].parse().unwrap_or(16.);
+            match crate::message_box::alert_pixels(icon, size, 2.) {
+                Some(image) => match image.save_with_format(words[3], image::ImageFormat::Png) {
+                    Ok(()) => "ok".into(),
+                    Err(e) => format!("error save {e}"),
+                },
+                None => "error no-icon".into(),
+            }
+        }
         // Presses a button of the open message box (the Qt driver's command of the same name).
         "message-button" if words.len() == 2 => {
             use crate::message_box::Button;
