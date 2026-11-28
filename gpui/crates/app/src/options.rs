@@ -172,6 +172,16 @@ pub(crate) fn push_button(id: &'static str, x: f32, y: f32, text: &str, default:
         .child(at(0., 0., 80., 24.).child(line(text.to_string(), color, Align::Center).size_full()))
 }
 
+/// `push_button` whose text has a mnemonic ("&Yes"): Fusion underlines that character.
+pub(crate) fn push_button_mnemonic(id: &'static str, x: f32, y: f32, text: &str, mnemonic: Option<usize>, default: bool, enabled: bool, p: &Palette) -> Stateful<Div> {
+    let Some(index) = mnemonic else { return push_button(id, x, y, text, default, enabled, p) };
+    let color = if enabled { p.button_text } else { p.disabled_text };
+    at(x, y, 80., 24.)
+        .id(id)
+        .child(fusion::push_button_panel(p, 80., 24., default, enabled))
+        .child(at(0., 0., 80., 24.).child(qtext::mnemonic(text.to_string(), index, color).size_full()))
+}
+
 /// A QLabel: one line, or wrapped (wordWrap) at the label's width.
 pub(crate) fn label(x: f32, y: f32, w: f32, h: f32, text: &str, p: &Palette, wrap: bool) -> Div {
     let body = if wrap {

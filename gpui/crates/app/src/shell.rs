@@ -64,9 +64,19 @@ pub struct Shell {
     vnc_prompts: Vec<VncPrompt>,
     /// MainWindow::folderConnect_: a folder's connections, connected one prompt at a time.
     folder_connect: std::collections::VecDeque<String>,
+    folder_connect_folder: Option<String>,
+    /// The open "Review imported passwords" box's answer.
+    review_events: Option<Subscription>,
     credential_events: Option<Subscription>,
     /// The main window's bounds at the last render, where prompts open as sheets.
     window_bounds: Bounds<Pixels>,
+}
+
+/// A connection waiting for its credentials (MainWindow::CredentialAttempt).
+struct Attempt {
+    connect: crate::sessions::Connect,
+    request: crate::credentials::Request,
+    folder: Option<String>,
 }
 
 /// A VNC session's password prompt window.
@@ -185,6 +195,8 @@ impl Shell {
             active_session: None,
             pending: None,
             folder_connect: Default::default(),
+            folder_connect_folder: None,
+            review_events: None,
             vnc_prompts: Vec::new(),
             credential_events: None,
             window_bounds: Bounds::default(),
@@ -303,6 +315,17 @@ impl Shell {
     /// profile is shown instead (and reconnected when it ended); otherwise a new
     /// session tab opens in the session panel.
     pub fn connect_profile(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        self.connect_member(id, None, cx)
+    }
+
+    /// `connect_profile` for one connection of a folder connect: an empty username
+    /// comes from the folder, and the folder's saved password is the fallback
+    /// (MainWindow::attemptTarget, lookupFileCredentials).
+    fn connect_member(&mut self, id: &str, folder: Option<&str>, cx: &mut Context<Self>) -> Result<(), String> {
+        // MainWindow::requestSession: one credential attempt at a time.
+        if self.review_events.is_some() {
+            return Ok(());
+        }
         if let Some(index) = self.sessions.iter().position(|s| s.profile == id) {
             self.active_session = Some(index);
             cx.notify();
@@ -323,7 +346,7 @@ impl Shell {
         }) as u16;
         let private_key = text("ssh_auth") == "private_key";
         let key_path = if private_key { text("ssh_key_path") } else { String::new() };
-        let connect = crate::sessions::Connect {
+        let mut connect = crate::sessions::Connect {
             profile: id.to_string(),
             name: profile.name.clone(),
             protocol: protocol.clone(),
@@ -334,6 +357,14 @@ impl Shell {
             password: String::new(),
             key_path: key_path.clone(),
         };
+        if let Some(source) = folder.and_then(|f| doc.get(f)) {
+            if connect.username.is_empty() {
+                connect.username = source.effective_str("username").to_string();
+                if protocol == "rdp" && connect.domain.is_empty() {
+                    connect.domain = source.effective_str("domain").to_string();
+                }
+            }
+        }
         // RdpTarget::endpoint: host:port, IPv6 hosts in brackets.
         let endpoint = format!("{}:{port}", if connect.host.contains(':') { format!("[{}]", connect.host) } else { connect.host.clone() });
         let request = match protocol.as_str() {
@@ -341,12 +372,110 @@ impl Shell {
             "ssh" => crate::credentials::Request::Ssh { endpoint, username: connect.username.clone(), private_key, key_path },
             // VNC connects first and asks only if the server wants a password
             // (MainWindow::promptCredentials → vncPromptAuthentication).
-            _ => return self.open_session(connect, cx),
+            _ => crate::credentials::Request::Vnc { username: false, initial_username: String::new(), saved_password: false },
         };
-        // MainWindow::promptCredentials: saved passwords need the file's crypto (not
-        // ported), so every RDP and SSH connection asks, as Qt does without one.
-        self.prompt(connect, request, cx);
-        Ok(())
+        let attempt = Attempt { connect, request, folder: folder.map(str::to_string) };
+        // beginFileCredentials: SSH key sign-in never uses a saved password.
+        if private_key {
+            self.prompt(attempt.connect, attempt.request, cx);
+            return Ok(());
+        }
+        // A native file's saved passwords are used only after the user reviews them.
+        let reviewable = match &self.document {
+            Some(doc) if doc.unlocked && doc.vault.review_required() => doc.vault.reviewable(),
+            _ => Vec::new(),
+        };
+        if !reviewable.is_empty() {
+            self.review_passwords(attempt, reviewable, cx);
+            return Ok(());
+        }
+        self.lookup_credentials(attempt, cx)
+    }
+
+    /// MainWindow::reviewFilePasswords: a native file's saved passwords are reused only
+    /// after the user allows these connections to. Yes binds them (in memory until the
+    /// file is saved) and continues this attempt; Cancel ends it.
+    fn review_passwords(&mut self, attempt: Attempt, reviewed: Vec<(String, cmremote_connections::Account)>, cx: &mut Context<Self>) {
+        let Some(doc) = &self.document else { return };
+        // accountLabel(): "name — SSH — host:port — user" ("domain\\user" for RDP), VNC without a user.
+        let accounts: Vec<String> = reviewed
+            .iter()
+            .map(|(id, account)| {
+                let name = doc.get(id).map(|p| p.name.clone()).unwrap_or_default();
+                let host = if account.host.contains(':') { format!("[{}]", account.host) } else { account.host.clone() };
+                let endpoint = format!("{host}:{}", account.port);
+                match account.protocol.as_str() {
+                    "vnc" => format!("{name} — VNC — {endpoint}"),
+                    protocol => {
+                        let user = if account.domain.is_empty() { account.username.clone() } else { format!("{}\\{}", account.domain, account.username) };
+                        format!("{name} — {} — {endpoint} — {user}", if protocol == "ssh" { "SSH" } else { "RDP" })
+                    }
+                }
+            })
+            .collect();
+        let text = format!(
+            "This native file has no authenticated password-to-account bindings. Its displayed endpoints, accounts and password sources are not authenticated by the password ciphertext. Removing all private extensions is indistinguishable from a legitimate native file.\n\n\
+             Allow password reuse only by these committed connections? Changing an account, endpoint or password source removes authorization. Original mRemoteNG resaves may remove the private bindings and require another review.\n\n{}\n\n\
+             Review changes only the in-memory candidate. Save connection file explicitly to persist the bindings. Cancel leaves passwords unavailable for reuse and does not change the XML.",
+            accounts.join("\n")
+        );
+        use crate::message_box::{Button, Icon, MessageBox};
+        let build = |cx: &mut Context<MessageBox>| {
+            MessageBox::new(Icon::Warning, "Review imported passwords", &text, &[Button::Yes, Button::Cancel], Button::Cancel, cx)
+        };
+        let Some(dialog) = crate::message_box::open(self.window_bounds, build, self.parity, cx) else { return };
+        let mut attempt = Some(attempt);
+        self.review_events = Some(cx.subscribe(&dialog, move |this, _, event: &crate::message_box::Finished, cx| {
+            crate::message_box::close(cx);
+            this.review_events = None;
+            let Some(attempt) = attempt.take() else { return };
+            if event.0 == Button::Yes {
+                let reviewed_ok = this.document.as_mut().is_some_and(|doc| doc.vault.review(&reviewed));
+                if !reviewed_ok {
+                    this.notices.push(crate::notifications::Notice::error(
+                        "The owning file changed or was locked. Unlock and review its current accounts again.".into(),
+                    ));
+                } else if let Err(error) = this.lookup_credentials(attempt, cx) {
+                    this.notices.push(crate::notifications::Notice::error(error));
+                }
+            }
+            this.resume_folder_connect(cx);
+            cx.notify();
+        }));
+    }
+
+    /// MainWindow::lookupFileCredentials: a reviewed saved password (the connection's
+    /// own, else its folder's in a folder connect) connects without asking.
+    fn lookup_credentials(&mut self, attempt: Attempt, cx: &mut Context<Self>) -> Result<(), String> {
+        let Attempt { mut connect, request, folder } = attempt;
+        let saved = self.document.as_ref().and_then(|doc| {
+            let account = cmremote_connections::Account::new(&connect.protocol, &connect.host, connect.port, &connect.username, &connect.domain)
+                .normalize()?;
+            doc.password(&connect.profile, &account).or_else(|| doc.folder_password(folder.as_deref()?))
+        });
+        match (saved, connect.protocol.as_str()) {
+            (Some(password), "vnc") => {
+                // vncPasswordAuthentication: sent only if the server requires a password.
+                let usable = !password.is_empty() && password.len() <= 4096 && !password.contains(&0);
+                if usable {
+                    connect.password = String::from_utf8_lossy(&password).into_owned();
+                } else {
+                    self.notices.push(crate::notifications::Notice::error(
+                        "The saved VNC password is empty, longer than 4096 bytes or contains NUL; you will be asked if the server requires a password.".into(),
+                    ));
+                }
+                self.open_session(connect, cx)
+            }
+            (None, "vnc") => self.open_session(connect, cx),
+            (Some(password), _) => {
+                connect.password = String::from_utf8_lossy(&password).into_owned();
+                self.open_session(connect, cx)
+            }
+            (None, _) => {
+                self.prompt(connect, request, cx);
+                Ok(())
+            }
+        }
     }
 
     /// Shows the credentials prompt for `connect`; the session opens when it is accepted.
@@ -387,12 +516,13 @@ impl Shell {
     /// MainWindow::continueFolderConnect: one credential attempt at a time; each finish or
     /// cancel resumes here. Members with an open session are skipped.
     fn continue_folder_connect(&mut self, cx: &mut Context<Self>) {
-        while self.pending.is_none() {
+        while self.pending.is_none() && self.review_events.is_none() {
             let Some(id) = self.folder_connect.pop_front() else { return };
             if self.sessions.iter().any(|s| s.profile == id) {
                 continue;
             }
-            if let Err(error) = self.connect_profile(&id, cx) {
+            let folder = self.folder_connect_folder.clone();
+            if let Err(error) = self.connect_member(&id, folder.as_deref(), cx) {
                 self.notices.push(crate::notifications::Notice::error(error));
             }
         }
@@ -566,6 +696,7 @@ impl Shell {
                     self.connect_profile(&id, cx)?;
                 } else {
                     self.folder_connect = members.into();
+                    self.folder_connect_folder = Some(id.clone());
                     self.continue_folder_connect(cx);
                 }
             }

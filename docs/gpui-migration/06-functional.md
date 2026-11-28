@@ -43,7 +43,7 @@ command line.
 
 ## Results (macOS 27, Apple silicon)
 
-14 of 14 pass. RDP and SSH logins go through the credentials prompt. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
+18 of 18 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
 scratch. The full report is in `phase6/report.json`.
 
 | Test | Result |
@@ -62,6 +62,8 @@ scratch. The full report is in `phase6/report.json`.
 | `tabs` | Connecting an open profile focuses its tab. Disconnect closes the tabs. |
 | `tree_menu` | Disconnect is disabled with no session. Context menu → Connect opens the session, after which Disconnect is enabled, and Disconnect closes the tab. |
 | `folder_connect` | Connect on a folder of two SSH connections opens one prompt, then the second only after the first session opens, as `continueFolderConnect` does. Both sessions reach the shell. |
+| `ssh_saved`, `vnc_saved`, `rdp_saved` | A password the Qt app saved and reviewed (`qt_parity_driver --save-passwords`, the same `ConnectionXml` code) signs in with no prompt. VNC sends it only for the server's VncAuth challenge. |
+| `review_passwords` | The same file without CMRemote's bindings (a native mRemoteNG file) opens "Review imported passwords" on Connect. Cancel connects nothing; Yes binds the passwords in memory and signs in with them. |
 
 Screenshots (offscreen captures of the real window): `phase6/ssh-session.png`,
 `phase6/rdp-session.png`, `phase6/vnc-session.png`.
@@ -84,7 +86,10 @@ Status values:
 | Focus an existing session for the same profile | Verified | `tabs` |
 | Close tab disconnects | Verified | `tabs` |
 | Session pane: dock tab (icon, "VNC · name", close button), status label, desktop placeholder | Verified | `session-vnc-password-light` (99.38% exact). The status texts are `SessionPane`'s and the workers' (for example "VNC — password required"); before the first frame the desktop shows Qt's "VNC desktop / Waiting for decoded frames." on the base color, and black letterbox bars after. |
-| Credentials prompt, RDP and SSH (`PromptCredentialProvider`, `SshCredentialsDialog`) | Verified | Every RDP and SSH connect asks first, as Qt does when no password is saved. Pixel-matched (5 references, see below). All RDP and SSH tests log in through it. |
+| Credentials prompt, RDP and SSH (`PromptCredentialProvider`, `SshCredentialsDialog`) | Verified | RDP and SSH connections without a usable saved password ask first, as Qt does. Pixel-matched (5 references, see below). The other RDP and SSH tests log in through it. |
+| Saved passwords (`ConnectionCrypto`, `ConnectionXml::password`, `ConnectionMetadata` bindings) | Verified | `ssh_saved`, `vnc_saved`, `rdp_saved`. `cmremote-connections` ports the value codec (PBKDF2-HMAC-SHA1, AES-256-GCM with a 16-byte nonce and the salt as AAD), the canary, the encrypted credential bindings and the account rules: a password is used only by the connection, account and source it is bound to. Folder connect falls back to the folder's password. Unit tests decrypt values and bindings written by the Qt app (`gpui/crates/connections/tests/data/saved.xml`), fully encrypted files included. |
+| Review imported passwords (`MainWindow::reviewFilePasswords`) | Verified | `review_passwords`; references `dialog-review-passwords-light/dark` (97.6% / 96.6% exact, 99.98% near; the rest is ±1 glyph antialiasing). QMessageBox port (`message_box.rs`): the Cocoa theme's 'caut' alert icon from AppKit, drawn as QIcon draws it (the 128 px representation smooth-scaled to 96), the plain-text label, and the "&Yes" mnemonic shaped and underlined as QPainter does. Qt lists the accounts in QHash order, which varies between runs; the port lists them in document order. |
+| File master password (unlock a protected file), Save connection file | Missing | A file with its own master stays locked, so its connections ask for passwords (Qt asks for the file's master first). Reviewed bindings stay in memory until saving is ported. |
 | VNC password prompt during the handshake (`VncCredentialsDialog`) | Verified | `vnc`, `vnc_wrong_password`, `vnc_cancel`; 3 references (98.5–99.3% exact). The session thread waits for the answer as `VncWorker` does; Cancel ends the attempt and keeps the tab. The username variant (VeNCrypt Plain) is ported but untested: the fixture uses VncAuth. |
 | Save to Connections from the prompt | Partial | Qt shows it only for Quick Connect sessions and hides it for saved profiles, as the port does. Quick Connect sessions are not ported, so the GPUI prompt never shows it. |
 | Reconnect, Connect with different credentials | Missing | |

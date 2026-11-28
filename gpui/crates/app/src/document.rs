@@ -1,6 +1,8 @@
 //! An open connection file as the shell sees it: the core's snapshot of the
 //! projection (profiles in document order, with overrides and effective values).
 
+use cmremote_connections::crypto::Secret;
+use cmremote_connections::{Account, Vault, DEFAULT_MASTER};
 use remotemanager_core::Core;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -30,16 +32,28 @@ impl Profile {
 pub struct Document {
     pub path: PathBuf,
     pub profiles: Vec<Profile>,
-    /// DocumentContext::status().unlocked: the default key opens the fixture.
+    /// DocumentContext::status().unlocked: the master decrypted the file's values.
     pub unlocked: bool,
     pub password_protected: Option<bool>,
     pub full_encryption: bool,
+    /// The file's encrypted values and credential bindings (ConnectionXml).
+    pub vault: Vault,
+    /// The master that unlocked the file (DocumentStore keeps it while unlocked).
+    master: Option<Secret>,
 }
 
 impl Document {
+    /// DocumentStore::open: reads the file and unlocks it with the default master
+    /// when that is its master (a file with its own master stays locked).
     pub fn open(path: &Path) -> Result<Self, String> {
         let xml = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let projection = cmremote_connections::projection(&xml)?;
+        let mut vault = Vault::read(&xml)?;
+        let master = vault.unlock(DEFAULT_MASTER).then(|| Secret::new(DEFAULT_MASTER.to_vec()));
+        // A fully encrypted file shows no connections until it is unlocked.
+        let projection = match vault.xml() {
+            Some(xml) => cmremote_connections::projection(xml)?,
+            None => r#"{"schema_version":2,"profiles":[]}"#.to_string(),
+        };
         let mut core = Core::detached();
         core.load_document(&projection)?;
         let snapshot: Value = serde_json::from_str(&core.snapshot()?).map_err(|e| e.to_string())?;
@@ -51,7 +65,25 @@ impl Document {
             overrides: p["overrides"].clone(),
             effective: p["effective"].clone(),
         }).collect();
-        Ok(Self { path: path.to_path_buf(), profiles, unlocked: true, password_protected: Some(false), full_encryption: false })
+        Ok(Self {
+            path: path.to_path_buf(),
+            profiles,
+            unlocked: vault.unlocked(),
+            password_protected: vault.password_protected(),
+            full_encryption: vault.full_encryption(),
+            vault,
+            master,
+        })
+    }
+
+    /// DocumentService::lookup: the saved password `profile` may send to `account`.
+    pub fn password(&self, profile: &str, account: &Account) -> Option<Secret> {
+        self.vault.password(self.master.as_ref()?.as_slice(), profile, account)
+    }
+
+    /// DocumentService::lookupFolder: the folder's password for its connections.
+    pub fn folder_password(&self, folder: &str) -> Option<Secret> {
+        self.vault.folder_password(self.master.as_ref()?.as_slice(), folder)
     }
 
     pub fn get(&self, id: &str) -> Option<&Profile> {

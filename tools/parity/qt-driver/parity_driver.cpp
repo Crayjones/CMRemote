@@ -8,6 +8,10 @@
 // network; the session commands (Phase 7 benchmarks) reach loopback fixtures only.
 //
 //   qt_parity_driver --data DIR --control SOCKET [--theme light|dark]
+//   qt_parity_driver --save-passwords IN OUT SECRETFILE ID...
+//       Writes OUT: IN (default master) with the secret saved as the password of each
+//       profile ID and the connections among them reviewed (bound), exactly as the app saves a
+//       password set in the property grid. Fixture files for the GPUI saved-password port.
 //
 // Commands (one per line, reply "ok" or "error <text>"):
 //   wait-ready                     document loaded
@@ -32,6 +36,7 @@
 //   dialog-accept                  press OK on the visible credentials dialog as it is
 //   dialog-cancel                  press Cancel on the visible credentials dialog
 //   notices                        the notification list, oldest first: "LEVEL|TEXT" joined by U+001F
+//   message-button TEXT            press the button showing TEXT (mnemonic '&' ignored) on the visible QMessageBox
 //   click OBJECTNAME               click the visible QPushButton with that objectName (e.g. sshTrustSave)
 //   session-text                   the first terminal's visible rows, joined by U+001F
 //   session-stats                  "terminal REVISION" or "desktop WxH FRAMES PRESENTED" for the first session view
@@ -41,6 +46,7 @@
 //                                  (benchmarks: neither app renders a fully covered window)
 //   quit
 #include "Appearance.h"
+#include "ConnectionXml.h"
 #include "Branding.h"
 #include "DataPaths.h"
 #include "MainWindow.h"
@@ -62,6 +68,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMenu>
+#include <QMessageBox>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QWidget>
@@ -74,6 +81,28 @@ QTreeWidgetItem* findItem(QTreeWidget* tree, const QString& text) {
     const auto found = tree->findItems(text, Qt::MatchExactly | Qt::MatchRecursive);
     return found.isEmpty() ? nullptr : found.first();
 }
+// --save-passwords: ConnectionXml::setPassword + reviewPasswords + serialize.
+int savePasswords(const QStringList& args) {
+    if (args.size() < 4) { std::cerr << "--save-passwords IN OUT SECRETFILE ID...\n"; return 2; }
+    QFile in(args[0]), secretFile(args[2]);
+    if (!in.open(QIODevice::ReadOnly) || !secretFile.open(QIODevice::ReadOnly)) { std::cerr << "cannot read input\n"; return 2; }
+    const Secret master(QByteArray("mR3m"));
+    auto xml = ConnectionXml::read(in.readAll(), &master); if (!xml) { std::cerr << "cannot unlock input\n"; return 1; }
+    auto value = secretFile.readAll(); while (value.endsWith('\n') || value.endsWith('\r')) value.chop(1);
+    std::vector<PasswordAuthorization> reviewed;
+    for (const auto& id : args.mid(3)) {
+        if (!xml->setPassword(master, id, Secret(value))) { std::cerr << "setPassword failed\n"; return 1; }
+    }
+    for (const auto& id : args.mid(3)) {
+        // Folders hold a password for folder connect but are not consumers themselves.
+        if (const auto target = xml->committedAccount(id)) reviewed.push_back({id, *target});
+    }
+    value.fill('\0');
+    if (!xml->reviewPasswords(master, reviewed)) { std::cerr << "review failed\n"; return 1; }
+    const auto bytes = xml->serialize(master); QFile out(args[1]);
+    if (!bytes || !out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(*bytes) != bytes->size()) { std::cerr << "cannot write\n"; return 1; }
+    return 0;
+}
 void contextMenu(QWidget* target, QPoint at) {
     QContextMenuEvent event(QContextMenuEvent::Mouse, at, target->mapToGlobal(at));
     QApplication::sendEvent(target, &event);
@@ -81,6 +110,11 @@ void contextMenu(QWidget* target, QPoint at) {
 }
 
 int main(int argc, char** argv) {
+    if (argc > 1 && QByteArray(argv[1]) == "--save-passwords") {
+        QCoreApplication core(argc, argv); QStringList args;
+        for (int i = 2; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
+        return savePasswords(args);
+    }
     QApplication app(argc, argv);
     applyAppearance(app);
     QCoreApplication::setOrganizationName("RemoteManager");
@@ -193,7 +227,7 @@ int main(int argc, char** argv) {
             for (auto* widget : root->findChildren<QWidget*>()) if (widget->isVisible()) {
                 const auto origin = widget->mapTo(root, QPoint(0, 0));
                 QString extra;
-                if (auto* label = qobject_cast<QLabel*>(widget)) extra = "|" + label->text();
+                if (auto* label = qobject_cast<QLabel*>(widget)) extra = "|" + QString(label->text()).replace(QLatin1Char('\n'), "\\n"); // one reply line
                 out << widget->metaObject()->className() + QString("|") + widget->objectName()
                        + QString("|%1,%2,%3,%4").arg(origin.x()).arg(origin.y()).arg(widget->width()).arg(widget->height()) + extra;
             }
@@ -227,6 +261,16 @@ int main(int argc, char** argv) {
             for (int i = 0; i < list->count(); ++i)
                 out << list->item(i)->data(Qt::UserRole + 2).toString() + "|" + list->item(i)->data(Qt::UserRole + 1).toString();
             return "ok " + out.join(QChar(0x1f));
+        }
+        if (command == "message-button" && words.size() == 2) {
+            for (auto* top : QApplication::topLevelWidgets()) {
+                auto* box = qobject_cast<QMessageBox*>(top); if (!box || !box->isVisible()) continue;
+                for (auto* button : box->buttons()) if (button->text().remove('&') == words[1]) {
+                    QTimer::singleShot(0, button, &QAbstractButton::click); return "ok";
+                }
+                return "error no-button";
+            }
+            return "error no-dialog";
         }
         if (command == "dialog-cancel") {
             for (auto* top : QApplication::topLevelWidgets()) {

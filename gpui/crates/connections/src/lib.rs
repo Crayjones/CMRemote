@@ -5,23 +5,31 @@
 //! inheritance walk and value parsing. Not ported yet (Phase 4 follow-up, where
 //! the Qt-free ConnectionXml moves behind the C ABI): decryption, writing,
 //! `criticalOptions` and `sanitizeRdpSecurity` launch-disable reasons, and size limits.
+//!
+//! [`crypto`] and [`vault`] port the value codec and the saved-password half
+//! (unlock, bindings, review, password lookup); writing the file is not ported yet.
+
+pub mod crypto;
+pub mod vault;
+
+pub use vault::{Account, PasswordState, Vault, DEFAULT_MASTER};
 
 use serde_json::{json, Map, Value};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     String, Boolean, Protocol, Port, Colors, Resolution, SshAuth, KeyPath,
     SecurityProtocol, ServerAuth, Minutes, GatewayUsage, GatewayPort, GatewayCredentials, Sound, SmartSize,
 }
 
-struct Field { key: &'static str, attribute: &'static str, inherit: &'static str, kind: Kind }
+pub(crate) struct Field { pub(crate) key: &'static str, attribute: &'static str, inherit: &'static str, kind: Kind }
 
 const fn f(key: &'static str, attribute: &'static str, inherit: &'static str, kind: Kind) -> Field {
     Field { key, attribute, inherit, kind }
 }
 
 /// `Fields[]`, verbatim order.
-const FIELDS: &[Field] = &[
+pub(crate) const FIELDS: &[Field] = &[
     f("protocol", "Protocol", "InheritProtocol", Kind::Protocol), f("host", "Hostname", "RmHostInherited", Kind::String),
     f("port", "Port", "InheritPort", Kind::Port), f("username", "Username", "InheritUsername", Kind::String),
     f("description", "Descr", "InheritDescription", Kind::String), f("icon", "Icon", "InheritIcon", Kind::String),
@@ -76,19 +84,19 @@ fn choice_reason(kind: Kind) -> &'static str {
     }
 }
 
-type Node<'a> = roxmltree::Node<'a, 'a>;
+pub(crate) type Node<'a> = roxmltree::Node<'a, 'a>;
 
-fn attribute<'a>(node: Node<'a>, name: &str) -> &'a str {
+pub(crate) fn attribute<'a>(node: Node<'a>, name: &str) -> &'a str {
     node.attributes().find(|a| a.name() == name && a.namespace().is_none_or(str::is_empty)).map(|a| a.value()).unwrap_or("")
 }
-fn has_attribute(node: Node, name: &str) -> bool { node.attributes().any(|a| a.name() == name && a.namespace().is_none_or(str::is_empty)) }
+pub(crate) fn has_attribute(node: Node, name: &str) -> bool { node.attributes().any(|a| a.name() == name && a.namespace().is_none_or(str::is_empty)) }
 /// Qt's `Node::profile()`: an un-namespaced `Node` element (`xmlns=""` resets the default namespace).
-fn is_profile(node: Node) -> bool {
+pub(crate) fn is_profile(node: Node) -> bool {
     node.is_element() && node.tag_name().name() == "Node" && node.tag_name().namespace().is_none_or(str::is_empty)
 }
 
 /// Qt's `boolean()`: case-insensitive "true"/"false" only.
-fn boolean(value: &str) -> Option<bool> {
+pub(crate) fn boolean(value: &str) -> Option<bool> {
     if value.eq_ignore_ascii_case("true") { Some(true) } else if value.eq_ignore_ascii_case("false") { Some(false) } else { None }
 }
 fn reason(reasons: &mut Vec<String>, code: &str) { if !reasons.iter().any(|r| r == code) { reasons.push(code.into()); } }
@@ -110,7 +118,7 @@ fn inheritance_flag(node: Node, field: &Field) -> &'static str {
 }
 
 /// `source()`: the nearest node on the path that does not inherit the field.
-fn source<'a>(path: &[Node<'a>], field: &Field, reasons: &mut Vec<String>) -> Node<'a> {
+pub(crate) fn source<'a>(path: &[Node<'a>], field: &Field, reasons: &mut Vec<String>) -> Node<'a> {
     for i in (1..=path.len()).rev() {
         let node = path[i - 1];
         let flag = inheritance_flag(node, field);
@@ -123,7 +131,7 @@ fn source<'a>(path: &[Node<'a>], field: &Field, reasons: &mut Vec<String>) -> No
     path[0]
 }
 
-fn field_value(node: Node, field: &Field, reasons: &mut Vec<String>) -> Value {
+pub(crate) fn field_value(node: Node, field: &Field, reasons: &mut Vec<String>) -> Value {
     let value = attribute(node, field.attribute);
     let trimmed = value.trim();
     match field.kind {

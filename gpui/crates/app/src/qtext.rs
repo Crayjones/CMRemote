@@ -278,6 +278,48 @@ pub fn sized(content: impl Into<SharedString>, color: impl Into<Hsla>, weight: W
     )
 }
 
+/// A centered line with the character at `index` underlined, as QPainter draws a
+/// mnemonic (Qt::TextShowMnemonic): the underline is a format range, so the text is
+/// shaped in separate runs (no kerning across the underlined character), and the
+/// line is one device pixel thick, 2 px under the baseline, spanning that
+/// character's advance with both ends floored (measured on "&Yes").
+pub fn mnemonic(content: impl Into<SharedString>, index: usize, color: impl Into<Hsla>) -> Canvas<()> {
+    let content: SharedString = content.into();
+    let color: Hsla = color.into();
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            let size = cmremote_theme::font::SIZE;
+            let width = f32::from(bounds.size.width);
+            let Some(fonts) = fonts(cx) else { return };
+            let chars: Vec<char> = content.chars().collect();
+            let runs: Vec<String> = [&chars[..index.min(chars.len())], &chars[index.min(chars.len())..(index + 1).min(chars.len())], &chars[(index + 1).min(chars.len())..]]
+                .iter()
+                .map(|run| run.iter().collect())
+                .collect();
+            let shaped: Vec<_> = runs.iter().map(|run| fonts.shape(run, Weight::Regular, size)).collect();
+            let total: f32 = shaped.iter().map(|run| run.width).sum();
+            let x0 = f32::from(bounds.origin.x) + (width - total) / 2.;
+            let height = f32::from(bounds.size.height);
+            let baseline = f32::from(bounds.origin.y) + (height - (ASCENT + DESCENT)) / 2. + ASCENT;
+            let mut x = x0;
+            let mut underline = (x0, x0);
+            for (i, run) in shaped.iter().enumerate() {
+                paint_line(window, run, point(px(x), px(baseline)), Weight::Regular, size, color);
+                if i == 1 {
+                    underline = (x, x + run.width);
+                }
+                x += run.width;
+            }
+            let scale = window.scale_factor();
+            // drawTextItemDecoration: QLineF(qFloor(x), y, qFloor(x + width), y), in logical pixels.
+            let (left, right) = (underline.0.floor(), underline.1.floor());
+            let y = ((baseline + 2.) * scale).round() / scale;
+            window.paint_quad(fill(Bounds { origin: point(px(left), px(y)), size: gpui_kit::size(px(right - left), px(1. / scale)) }, color));
+        },
+    )
+}
+
 pub fn paint_line(window: &mut Window, shaped: &Shaped, origin: Point<Pixels>, weight: Weight, size: f32, color: Hsla) {
     let font = font(cmremote_theme::font::FAMILY);
     let font = Font {
@@ -314,7 +356,11 @@ pub fn wrap(fonts: &mut Fonts, text: &str, weight: Weight, size: f32, width: f32
         for (i, &ch) in chars.iter().enumerate() {
             current.push(ch);
             let next = chars.get(i + 1).copied();
-            let breaks = (ch == ' ' && next != Some(' ')) || (ch == '/' && next.is_some_and(|n| n != '/' && n != ' ' && !n.is_ascii_digit()));
+            let prev = i.checked_sub(1).map(|p| chars[p]);
+            // UAX #14 as QTextLayout applies it: after a hyphen between letters too ("password-to-").
+            let breaks = (ch == ' ' && next != Some(' '))
+                || (ch == '/' && next.is_some_and(|n| n != '/' && n != ' ' && !n.is_ascii_digit()))
+                || (ch == '-' && prev.is_some_and(char::is_alphabetic) && next.is_some_and(char::is_alphabetic));
             if breaks {
                 segments.push(std::mem::take(&mut current));
             }
@@ -403,4 +449,5 @@ mod tests {
         }
     }
 }
+
 

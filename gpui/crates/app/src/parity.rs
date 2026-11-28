@@ -198,6 +198,7 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
             let target = match words[1] {
                 "MainWindow" => Some(window),
                 "OptionsDialog" => crate::options::current(cx).map(|(handle, _)| handle),
+                "QMessageBox" => crate::message_box::current(cx).map(|(handle, _)| handle),
                 class @ ("QDialog" | "SshCredentialsDialog" | "VncCredentialsDialog") => {
                     prompts(shell, cx).into_iter().find(|(_, dialog)| dialog.read(cx).class() == class).map(|(handle, _)| handle)
                 }
@@ -221,6 +222,22 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                     "ok".into()
                 }
                 Err(e) => format!("error read {e}"),
+            }
+        }
+        // Presses a button of the open message box (the Qt driver's command of the same name).
+        "message-button" if words.len() == 2 => {
+            use crate::message_box::Button;
+            let button = match words[1] {
+                "Yes" => Button::Yes,
+                "Cancel" => Button::Cancel,
+                _ => return "error no-button".into(),
+            };
+            match crate::message_box::current(cx) {
+                Some((_, message)) => {
+                    message.update(cx, |message, cx| message.press(button, cx));
+                    "ok".into()
+                }
+                None => "error no-dialog".into(),
             }
         }
         // Presses Cancel on the open credentials prompt.
@@ -386,6 +403,11 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 if let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) {
                     let dialog = dialog.read(cx);
                     out.push(format!("{}|{}|{}", dialog.class(), dialog.title(), frame(bounds)));
+                }
+            }
+            if let Some((handle, message)) = crate::message_box::current(cx) {
+                if let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) {
+                    out.push(format!("QMessageBox|{}|{}", message.read(cx).title(), frame(bounds)));
                 }
             }
             out.push(format!("MainWindow|CMRemote|{}", frame(main)));

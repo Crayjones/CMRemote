@@ -27,6 +27,11 @@ smallvec = "=1.16.6"
 # Parity benchmarks raise the window without activating it (NSWindow orderFrontRegardless).
 raw-window-handle = { version = "=0.6.2", optional = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The platform theme's alert icons (QCocoaTheme::standardPixmap) come from AppKit.
+objc = "=0.2.7"
+foreign-types = "=0.5.0"
+
 [features]
 # Parity tooling: offscreen capture through GPUI's test-support renderer hooks.
 parity = ["gpui-kit/test-support", "dep:raw-window-handle"]

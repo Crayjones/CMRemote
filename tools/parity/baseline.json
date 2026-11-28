@@ -64,6 +64,16 @@
   "near": 0.999746,
   "ssim": 0.999959
  },
+ "dialog-review-passwords-dark": {
+  "exact": 0.965588,
+  "near": 0.999769,
+  "ssim": 0.999919
+ },
+ "dialog-review-passwords-light": {
+  "exact": 0.976239,
+  "near": 0.999815,
+  "ssim": 0.999928
+ },
  "main-default-dark": {
   "exact": 0.994185,
   "near": 0.998986,

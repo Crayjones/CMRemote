@@ -303,6 +303,30 @@
    "settle": 0.5,
    "capture": "main",
    "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "dialog-review-passwords-light",
+   "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
+   "theme": "light",
+   "fixture": "native-saved",
+   "steps": [
+    "connect ssh-gateway"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QMessageBox"
+  },
+  {
+   "name": "dialog-review-passwords-dark",
+   "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
+   "theme": "dark",
+   "fixture": "native-saved",
+   "steps": [
+    "connect ssh-gateway"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QMessageBox"
   }
  ]
 }

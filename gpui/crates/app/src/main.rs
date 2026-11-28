@@ -5,6 +5,7 @@ mod fusion;
 mod icons;
 mod lineedit;
 mod menu;
+mod message_box;
 mod notifications;
 mod options;
 mod parity;

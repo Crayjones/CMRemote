@@ -368,6 +368,62 @@
    }
   ]
  },
+ "dialog-review-passwords-dark": {
+  "scale": 2.0,
+  "grab": "QMessageBox",
+  "windows": [
+   {
+    "x": 0,
+    "y": 0,
+    "w": 420.0,
+    "h": 395.0,
+    "layer": 0
+   }
+  ],
+  "masks": [],
+  "active": false,
+  "scenario": "dialog-review-passwords-dark",
+  "theme": "dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect ssh-gateway"
+  ],
+  "platform": "macOS 27.0 arm64",
+  "app": "qt",
+  "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
+  "time": "2026-11-28T15:59:29"
+ },
+ "dialog-review-passwords-light": {
+  "scale": 2.0,
+  "grab": "QMessageBox",
+  "windows": [
+   {
+    "x": 0,
+    "y": 0,
+    "w": 420.0,
+    "h": 395.0,
+    "layer": 0
+   }
+  ],
+  "masks": [],
+  "active": false,
+  "scenario": "dialog-review-passwords-light",
+  "theme": "light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect ssh-gateway"
+  ],
+  "platform": "macOS 27.0 arm64",
+  "app": "qt",
+  "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
+  "time": "2026-11-28T15:59:27"
+ },
  "main-default-dark": {
   "app": "qt",
   "description": "Startup layout, dark theme",

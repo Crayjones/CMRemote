@@ -3,8 +3,9 @@
 fixtures (Phase 6). The real app is driven through the parity control socket,
 exactly as a user would use it: connections open from the tree, RDP and SSH
 credentials are entered in the credentials prompt and confirmed with OK, the VNC
-password in the prompt the server's handshake opens, input goes through the
-session, and every check observes the remote side.
+password in the prompt the server's handshake opens, saved passwords (written by
+the Qt app) connect without asking, input goes through the session, and every
+check observes the remote side.
 
   .dev/parity-venv/bin/python tools/parity/functional.py [--only NAME]
 
@@ -51,6 +52,10 @@ def connection_file():
         ('13', 'ssh-fixture', 'SSH2', '32222', 'sshfixture', ''),
         ('14', 'ssh-key-fixture', 'SSH2', '32222', 'sshfixture', f' RmSshAuth="private_key" RmSshKeyPath="{KEY}"'),
         ('15', 'ssh-closed-port', 'SSH2', '1', 'sshfixture', ''),
+        # Saved, reviewed passwords (written by the Qt app in reset()).
+        ('16', 'ssh-saved', 'SSH2', '32222', 'sshfixture', ''),
+        ('17', 'vnc-saved', 'VNC', '35900', '', ''),
+        ('18', 'rdp-saved', 'RDP', '33389', 'rdpfixture', ' Resolution="FitToWindow" Colors="Colors32Bit"'),
     ]
     folder = ('<Node xmlns="" Id="00000000-0000-4000-8000-000000000020" Type="Container" Name="folder-fixture" Expanded="true" '
               'Protocol="SSH2" Port="32222" Hostname="127.0.0.1" Username="sshfixture" Domain="" Descr="" Icon="" Password="" InheritPassword="false">'
@@ -71,6 +76,11 @@ def reset():
     DATA.mkdir(parents=True)
     DATA.chmod(0o700)
     (DATA / 'confCons.xml').write_text(connection_file())
+    # The fixture secret saved as the *-saved connections' password and reviewed, by the Qt
+    # app's own ConnectionXml (qt_parity_driver --save-passwords; the secret stays in its file).
+    driver = ROOT / 'build/macos/app/qt_parity_driver.app/Contents/MacOS/qt_parity_driver'
+    subprocess.run([str(driver), '--save-passwords', str(DATA / 'confCons.xml'), str(DATA / 'confCons.xml'), str(SECRET)]
+                   + [f'00000000-0000-4000-8000-0000000000{i}' for i in ('16', '17', '18')], check=True)
     (DATA / 'preferences.json').write_text(json.dumps({'version': 1, 'categorized': True, 'property_help': True, 'quick_connect': True,
                                                       'lock_toolbars': False, 'openh264': False, 'theme': 'light'}))
     OUT.mkdir(parents=True, exist_ok=True)
@@ -347,8 +357,79 @@ def folder_connect(t):
     return 'folder Connect prompts for each connection in turn and opens both sessions'
 
 
+def no_prompt(t, seconds=1.0):
+    """No credentials prompt or message box opens within `seconds`."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        windows = [w for w in t.ask('windows').split(';') if w and not w.startswith('MainWindow|')]
+        assert not windows, f'a prompt opened: {windows}'
+        time.sleep(0.1)
+
+
+def ssh_saved(t):
+    # MainWindow::lookupFileCredentials: a reviewed saved password connects without asking.
+    t.c.send('connect ssh-saved')
+    no_prompt(t)
+    t.until('shell prompt', lambda r: 'owned-ssh>' in r, 'session-text')
+    return 'the saved SSH password signs in with no prompt'
+
+
+def vnc_saved(t):
+    # The saved VNC password answers the server's VncAuth challenge (vncPasswordAuthentication).
+    fresh_vnc()
+    t.c.send('connect vnc-saved')
+    state = t.until('desktop frames', lambda r: r.startswith('vnc connected') and int(r.split()[3]) > 0, 'session-state')
+    no_prompt(t, 0.2)
+    return 'the saved VNC password answers the handshake with no prompt: ' + state
+
+
+def rdp_saved(t):
+    t.c.send('connect rdp-saved')
+    no_prompt(t)
+    state = t.until('desktop frames', lambda r: r.startswith('rdp connected') and int(r.split()[3]) > 0, 'session-state', timeout=40)
+    return 'the saved RDP password signs in with no prompt: ' + state
+
+
+def relaunch(t, xml):
+    """Restarts the app on another connection file."""
+    try:
+        t.c.send('quit')
+    except Exception:
+        pass
+    time.sleep(1.0)
+    (DATA / 'confCons.xml').write_text(xml)
+    t.c = launch()
+
+
+def review_passwords(t):
+    # A native file (mRemoteNG's, no CMRemote bindings): its saved passwords are used only
+    # after "Review imported passwords"; Cancel ends the attempt, Yes connects with them.
+    import re
+    bound = (DATA / 'confCons.xml').read_text()
+    native = re.sub(r' Rm(FileId|FormatVersion|CredentialBindings)="[^"]*"', '', bound)
+    relaunch(t, native)
+    try:
+        box = lambda r: any(w.startswith('QMessageBox|Review imported passwords|') for w in r.split(';'))
+        t.c.send('connect ssh-saved')
+        t.until('the review box', box, 'windows', timeout=5)
+        assert t.ask('sessions').split()[0] == '0', 'a session opened before the review'
+        t.c.send('message-button Cancel')
+        t.until('the box closed', lambda r: not box(r), 'windows', timeout=5)
+        no_prompt(t)
+        assert t.ask('sessions').split()[0] == '0', 'Cancel still connected'
+        t.c.send('connect ssh-saved')
+        t.until('the review box again', box, 'windows', timeout=5)
+        t.c.send('message-button Yes')
+        no_prompt(t)
+        t.until('shell prompt', lambda r: 'owned-ssh>' in r, 'session-text')
+        t.c.send('disconnect')
+    finally:
+        relaunch(t, bound)
+    return 'a native file asks to review its passwords: Cancel connects nothing, Yes signs in with the saved password'
+
+
 TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
-         rdp, rdp_wrong_password, tabs, tree_menu, folder_connect]
+         rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords]
 
 
 def main():
