@@ -98,7 +98,41 @@
     "action actionOptions"
    ],
    "settle": 1.0,
-   "capture": "dialog"
+   "capture": "grab",
+   "grab": "OptionsDialog"
+  },
+  {
+   "name": "dialog-options-panels-light",
+   "description": "Settings dialog, Tabs & Panels page",
+   "steps": [
+    "action actionOptions",
+    "row categories 2"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "OptionsDialog"
+  },
+  {
+   "name": "dialog-options-rdp-light",
+   "description": "Settings dialog, Remote Desktop page",
+   "steps": [
+    "action actionOptions",
+    "row categories 3"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "OptionsDialog"
+  },
+  {
+   "name": "dialog-options-updates-light",
+   "description": "Settings dialog, Updates page",
+   "steps": [
+    "action actionOptions",
+    "row categories 4"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "OptionsDialog"
   },
   {
    "name": "main-default-dark",
@@ -153,7 +187,8 @@
     "action actionOptions"
    ],
    "settle": 1.0,
-   "capture": "dialog"
+   "capture": "grab",
+   "grab": "OptionsDialog"
   }
  ]
 }

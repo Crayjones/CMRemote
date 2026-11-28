@@ -1,0 +1,557 @@
+{
+ "dialog-options-dark": {
+  "active": false,
+  "app": "gpui",
+  "description": "Settings dialog, dark",
+  "grab": "OptionsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-options-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionOptions"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T10:00:59",
+  "windows": [
+   {
+    "h": 738.0,
+    "layer": 0,
+    "w": 831.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-options-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "Settings dialog, Appearance page",
+  "grab": "OptionsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-options-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionOptions"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T10:00:32",
+  "windows": [
+   {
+    "h": 738.0,
+    "layer": 0,
+    "w": 831.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-options-panels-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "Settings dialog, Tabs & Panels page",
+  "grab": "OptionsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-options-panels-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionOptions",
+   "row categories 2"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T10:00:35",
+  "windows": [
+   {
+    "h": 738.0,
+    "layer": 0,
+    "w": 831.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-options-rdp-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "Settings dialog, Remote Desktop page",
+  "grab": "OptionsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-options-rdp-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionOptions",
+   "row categories 3"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T10:00:39",
+  "windows": [
+   {
+    "h": 738.0,
+    "layer": 0,
+    "w": 831.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-options-updates-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "Settings dialog, Updates page",
+  "grab": "OptionsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-options-updates-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionOptions",
+   "row categories 4"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T10:00:42",
+  "windows": [
+   {
+    "h": 738.0,
+    "layer": 0,
+    "w": 831.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "main-default-dark": {
+  "active": false,
+  "app": "gpui",
+  "description": "Startup layout, dark theme",
+  "masks": [],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-default-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [],
+  "theme": "dark",
+  "time": "2026-11-28T10:00:46",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "main-default-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "Startup layout, root selected, default size",
+  "masks": [],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-default-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [],
+  "theme": "light",
+  "time": "2026-11-28T10:00:01",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "main-folder-expanded-dark": {
+  "active": false,
+  "app": "gpui",
+  "description": "rdp-01 selected, dark",
+  "masks": [],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-folder-expanded-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select rdp-01"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T10:00:49",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "main-folder-expanded-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "Production expanded, rdp-01 selected (connection Config)",
+  "masks": [],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-folder-expanded-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select rdp-01"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T10:00:04",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "main-folder-selected-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "Folder selected",
+  "masks": [],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-folder-selected-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select Production"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T10:00:07",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "main-large-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "Large window",
+  "masks": [],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-large-light",
+  "size": [
+   1600,
+   1000
+  ],
+  "steps": [
+   "select rdp-01"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T10:00:23",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "main-notifications-dark": {
+  "active": false,
+  "app": "gpui",
+  "description": "Notifications pane shown, dark",
+  "masks": [
+   [
+    0,
+    500,
+    300,
+    103
+   ],
+   [
+    294,
+    505,
+    835,
+    22
+   ]
+  ],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-notifications-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionViewNotifications"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T10:00:52",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "main-notifications-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "Notifications pane shown",
+  "masks": [
+   [
+    0,
+    500,
+    300,
+    103
+   ],
+   [
+    294,
+    505,
+    835,
+    22
+   ]
+  ],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-notifications-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionViewNotifications"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T10:00:17",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "main-small-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "Minimum window size",
+  "masks": [],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-small-light",
+  "size": [
+   640,
+   480
+  ],
+  "steps": [],
+  "theme": "light",
+  "time": "2026-11-28T10:00:20",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "main-ssh-selected-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "SSH connection Config fields",
+  "masks": [],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-ssh-selected-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select ssh-gateway"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T10:00:10",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "main-vnc-selected-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "VNC connection Config fields",
+  "masks": [],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-vnc-selected-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select kiosk"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T10:00:14",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "menu-tree-connection-dark": {
+  "active": false,
+  "app": "gpui",
+  "description": "Connection context menu, dark",
+  "masks": [],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-tree-connection-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "menu tree rdp-01"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T10:00:55",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "menu-tree-connection-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "Connection context menu",
+  "masks": [],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-tree-connection-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "menu tree rdp-01"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T10:00:26",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "menu-tree-root-light": {
+  "active": false,
+  "app": "gpui",
+  "description": "File root context menu",
+  "masks": [],
+  "offscreen": true,
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-tree-root-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "menu tree Connections \u2014 confCons.xml"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T10:00:29",
+  "windows": [
+   {
+    "h": 0,
+    "layer": 0,
+    "w": 0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ }
+}

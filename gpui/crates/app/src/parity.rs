@@ -91,12 +91,63 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                     shell.expanded.clear();
                     shell.root_expanded = false;
                 }
+                "actionOptions" => {
+                    let Some(bounds) = window.update(cx, |_, window, _| window.bounds()).ok() else { return "error no-window".into() };
+                    shell.show_options(bounds, cx);
+                }
                 other => return format!("error no-action {other}"),
             }
             cx.notify();
             "ok".into()
         }),
-        "close-popups" => "ok".into(),
+        "menu" if words.get(1) == Some(&"tree") => shell.update(cx, |shell, cx| {
+            // The driver's contextMenu(): select the item, pop the menu at its row's center.
+            let text = rest.strip_prefix("tree").unwrap_or("").trim();
+            let item = if text.is_empty() { Some(shell.selection.clone()) } else { shell.find(text) };
+            let Some(item) = item else { return format!("error no-item {text}") };
+            shell.reveal(&item);
+            shell.select(item.clone());
+            let Some((x, y)) = shell.tree_item_center(&item) else { return "error no-row".into() };
+            shell.open_tree_menu(x, y, cx);
+            cx.notify();
+            "ok".into()
+        }),
+        "menu-dump" => {
+            let origin = window.update(cx, |_, window, _| window.bounds().origin).ok();
+            let Some(origin) = origin else { return "error no-window".into() };
+            match &shell.read(cx).menu {
+                Some(menu) => format!("ok {}", menu.dump((f32::from(origin.x), f32::from(origin.y)))),
+                None => "error no-menu".into(),
+            }
+        }
+        "row" if words.len() == 3 && words[1] == "categories" => {
+            let Some((_, dialog)) = crate::options::current(cx) else { return "error no-list categories".into() };
+            let Ok(row) = words[2].parse::<usize>() else { return "error row".into() };
+            dialog.update(cx, |dialog, cx| {
+                dialog.page = row;
+                cx.notify();
+            });
+            "ok".into()
+        }
+        "grab" if words.len() == 3 => {
+            let target = match words[1] {
+                "MainWindow" => Some(window),
+                "OptionsDialog" => crate::options::current(cx).map(|(handle, _)| handle),
+                _ => None,
+            };
+            match target {
+                Some(handle) => capture(handle, words[2], cx),
+                None => format!("error no-window {}", words[1]),
+            }
+        }
+        "close-popups" => shell.update(cx, |shell, cx| {
+            if shell.modal {
+                shell.close_options(cx);
+            }
+            shell.menu = None;
+            cx.notify();
+            "ok".into()
+        }),
         "windows" => {
             let bounds = window.update(cx, |_, window, _| window.bounds()).ok();
             match bounds {

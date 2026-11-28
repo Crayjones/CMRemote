@@ -1,7 +1,10 @@
-# Phase 4 — Exact UI port: main window (milestone 4a)
+# Phase 4 — Exact UI port
 
-This milestone ports the main window's static appearance and selection behavior. It
-does not cover menus, dialogs or sessions; those are listed at the end.
+* **Milestone 4a** ported the main window's static appearance and selection behavior.
+* **Milestone 4b** (below 4a) ported the tree context menus and the Settings dialog, and fixed
+  QColor precision and Fusion gradients across both.
+
+Sessions, the native menu bar and the remaining dialogs are listed at the end.
 
 ## What is ported
 
@@ -79,7 +82,7 @@ GPUI parity runs (`--parity`) open their window unfocused and **never shown** (`
 Captures render offscreen through Metal (`capture PATH`). Every capture records `active=false`,
 so parity runs do not interrupt whatever is in front.
 
-## Results (macOS 27, 2× Retina, against `reference/qt`)
+## Results after milestone 4a (macOS 27, 2× Retina, against `reference/qt`)
 
 Captures and metrics are in `phase4/gpui/` and `phase4/report.json`. Example heat maps are in
 `phase4/diff/`.
@@ -117,8 +120,8 @@ for the notifications scenarios.
    - Total impact: about 0.3% of pixels.
    - Fixing it means rasterizing those glyphs per color outside GPUI's atlas. This is recorded as
      a framework limitation.
-2. **Gradients.** Button gradients differ by 1–2 levels per channel (invisible), from gradient
-   interpolation precision.
+2. **Gradients.** Button gradients differed by 1–2 levels per channel (invisible). Fixed in 4b
+   (see below).
 3. **Notification timestamps.** Digits are proportional, so the details column width depends on
    the timestamp. That is the same in Qt. The reference masks the timestamp text, but the column
    edge can still move by a pixel between runs.
@@ -126,10 +129,105 @@ for the notifications scenarios.
    which are not ported yet. These notices show no icon. Load failures also skip `fail()`'s warning
    message box.
 
+# Milestone 4b — context menus and the Settings dialog
+
+| Area | Qt source | GPUI module |
+|---|---|---|
+| Tree context menu (connection and file root): items, order, shortcuts, icons, enablement, submenu arrows, separators, hover highlight, click-outside dismissal, right-click to open | `MainWindowTree.cpp` `treeMenu`, `MainWindowMenus.cpp` `menuAction`/`popup` | `menu.rs` |
+| Settings dialog: category list, Appearance, Tabs & Panels, Remote Desktop and Updates pages, theme preview, Apply/Cancel/OK, preference saving, window modality | `OptionsDialog.cpp`, `OptionsDialog.ui`, `ApplicationPreferences.cpp` | `options.rs`, `main.rs` `Preferences` |
+
+## Qt rules ported in 4b
+
+- **Menu sizing** follows `QMenuPrivate::updateActionRects` and Fusion's `CT_MenuItem`:
+  - width = ⌈text⌉ + reserved shortcut width (or 12 for a submenu) + check column (20) + 2 + 25 + 12,
+    at least 120, plus the widest shortcut;
+  - an action's reserved shortcut width is the running maximum *before* it;
+  - items are 24 px and separators 2 px.
+  Widths match Qt's `menu-dump` exactly (242 and 270 px; unit test).
+- **Menu painting** follows Fusion:
+  - the panel is `base.lighter(108)` inside a `window.darker(160)` frame;
+  - separators are black at alpha 60, from 4.5 px to `width − 6` px;
+  - the icon is centered in the 21 px check column with integer `QRect::center()`;
+  - text sits at x 28 in a `windowsItemVMargin` (8) text rect;
+  - the shortcut starts at `textRect.right()`;
+  - the submenu arrow is 10 px at `right − 13`;
+  - disabled items use the disabled group (text, generated icon pixmap, arrow at alpha 160).
+- **Menu position** is where the driver pops it: `visualItemRect(item).center()`. The item rect
+  starts after the indentation and spans the 226 px column.
+- **Enablement** follows `connectableProfiles`, `siblingMove` and the document status. The reference
+  driver is built without `RM_WITH_RDP`, so parity runs treat RDP connections as not connectable,
+  and Connect is disabled for `rdp-01` in both apps.
+- **Item views without a stylesheet rule** (the Settings category list) use QListView's 12 pt
+  platform font, with 15 px rows (Qt probe). Their text is centered with integer
+  `QStyle::alignedRect` (`viewItemDrawText`).
+- **Checkbox label** starts at `indicator.right() + 6` = 19 (`SE_CheckBoxContents`).
+- **Checkbox indicator** (`PE_IndicatorCheckBox`): a 14 px box whose antialiased frame leaves the
+  outer corner pixels half covered, a `darker(115)` → base gradient over the top 15 %, and Fusion's
+  checkmark path (pen 1.69 px, `translate(−0.8, 0.5)`).
+- **Push buttons**: the default button (OK) mixes `buttonColor` with
+  `highlightedOutline.lighter(130)` (`mergedColors` 90) and is outlined in `highlightedOutline`.
+  `highlightedOutline` is QColor HSL math (`setHsl` with the HSV hue and saturation, lightness 160).
+- **Fusion gradients are sampled as Qt's raster engine samples them:** one color per device row,
+  at the row center, in the painter's `translate(0.5, −0.5)` space, over `QRect` top → bottom
+  (height − 1). GPUI's own gradient differed by 1–2 levels.
+  - Painted as per-device-row strips.
+  - Removes the gradient discrepancy listed in 4a for every button in the app.
+- **QColor precision.** `lighter`/`darker` chains keep QColor's 16-bit components instead of
+  rounding to 8 bits between calls. Example: `outline.lighter(110)` is 189, not 188.
+- **Word-wrapped QLabels** draw their lines one device pixel lower than a QTextDocument paragraph.
+  This was measured on every wrapped label of the dialog and is ported as
+  `qtext::label_paragraph`.
+- **Dialog geometry** comes from the driver's `widgets OptionsDialog` (layout margins 11, page
+  margins 9). The 831 × 738 size is Qt's size hint, set by the Remote Desktop page.
+
+## Framework differences in 4b
+
+- **No child popup windows or sheets in GPUI.**
+  - Menus are drawn inside the main window at Qt's popup position. A menu that would cross the
+    window edge is moved inside it; Qt keeps it on the screen instead.
+  - Settings is its own borderless window at the sheet position (centered, top-aligned on the main
+    window). The main window ignores input while it is open.
+  - The sheet's slide-in animation and its attachment to the parent window are not reproduced.
+- **Capturing dialogs.** ScreenCaptureKit returns sheets scaled and composited on macOS 27, so
+  dialogs are compared with `grab`: `QWidget::grab()` against GPUI's offscreen render. See
+  `02-reference.md`. The `dialog-options-*` references were re-captured this way.
+
+## Results after milestone 4b (all scenarios, against `reference/qt`)
+
+| Scenario | exact | near | SSIM |
+|---|---|---|---|
+| main-default-light | 99.38% | 99.77% | 0.9994 |
+| main-default-dark | 99.42% | 99.90% | 0.9995 |
+| main-folder-expanded-light | 99.36% | 99.75% | 0.9987 |
+| main-folder-expanded-dark | 99.28% | 99.85% | 0.9988 |
+| main-folder-selected-light | 99.28% | 99.67% | 0.9976 |
+| main-ssh-selected-light | 99.35% | 99.74% | 0.9990 |
+| main-vnc-selected-light | 99.34% | 99.74% | 0.9984 |
+| main-large-light | 99.70% | 99.87% | 0.9991 |
+| main-small-light | 98.65% | 99.49% | 0.9992 |
+| main-notifications-light | 99.32% | 99.74% | 0.9996 |
+| main-notifications-dark | 99.36% | 99.89% | 0.9997 |
+| menu-tree-connection-light | 99.17% | 99.75% | 0.9996 |
+| menu-tree-connection-dark | 98.99% | 99.85% | 0.9996 |
+| menu-tree-root-light | 99.05% | 99.69% | 0.9994 |
+| dialog-options-light | 99.83% | 99.94% | 0.9994 |
+| dialog-options-dark | 99.81% | 99.97% | 0.9995 |
+| dialog-options-panels-light | 99.87% | 99.96% | 0.9999 |
+| dialog-options-rdp-light | 99.11% | 99.94% | 0.9999 |
+| dialog-options-updates-light | 99.68% | 99.97% | 1.0000 |
+
+Remaining differences:
+- **Menus.** Disabled gray text is a few levels lighter in Qt at glyph edges. This is discrepancy 1:
+  Qt rasterizes glyphs per color.
+- **Dialogs.** Mostly 1-level text antialiasing on the window-gray background, which is invisible.
+
 ## Not yet ported (remaining Phase 4 work)
 
-- Context menus (tree, grid, notifications), the native menu bar, and the Options dialog and other
-  dialogs. Their reference scenarios exist (`menu-*`, `dialog-*`) and have no GPUI capture yet.
+- Grid and notification context menus; submenus (Connect with options, External Tools, Import,
+  Sort) open nothing yet; menu commands are not wired (picking an item closes the menu).
+- The Settings dialog's Terminal page (`TerminalAppearancePage`: tabs, font combo, spin box,
+  terminal preview); the theme combo's popup is approximated (no reference capture).
+- The native menu bar, and the other dialogs.
 - Hover, pressed and keyboard-focus states; keyboard navigation; editing in the property grid;
   drag and drop in the tree.
 - Sessions (RDP/VNC views from the Phase 3 prototype, the SSH terminal) and docking operations.

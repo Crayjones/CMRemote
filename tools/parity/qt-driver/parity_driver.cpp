@@ -19,7 +19,13 @@
 //   close-popups                   close menus and dialogs
 //   hover OBJECTNAME               (reserved; hover needs a real pointer, see capture.py)
 //   windows                        list top-level windows "title|x,y,w,h" for capture
-//   widgets                        list visible widgets "class|name|x,y,w,h[|label text]"
+//   widgets [WINDOWCLASS]          list visible widgets "class|name|x,y,w,h[|label text]" of the
+//                                  main window, or of the visible top-level of that class
+//   grab CLASS PATH                QWidget::grab() of the visible top-level of that class (the
+//                                  widget's own pixels at the device pixel ratio, no window chrome)
+//   row OBJECTNAME N               setCurrentRow(N) on that QListWidget (any top-level)
+//   menu-dump                      the open popup menu: its screen frame, then per action
+//                                  "name|text|shortcut|flags|x,y,w,h" (flags: e enabled, s separator, m submenu, i icon)
 //   quit
 #include "Appearance.h"
 #include "Branding.h"
@@ -32,6 +38,7 @@
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QLabel>
+#include <QListWidget>
 #include <QFile>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -131,12 +138,39 @@ int main(int argc, char** argv) {
             }
             return "ok " + out.join(";");
         }
+        if (command == "grab" && words.size() == 3) {
+            for (auto* widget : QApplication::topLevelWidgets())
+                if (widget->isVisible() && widget->metaObject()->className() == words[1])
+                    return widget->grab().save(words[2], "PNG") ? "ok" : "error save";
+            return "error no-window " + words[1];
+        }
+        if (command == "row" && words.size() == 3) {
+            for (auto* top : QApplication::topLevelWidgets())
+                if (auto* list = top->findChild<QListWidget*>(words[1])) { list->setCurrentRow(words[2].toInt()); return "ok"; }
+            return "error no-list " + words[1];
+        }
+        if (command == "menu-dump") {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget()); if (!menu) return "error no-menu";
+            const auto g = menu->geometry();
+            QStringList out{QString("%1,%2,%3,%4").arg(g.x()).arg(g.y()).arg(g.width()).arg(g.height())};
+            for (auto* action : menu->actions()) {
+                const auto r = menu->actionGeometry(action);
+                QString flags; if (action->isEnabled()) flags += 'e'; if (action->isSeparator()) flags += 's';
+                if (action->menu()) flags += 'm'; if (!action->icon().isNull()) flags += 'i';
+                out << action->objectName() + "|" + action->text() + "|" + action->shortcut().toString(QKeySequence::NativeText) + "|" + flags
+                       + QString("|%1,%2,%3,%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+            }
+            return "ok " + out.join(";");
+        }
         if (command == "widgets") {
             // Every visible widget's class, objectName and geometry in window
             // coordinates, so the GPUI port can take exact layout from Qt.
+            QWidget* root = &window;
+            if (words.size() > 1) for (auto* widget : QApplication::topLevelWidgets())
+                if (widget->isVisible() && widget->metaObject()->className() == words[1]) root = widget;
             QStringList out;
-            for (auto* widget : window.findChildren<QWidget*>()) if (widget->isVisible()) {
-                const auto origin = widget->mapTo(&window, QPoint(0, 0));
+            for (auto* widget : root->findChildren<QWidget*>()) if (widget->isVisible()) {
+                const auto origin = widget->mapTo(root, QPoint(0, 0));
                 QString extra;
                 if (auto* label = qobject_cast<QLabel*>(widget)) extra = "|" + label->text();
                 out << widget->metaObject()->className() + QString("|") + widget->objectName()

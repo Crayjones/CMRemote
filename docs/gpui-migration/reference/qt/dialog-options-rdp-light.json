@@ -1,0 +1,29 @@
+{
+ "scale": 2.0,
+ "grab": "OptionsDialog",
+ "windows": [
+  {
+   "x": 0,
+   "y": 0,
+   "w": 831.0,
+   "h": 738.0,
+   "layer": 0
+  }
+ ],
+ "masks": [],
+ "active": false,
+ "scenario": "dialog-options-rdp-light",
+ "theme": "light",
+ "size": [
+  1129,
+  603
+ ],
+ "steps": [
+  "action actionOptions",
+  "row categories 3"
+ ],
+ "platform": "macOS 27.0 arm64",
+ "app": "qt",
+ "description": "Settings dialog, Remote Desktop page",
+ "time": "2026-11-28T09:52:26"
+}

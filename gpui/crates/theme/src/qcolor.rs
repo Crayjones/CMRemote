@@ -19,8 +19,8 @@ struct Hsv {
 }
 
 fn to_hsv(c: Rgba) -> Hsv {
-    let [r8, g8, b8] = [c.r, c.g, c.b].map(|v| (v * 255.).round() as u32);
-    let [r, g, b] = [r8, g8, b8].map(|v| (v * 0x101) as f32 / MAX);
+    // 16-bit components, as QColor stores them (an 8-bit color is v × 0x101).
+    let [r, g, b] = [c.r, c.g, c.b].map(|v| (v * MAX).round() / MAX);
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
     let delta = max - min;
@@ -63,8 +63,10 @@ fn to_rgb(c: Hsv) -> Rgba {
             match i { 0 => (v, t, p), 2 => (p, v, t), _ => (t, p, v) }
         }
     };
-    let eight = |x: f32| div_257((x * MAX).round() as u32) as f32 / 255.;
-    Rgba { r: eight(r), g: eight(g), b: eight(b), a: c.alpha as f32 / 255. }
+    // Kept at 16-bit precision, so chained lighter()/darker() calls round as Qt's do;
+    // drawing rounds to 8 bits (qt_div_257) exactly as `x × 255` rounding does.
+    let sixteen = |x: f32| (x * MAX).round() / MAX;
+    Rgba { r: sixteen(r), g: sixteen(g), b: sixteen(b), a: c.alpha as f32 / 255. }
 }
 
 /// QColor::lighter(factor).
@@ -109,6 +111,61 @@ pub fn fusion_button(button: Rgba) -> Rgba {
     let saturation = (div_257(hsv.saturation as u32) as f64 * 0.75) as i64 * 0x101;
     let value = div_257(hsv.value as u32) as i64 * 0x101;
     to_rgb(Hsv { hue, saturation, value, alpha: hsv.alpha })
+}
+
+/// QColor::hue(), saturation() and value() (HSV, 8-bit; hue −1 when achromatic).
+pub fn hsv(color: Rgba) -> (i32, u8, u8) {
+    let c = to_hsv(color);
+    let hue = if c.hue == u16::MAX as u32 { -1 } else { (c.hue / 100) as i32 };
+    (hue, div_257(c.saturation as u32), div_257(c.value as u32))
+}
+
+/// QColor::fromHsl(h, s, l) converted to RGB (qcolor.cpp `toRgb`, float math on 16-bit components).
+pub fn from_hsl(hue: i32, saturation: u8, lightness: u8) -> Rgba {
+    let to8 = |v: f32| -> f32 {
+        let mut x = (v * MAX).round() as u32;
+        if x == 1 {
+            x = 0;
+        }
+        div_257(x) as f32 / 255.
+    };
+    let l16 = lightness as u32 * 0x101;
+    if saturation == 0 || hue < 0 {
+        let v = div_257(l16) as f32 / 255.;
+        return Rgba { r: v, g: v, b: v, a: 1. };
+    }
+    if lightness == 0 {
+        return Rgba { r: 0., g: 0., b: 0., a: 1. };
+    }
+    let h16 = (hue % 360) as u32 * 100;
+    let h = if h16 == 36000 { 0. } else { h16 as f32 / 36000. };
+    let s = (saturation as u32 * 0x101) as f32 / MAX;
+    let l = l16 as f32 / MAX;
+    let temp2 = if l < 0.5 { l * (1. + s) } else { l + s - l * s };
+    let temp1 = 2. * l - temp2;
+    let mut out = [0_f32; 3];
+    for (i, t) in [h + 1. / 3., h, h - 1. / 3.].into_iter().enumerate() {
+        let t = if t < 0. { t + 1. } else if t > 1. { t - 1. } else { t };
+        out[i] = if t * 6. < 1. {
+            temp1 + (temp2 - temp1) * t * 6.
+        } else if t * 2. < 1. {
+            temp2
+        } else if t * 3. < 2. {
+            temp1 + (temp2 - temp1) * (2. / 3. - t) * 6.
+        } else {
+            temp1
+        };
+    }
+    Rgba { r: to8(out[0]), g: to8(out[1]), b: to8(out[2]), a: 1. }
+}
+
+/// Fusion's mergedColors(a, b, factor): integer per-channel mix, `factor` percent of `a`.
+pub fn merged(a: Rgba, b: Rgba, factor: u32) -> Rgba {
+    let mix = |x: f32, y: f32| {
+        let (x, y) = ((x * 255.).round() as u32, (y * 255.).round() as u32);
+        ((x * factor) / 100 + (y * (100 - factor)) / 100) as f32 / 255.
+    };
+    Rgba { r: mix(a.r, b.r), g: mix(a.g, b.g), b: mix(a.b, b.b), a: a.a }
 }
 
 /// QColor with a replaced alpha (0–255).

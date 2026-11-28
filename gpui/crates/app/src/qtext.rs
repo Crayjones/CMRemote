@@ -340,6 +340,18 @@ pub fn wrap(fonts: &mut Fonts, text: &str, weight: Weight, size: f32, width: f32
 /// A word-wrapped block (QLabel wordWrap / centered placeholder), lines 16 px apart
 /// (QFontMetricsF height 15.30, rounded line spacing as QTextLayout places lines).
 pub fn paragraph(content: impl Into<SharedString>, color: impl Into<Hsla>, weight: Weight, align: Align) -> Canvas<()> {
+    paragraph_at(content, color, weight, align, 0.)
+}
+
+/// A word-wrapped QLabel (QLabel::paintEvent → drawItemText with TextWordWrap):
+/// the same lines, one device pixel (half a logical pixel at 2×) lower than a
+/// QTextDocument paragraph, as measured against Qt on every wrapped label of the
+/// Settings dialog.
+pub fn label_paragraph(content: impl Into<SharedString>, color: impl Into<Hsla>, weight: Weight, align: Align) -> Canvas<()> {
+    paragraph_at(content, color, weight, align, 0.5)
+}
+
+fn paragraph_at(content: impl Into<SharedString>, color: impl Into<Hsla>, weight: Weight, align: Align, dy: f32) -> Canvas<()> {
     let content: SharedString = content.into();
     let color: Hsla = color.into();
     canvas(
@@ -352,7 +364,7 @@ pub fn paragraph(content: impl Into<SharedString>, color: impl Into<Hsla>, weigh
             let shaped: Vec<_> = lines.iter().map(|l| fonts.shape(l, weight, size)).collect();
             for (index, line) in shaped.iter().enumerate() {
                 let x = f32::from(bounds.origin.x) + if align == Align::Center { (width - line.width) / 2. } else { 0. };
-                let y = f32::from(bounds.origin.y) + index as f32 * LINE_SPACING + ASCENT;
+                let y = f32::from(bounds.origin.y) + index as f32 * LINE_SPACING + ASCENT + dy;
                 paint_line(window, line, point(px(x), px(y)), weight, size, color);
             }
         },
@@ -391,3 +403,4 @@ mod tests {
         }
     }
 }
+

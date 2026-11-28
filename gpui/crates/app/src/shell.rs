@@ -40,6 +40,19 @@ pub struct Shell {
     pub focused: Pane,
     pub quick_connect: bool,
     pub notices: Vec<crate::notifications::Notice>,
+    /// The open context menu, if any.
+    pub menu: Option<crate::menu::Menu>,
+    /// RM_WITH_RDP: whether this build can open RDP sessions (the parity
+    /// reference driver is built without it).
+    pub rdp: bool,
+    /// The application data directory and the preferences read from it.
+    pub data: PathBuf,
+    pub preferences: crate::Preferences,
+    /// Parity runs keep every window hidden and unfocused.
+    pub parity: bool,
+    /// A window-modal dialog (the Settings sheet) is open: the window ignores input.
+    pub modal: bool,
+    options_events: Option<Subscription>,
 }
 
 /// One visible tree row.
@@ -110,7 +123,7 @@ fn cell(text: impl Into<SharedString>, color: Rgba, weight: Weight) -> Div {
 }
 
 impl Shell {
-    pub fn new(data: &PathBuf, preferences: &crate::Preferences) -> Self {
+    pub fn new(data: &PathBuf, preferences: &crate::Preferences, parity: bool) -> Self {
         let path = data.join("confCons.xml");
         let mut notices = Vec::new();
         let document = match Document::open(&path) {
@@ -138,6 +151,13 @@ impl Shell {
             focused: Pane::Connections,
             quick_connect: preferences.quick_connect,
             notices,
+            menu: None,
+            rdp: true,
+            data: data.clone(),
+            preferences: preferences.clone(),
+            parity,
+            modal: false,
+            options_events: None,
         }
     }
 
@@ -225,6 +245,78 @@ impl Shell {
         }
     }
 
+    /// The window point Qt pops a tree item's menu at in the parity driver:
+    /// QTreeView::visualItemRect(item).center() (the item's rect starts after its
+    /// indentation and spans the 226 px column; QRect::center() is integer).
+    pub fn tree_item_center(&self, selection: &Selection) -> Option<(f32, f32)> {
+        let (index, row) = self.rows().into_iter().enumerate().find(|(_, row)| &row.selection == selection)?;
+        let indent = m::TREE_INDENT * (row.depth + 1) as f32;
+        let x = 1. + indent + ((m::LEFT_COLUMN - indent - 1.) / 2.).floor();
+        let y = m::TITLE_ROW + 1. + m::DOCK_TITLE + TOOLBAR_H + index as f32 * m::TREE_ROW + ((m::TREE_ROW - 1.) / 2.).floor();
+        Some((x, y))
+    }
+
+    /// MainWindow::treeMenu for the selected item, popped up at (x, y).
+    pub fn open_tree_menu(&mut self, x: f32, y: f32, cx: &mut App) {
+        let Some(doc) = &self.document else { return };
+        let id = match &self.selection {
+            Selection::Root => None,
+            Selection::Profile(id) => Some(id.as_str()),
+        };
+        let items = crate::menu::tree_menu(&crate::menu::TreeTarget { doc, id, rdp: self.rdp, active: false });
+        let Some(fonts) = qtext::fonts(cx) else { return };
+        self.menu = Some(crate::menu::Menu::new(x, y, items, fonts));
+    }
+
+    /// MainWindow::showOptions → openSettings: the Settings dialog as a sheet of `main`.
+    pub fn show_options(&mut self, main: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let values = crate::options::Values::from(&self.preferences);
+        let Some(dialog) = crate::options::open(main, values, self.parity, cx) else { return };
+        self.modal = true;
+        self.options_events = Some(cx.subscribe(&dialog, |this, dialog, event, cx| {
+            use crate::options::Event;
+            match event {
+                Event::Save { values, close } => {
+                    let result = this.preferences.save(&this.data, values);
+                    if let Ok(saved) = &result {
+                        this.apply_preferences(saved.clone(), cx);
+                    }
+                    let ok = result.is_ok();
+                    dialog.update(cx, |dialog, cx| {
+                        dialog.saved(result.map(|p| crate::options::Values::from(&p)));
+                        cx.notify();
+                    });
+                    if ok && *close {
+                        this.close_options(cx);
+                    }
+                }
+                Event::PreviewTheme(theme) => apply_theme(theme, cx),
+                Event::Rejected { theme } => {
+                    apply_theme(theme, cx);
+                    this.close_options(cx);
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    pub fn close_options(&mut self, cx: &mut Context<Self>) {
+        crate::options::close(cx);
+        self.modal = false;
+        self.options_events = None;
+        cx.notify();
+    }
+
+    /// MainWindow::applyPreferences.
+    fn apply_preferences(&mut self, preferences: crate::Preferences, cx: &mut Context<Self>) {
+        self.categorized = preferences.categorized;
+        self.help_visible = preferences.property_help;
+        self.quick_connect = preferences.quick_connect;
+        apply_theme(&preferences.theme, cx);
+        self.preferences = preferences;
+        cx.notify();
+    }
+
     fn category_expanded(&self, category: &str) -> bool {
         self.group_expanded.get(category).copied().unwrap_or(true)
     }
@@ -294,7 +386,73 @@ impl Render for Shell {
         if self.notifications_open {
             root = root.child(crate::notifications::pane(self, &ctx, &layout_bottom(&layout), cx));
         }
+        if let Some(menu) = &self.menu {
+            let mut menu = menu.clone();
+            menu.clamp(layout.width, f32::from(size.height));
+            let entity = cx.entity();
+            let hover = {
+                let entity = entity.clone();
+                move |index: Option<usize>, cx: &mut App| {
+                    entity.update(cx, |this, cx| {
+                        if let Some(menu) = &mut this.menu {
+                            if menu.hovered != index {
+                                menu.hovered = index;
+                                cx.notify();
+                            }
+                        }
+                    })
+                }
+            };
+            // Commands are not wired yet (milestone 4b ports the menu itself); picking closes it.
+            let pick = {
+                let entity = entity.clone();
+                move |_: usize, cx: &mut App| entity.update(cx, |this, cx| {
+                    this.menu = None;
+                    cx.notify();
+                })
+            };
+            // A click outside closes the popup, as QMenu does.
+            let dismiss = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.menu = None;
+                cx.notify();
+            };
+            root = root
+                .child(
+                    div()
+                        .id("menu-dismiss")
+                        .absolute()
+                        .size_full()
+                        .on_mouse_down(MouseButton::Left, cx.listener(dismiss))
+                        .on_mouse_down(MouseButton::Right, cx.listener(dismiss)),
+                )
+                .child(crate::menu::render(&menu, &ctx, hover, pick, cx));
+        }
+        if self.modal {
+            // A window-modal sheet is open: the window takes no input.
+            root = root.child(
+                div()
+                    .id("modal-block")
+                    .absolute()
+                    .size_full()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .on_scroll(|_, _, cx| cx.stop_propagation()),
+            );
+        }
         root
+    }
+}
+
+/// applyTheme: the light or dark palette ("system" follows the appearance), on every window.
+pub fn apply_theme(theme: &str, cx: &mut App) {
+    let dark = match theme {
+        "dark" => true,
+        "light" => false,
+        _ => matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
+    };
+    if cx.global::<CmTheme>().dark != dark {
+        CmTheme::install(dark, cx);
+        cx.refresh_windows();
     }
 }
 
@@ -520,6 +678,17 @@ impl Shell {
                     if !on_branch || !toggles {
                         this.select(selection.clone());
                     }
+                    cx.notify();
+                }),
+            );
+            let selection = row.selection.clone();
+            line = line.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    // MainWindow::eventFilter (ContextMenu): select the item, then pop its menu at the pointer.
+                    this.focused = Pane::Connections;
+                    this.select(selection.clone());
+                    this.open_tree_menu(f32::from(event.position.x), f32::from(event.position.y), cx);
                     cx.notify();
                 }),
             );

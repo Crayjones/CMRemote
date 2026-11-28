@@ -12,7 +12,7 @@ input is sent. Scenarios that need focus or a real pointer are marked
   .dev/parity-venv/bin/python tools/parity/capture.py qt   [--only NAME] [--foreground]
   .dev/parity-venv/bin/python tools/parity/capture.py gpui [--only NAME]
 
-GPUI main-window captures come from the app itself (`capture PATH`: GPUI's Metal
+GPUI main-window and popup captures come from the app itself (`capture PATH`: GPUI's Metal
 renderer drawing the window offscreen), because GPUI stops drawing occluded
 windows. That image has no native chrome (traffic lights, corner rounding);
 compare.py masks those regions in both apps (see CHROME_MASKS there).
@@ -215,7 +215,17 @@ def main():
                 control.send(step)
             time.sleep(scenario.get('settle', 0.6))
             mode = scenario.get('capture', 'popups' if scenario.get('popups') else 'main')
-            if args.app == 'gpui' and mode == 'main':
+            if mode == 'grab':
+                # The window's own pixels from the app (QWidget::grab / GPUI's offscreen
+                # render): ScreenCaptureKit returns macOS sheets scaled and composited
+                # with their parent, so dialogs are compared this way.
+                path = out / f'{name}.png'
+                control.send(f'grab {scenario["grab"]} {path}')
+                from PIL import Image
+                image = Image.open(path)
+                meta = {'scale': 2.0, 'grab': scenario['grab'], 'windows': [{'x': 0, 'y': 0, 'w': image.width / 2, 'h': image.height / 2, 'layer': 0}]}
+            # GPUI draws popups (menus) inside its window, so its window alone is the composite.
+            elif args.app == 'gpui' and mode in ('main', 'popups'):
                 meta = capture_offscreen(control, session['pid'], out / f'{name}.png')
             else:
                 meta = capture_windows(session['pid'], out / f'{name}.png', mode)

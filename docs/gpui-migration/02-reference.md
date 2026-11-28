@@ -65,6 +65,14 @@ scenarios (exact 100.00 %, SSIM 1.0000) once masks apply. Any difference against
 | menu-tree-connection | connection context menu (composited at screen position) | light, dark | 1129 × 603 |
 | menu-tree-root | file-root context menu | light | 1129 × 603 |
 | dialog-options | Settings dialog, Appearance page | light, dark | 831 × 738 |
+| dialog-options-panels / -rdp / -updates | Settings dialog, Tabs & Panels, Remote Desktop and Updates pages | light | 831 × 738 |
+
+**Dialogs are captured with `grab`.** Qt opens Settings window-modal, and macOS shows it as a sheet.
+On macOS 27, ScreenCaptureKit returns a sheet window scaled to about 73 % and composited with its
+parent, so the first `dialog-options` references could not be compared pixel for pixel. Dialog
+scenarios now use `"capture": "grab"`: the driver saves `QWidget::grab()` of the dialog (its own
+pixels at 2×, without window chrome), and the GPUI app renders its dialog window offscreen the same
+way. The `dialog-options-*` references were re-captured with this method in milestone 4b.
 
 Platform for all: macOS 27.0, Apple silicon, built-in Retina display at 2× backing scale.
 

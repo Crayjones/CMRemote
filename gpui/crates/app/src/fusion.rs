@@ -14,36 +14,167 @@ pub fn outline(palette: &Palette) -> Rgba {
     qcolor::darker(palette.window, 140)
 }
 
+/// QFusionStylePrivate::highlightedOutline: highlight.darker(125); when its value
+/// exceeds 160, setHsl(hue(), saturation(), 160) with the HSV hue and saturation.
+pub fn highlighted_outline(palette: &Palette) -> Rgba {
+    let outline = qcolor::darker(palette.highlight, 125);
+    let (hue, saturation, value) = qcolor::hsv(outline);
+    if value > 160 {
+        return qcolor::from_hsl(hue, saturation, 160);
+    }
+    outline
+}
+
 /// PE_PanelButtonCommand for an enabled, not hovered button (`down`: sunken or checked).
 /// Painted as Qt does: a 2 px rounded rect stroked at half-pixel offsets, so the
 /// outline is the outer 1 px band and the contrast line the next one in.
 pub fn panel_button(palette: &Palette, width: f32, height: f32, down: bool) -> Div {
-    let button = qcolor::fusion_button(palette.button);
-    let fill: Background = if down {
-        qcolor::darker(button, 110).into()
+    panel(qcolor::fusion_button(palette.button), outline(palette), width, height, down)
+}
+
+/// A QPushButton's PE_PanelButtonCommand. The default button (QDialogButtonBox's
+/// OK) mixes buttonColor with highlightedOutline.lighter(130) (mergedColors, 90)
+/// and takes highlightedOutline as its outline; a disabled one lightens the outline (115).
+pub fn push_button_panel(palette: &Palette, width: f32, height: f32, default: bool, enabled: bool) -> Div {
+    let default = default && enabled;
+    let mut button = qcolor::fusion_button(palette.button);
+    let mut line = outline(palette);
+    if default {
+        button = qcolor::merged(button, qcolor::lighter(highlighted_outline(palette), 130), 90);
+        line = highlighted_outline(palette);
+    }
+    if !enabled {
+        line = qcolor::lighter(line, 115);
+    }
+    panel(button, line, width, height, false)
+}
+
+fn panel(button: Rgba, line: Rgba, width: f32, height: f32, down: bool) -> Div {
+    let mut panel = div().absolute().w(px(width)).h(px(height)).rounded(px(2.5));
+    if down {
+        panel = panel.bg(qcolor::darker(button, 110));
     } else {
+        // qt_fusion_gradient on buttonColor.darker(104), sampled as Qt's raster engine
+        // does: at each device row's center, in the painter's translate(0.5, −0.5)
+        // space, over QRect top → bottom (height − 1), rounded to 8 bits.
         let base = qcolor::darker(button, 104);
-        linear_gradient(180., linear_color_stop(qcolor::lighter(base, 124), 0.), linear_color_stop(qcolor::lighter(base, 102), 1.))
-    };
-    div()
+        panel = panel.child(gradient_rows(qcolor::lighter(base, 124), qcolor::lighter(base, 102), width, height));
+    }
+    panel.child(
+        div()
+            .absolute()
+            .size_full()
+            .rounded(px(2.5))
+            .border_1()
+            .border_color(line)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+                    .w(px(width - 2.))
+                    .h(px(height - 2.))
+                    .rounded(px(1.5))
+                    .border_1()
+                    .border_color(inner_contrast_line()),
+            ),
+    )
+}
+
+/// One solid strip per device row (2× here) with Qt's vertical gradient color.
+fn gradient_rows(top: Rgba, bottom: Rgba, width: f32, height: f32) -> impl IntoElement {
+    canvas(|_, _, _| (), move |bounds, _, window, _| {
+        let scale = window.scale_factor();
+        let rows = (height * scale).round() as i32;
+        let channel = |a: f32, b: f32, t: f32| ((a + (b - a) * t) * 255.).round() / 255.;
+        // Only inside the 1 px outline: the outline and its antialiased corners cover the rest.
+        let inset = scale.round() as i32;
+        for j in inset..rows - inset {
+            let y = (j as f32 + 0.5) / scale + 0.5;
+            let t = (y / (height - 1.)).clamp(0., 1.);
+            let color = Rgba { r: channel(top.r, bottom.r, t), g: channel(top.g, bottom.g, t), b: channel(top.b, bottom.b, t), a: 1. };
+            let origin = point(bounds.origin.x + px(1.), bounds.origin.y + px(j as f32 / scale));
+            window.paint_quad(fill(Bounds { origin, size: size(px(width - 2.), px(1. / scale)) }, color));
+        }
+    })
+    .absolute()
+    .size_full()
+}
+
+/// PE_Frame (a QAbstractScrollArea's StyledPanel): one antialiased 1 px line of
+/// outline.lighter(108) on the rect's outer pixels.
+pub fn frame_color(palette: &Palette) -> Rgba {
+    qcolor::lighter(outline(palette), 108)
+}
+
+/// PE_IndicatorCheckBox (14 × 14): the base color with a darker(115) top
+/// gradient (to 15 %), an outline.lighter(110) frame (lighter(240) in a dark color
+/// scheme), and when checked Fusion's checkmark path in text.darker(120).
+pub fn check_box(palette: &Palette, dark_scheme: bool, checked: bool, enabled: bool) -> Div {
+    let side = 14.;
+    let base = palette.base;
+    let line = if dark_scheme { qcolor::lighter(outline(palette), 240) } else { qcolor::lighter(outline(palette), 110) };
+    // QLinearGradient(rect.topLeft(), rect.bottomLeft()) on the (0, 0, 13, 13) rect in the
+    // painter's translate(0.5, 0.5): darker(115) at 0, the base color from 15 % on,
+    // sampled at each device row's center.
+    let top = qcolor::darker(base, 115);
+    let fill = canvas(|_, _, _| (), move |bounds, _, window, _| {
+        let scale = window.scale_factor();
+        let mix = |a: f32, b: f32, t: f32| ((a + (b - a) * t) * 255.).round() / 255.;
+        for j in (scale.round() as i32)..((side - 1.) * scale).round() as i32 {
+            let t = (((j as f32 + 0.5) / scale - 0.5) / 13. / 0.15).clamp(0., 1.);
+            let color = Rgba { r: mix(top.r, base.r, t), g: mix(top.g, base.g, t), b: mix(top.b, base.b, t), a: 1. };
+            let origin = point(bounds.origin.x + px(1.), bounds.origin.y + px(j as f32 / scale));
+            window.paint_quad(gpui_kit::fill(Bounds { origin, size: size(px(side - 2.), px(1. / scale)) }, color));
+        }
+    })
+    .absolute()
+    .size_full();
+    let mark = if enabled { qcolor::darker(palette.text, 120) } else { qcolor::darker(palette.disabled_text, 120) };
+    // The 1 px antialiased drawRect: full lines on the edges, and each outermost
+    // corner device pixel half covered (QPainter strokes the rect without a join there).
+    let d = 0.5; // one device pixel at 2×
+    let half = qcolor::alpha(line, 128);
+    let mut indicator = div()
         .absolute()
-        .w(px(width))
-        .h(px(height))
-        .rounded(px(2.5))
-        .bg(fill)
-        .border_1()
-        .border_color(outline(palette))
-        .child(
-            div()
-                .absolute()
-                .left(px(0.))
-                .top(px(0.))
-                .w(px(width - 2.))
-                .h(px(height - 2.))
-                .rounded(px(1.5))
-                .border_1()
-                .border_color(inner_contrast_line()),
-        )
+        .w(px(side))
+        .h(px(side))
+        .child(fill)
+        .child(div().absolute().left(px(d)).top(px(0.)).w(px(side - 2. * d)).h(px(1.)).bg(line))
+        .child(div().absolute().left(px(d)).top(px(side - 1.)).w(px(side - 2. * d)).h(px(1.)).bg(line))
+        .child(div().absolute().left(px(0.)).top(px(d)).w(px(1.)).h(px(side - 2. * d)).bg(line))
+        .child(div().absolute().left(px(side - 1.)).top(px(d)).w(px(1.)).h(px(side - 2. * d)).bg(line));
+    for (x, y) in [(0., 0.), (side - d, 0.), (0., side - d), (side - d, side - d)] {
+        indicator = indicator.child(div().absolute().left(px(x)).top(px(y)).w(px(d)).h(px(d)).bg(half));
+    }
+    if checked {
+        indicator = indicator.child(
+            canvas(|_, _, _| (), move |bounds, _, window, _| {
+                // rect = (0, 0, 13, 13) after translate(0.5, 0.5); the mark adds translate(-0.8, 0.5).
+                let h = 13_f32;
+                let padding = 1. + h * 0.13;
+                let pen = 1.5_f32.max(0.13 * h).min(0.20 * h);
+                let ox = f32::from(bounds.origin.x) + 0.5 - 0.8;
+                let oy = f32::from(bounds.origin.y) + 0.5 + 0.5;
+                let p = |x: f32, y: f32| point(px(ox + x), px(oy + y));
+                let mut builder = PathBuilder::stroke(px(pen)).with_style(PathStyle::Stroke(StrokeOptions {
+                    line_width: pen,
+                    line_cap: LineCap::Square,
+                    line_join: LineJoin::Bevel,
+                    ..Default::default()
+                }));
+                builder.move_to(p(padding + h * 0.11, h * 0.47));
+                builder.line_to(p(h * 0.5, h - padding));
+                builder.line_to(p(h - padding, padding));
+                if let Ok(path) = builder.build() {
+                    window.paint_path(path, mark);
+                }
+            })
+            .absolute()
+            .size_full(),
+        );
+    }
+    indicator
 }
 
 #[derive(Clone, Copy, PartialEq)]

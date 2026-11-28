@@ -2,7 +2,9 @@ mod config;
 mod document;
 mod fusion;
 mod icons;
+mod menu;
 mod notifications;
+mod options;
 mod parity;
 mod prototype;
 mod qtext;
@@ -12,27 +14,83 @@ use cmremote_theme::{metrics, CmTheme};
 use gpui_kit::*;
 use std::path::PathBuf;
 
-/// The subset of preferences.json (ApplicationPreferences) the shell reads.
+/// preferences.json (ApplicationPreferences): PreferenceValues and their defaults.
+#[derive(Clone)]
 pub struct Preferences {
     pub categorized: bool,
     pub property_help: bool,
     pub quick_connect: bool,
+    pub lock_toolbars: bool,
+    pub openh264: bool,
+    pub command_as_control: bool,
+    pub auto_update: bool,
     pub theme: String,
+    /// ConnectionDefaults::effective()["clipboard"] (the baseline shares the clipboard).
+    pub clipboard: bool,
+    /// ConnectionDefaults::json(), kept as stored.
+    pub connection_defaults: serde_json::Value,
 }
 
 impl Preferences {
-    fn load(data: &std::path::Path) -> Self {
+    pub fn load(data: &std::path::Path) -> Self {
         let json: serde_json::Value = std::fs::read_to_string(data.join("preferences.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
         let flag = |key: &str, default: bool| json.get(key).and_then(|v| v.as_bool()).unwrap_or(default);
+        let connection_defaults = json.get("connection_defaults").cloned().unwrap_or_else(|| serde_json::json!({"inheritance": {}, "values": {}}));
+        let clipboard = connection_defaults.pointer("/values/clipboard").and_then(|v| v.as_bool()).unwrap_or(true);
         Self {
             categorized: flag("categorized", true),
             property_help: flag("property_help", true),
             quick_connect: flag("quick_connect", true),
-            theme: json.get("theme").and_then(|v| v.as_str()).unwrap_or("system").to_string(),
+            lock_toolbars: flag("lock_toolbars", false),
+            openh264: flag("openh264", true),
+            command_as_control: flag("command_as_control", false),
+            auto_update: flag("auto_update", true),
+            theme: json.get("theme").and_then(|v| v.as_str()).unwrap_or("light").to_string(),
+            clipboard,
+            connection_defaults,
         }
+    }
+
+    /// ApplicationPreferences::access(write): the compact JSON QJsonDocument writes
+    /// (keys sorted), replaced only when it differs. The Qt store writes atomically.
+    pub fn save(&self, data: &std::path::Path, values: &options::Values) -> Result<Preferences, String> {
+        if !["system", "light", "dark"].contains(&values.theme.as_str()) {
+            return Err("The theme is invalid. The file was not changed.".into());
+        }
+        let mut next = self.clone();
+        next.categorized = values.categorized;
+        next.property_help = values.property_help;
+        next.quick_connect = values.quick_connect;
+        next.lock_toolbars = values.lock_toolbars;
+        next.openh264 = values.openh264;
+        next.command_as_control = values.command_as_control;
+        next.auto_update = values.auto_update;
+        next.theme = values.theme.clone();
+        // Stored with the connection defaults; connections that never set Clipboard follow it.
+        if values.clipboard != self.clipboard {
+            if let Some(map) = next.connection_defaults.get_mut("values").and_then(|v| v.as_object_mut()) {
+                map.insert("clipboard".into(), serde_json::Value::Bool(values.clipboard));
+            }
+            next.clipboard = values.clipboard;
+        }
+        let encoded = serde_json::to_string(&serde_json::json!({
+            "version": 1, "categorized": next.categorized, "property_help": next.property_help,
+            "quick_connect": next.quick_connect, "lock_toolbars": next.lock_toolbars,
+            "connection_defaults": next.connection_defaults, "openh264": next.openh264,
+            "command_as_control": next.command_as_control, "auto_update": next.auto_update, "theme": next.theme,
+        }))
+        .map_err(|e| e.to_string())?;
+        let path = data.join("preferences.json");
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(encoded.as_str()) {
+            let temporary = data.join(".preferences.json.tmp");
+            std::fs::write(&temporary, &encoded)
+                .and_then(|_| std::fs::rename(&temporary, &path))
+                .map_err(|e| format!("Cannot save application preferences: {e}"))?;
+        }
+        Ok(next)
     }
 }
 
@@ -82,9 +140,11 @@ fn main() {
             ..Default::default()
         };
         let data = data.clone();
-        let (handle, shell) = gpui_kit::open_window(options, cx, move |_, cx| cx.new(|_| shell::Shell::new(&data, &preferences)))
+        let (handle, shell) = gpui_kit::open_window(options, cx, move |_, cx| cx.new(|_| shell::Shell::new(&data, &preferences, parity)))
             .expect("failed to open window");
         if let Some(control) = control.clone() {
+            // The reference driver is built without RM_WITH_RDP (connectableProfiles skips RDP).
+            shell.update(cx, |shell, _| shell.rdp = false);
             parity::serve(control, handle, shell, cx);
         }
     });
