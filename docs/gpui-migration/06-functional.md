@@ -110,14 +110,16 @@ Status values:
 | Mouse buttons and position mapping through letterboxing | Verified | `rdp` (the click lands at the exact desktop pixel) |
 | Vertical wheel | Ported | |
 | Modifier tracking, ⌘ as Ctrl preference | Partial | Modifiers are sent. The `command_as_control` mapping is not applied yet. |
-| Fit to window, letterboxing | Verified | Screenshot. Bars are `#191919`. |
-| Dynamic resize (DISP) to the panel size | Missing | The desktop opens at RdpWorker's default 1024×768 and is scaled to fit. Qt sends DISP updates when the panel resizes. |
-| Fixed resolutions, color depth, SmartSize | Partial | 32-bit color only. The profile's resolution and color depth are not mapped yet. |
-| Security policies, gateway, console session | Missing | Core supports them, but the profile → `Target` mapping is minimal (host, port, user, domain, password). |
-| H.264 / GFX (OpenH264) | Missing | The OpenH264 download preference is stored but not used. |
-| Server cursors | Missing | The system arrow is shown. |
+| Fit to window, letterboxing | Verified | Screenshot. Bars are black, as DesktopView draws them after the first frame. |
+| Initial desktop size (`RdpOptions::initialSize`) | Verified | `rdp`: a "fit" profile opens at the session panel's desktop area, 897×530 in a 1129×603 window, as the Qt app does (measured with both drivers). Fixed resolutions use their size; SmartSize and Fullscreen the screen's. |
+| Dynamic resize (DISP, RdpDesktopFit) | Ported | `rdp_shim.c` sends DISP monitor layouts; `RemoteDesktopView` debounces panel size changes (200 ms, then up to six 1 s retries until a frame confirms). The xrdp fixture ignores DISP in both apps, so the size after a window resize stays 897×530 in each. |
+| Profile settings (color depth, console session, bitmap cache, wallpaper, themes, font smoothing) | Ported | `applyProfileSettings`, mapped from the profile's effective values with `sessionTarget`'s defaults. |
+| Security protocol, server authentication, CredSSP, load balancing, gateway | Ported | `applyRdpSecurity` and `rdpSecurityConflict` (conflicts fail before connecting with Qt's texts). Certificates FreeRDP can't verify are accepted for the session unless Server Authentication is "required", as `rdpCertificateDecision` does. Gateway credential prompts (separate gateway credentials) are not ported; FreeRDP's request is refused as a canceled prompt is. |
+| Failure texts | Ported | `rdpFailureText` with the FreeRDP error name and hint; the disconnect texts are RdpWorker's. |
+| H.264 / GFX | Ported | RdpGraphicsPolicy::Gfx (Qt's default): the GFX pipeline with RemoteFX, H.264 when FreeRDP can load OpenH264, publishing once per frame as `RdpGfxPipeline` does. The OpenH264 download preference (OpenH264Codec) is not ported. |
+| Server cursors | Missing | Pointers are decoded (RdpCursor) and reported; showing them needs the platform cursor hook (L5). |
 | Clipboard text and files | Missing | |
-| Drive and sound redirection | Missing | |
+| Shared folder, sound redirection | Ported | `applyRdpSharedFolder` (one folder as a drive) and `applyRdpAudio`. |
 | Unicode key fallback, ISO key swap | Missing | |
 | Pointer capture | Missing | |
 

@@ -25,18 +25,51 @@ mod ffi {
         pub resizable: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
         pub cursor: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int, *const u8)>,
     }
+    /// `cmr_rdp_config` (remote_shim.h).
+    #[repr(C)]
+    pub struct RdpConfig {
+        pub host: *const c_char,
+        pub port: c_int,
+        pub username: *const c_char,
+        pub domain: *const c_char,
+        pub password: *const c_char,
+        pub width: c_int,
+        pub height: c_int,
+        pub config_dir: *const c_char,
+        pub color_depth: c_int,
+        pub console_session: c_int,
+        pub cache_bitmaps: c_int,
+        pub wallpaper: c_int,
+        pub themes: c_int,
+        pub font_smoothing: c_int,
+        pub dynamic_resize: c_int,
+        pub security_protocol: *const c_char,
+        pub server_auth: *const c_char,
+        pub use_credssp: c_int,
+        pub idle_minutes: c_int,
+        pub load_balance_info: *const c_char,
+        pub gateway_usage: *const c_char,
+        pub gateway_host: *const c_char,
+        pub gateway_port: c_int,
+        pub gateway_username: *const c_char,
+        pub gateway_domain: *const c_char,
+        pub gateway_credentials: *const c_char,
+        pub sound: *const c_char,
+        pub shared_folder: *const c_char,
+        pub gfx: c_int,
+    }
     #[repr(C)]
     pub struct Rdp(c_void);
     #[repr(C)]
     pub struct Vnc(c_void);
     extern "C" {
-        pub fn cmr_rdp_new(host: *const c_char, port: c_int, user: *const c_char, domain: *const c_char,
-                           password: *const c_char, width: c_int, height: c_int, config_dir: *const c_char,
-                           sink: Sink) -> *mut Rdp;
+        pub fn cmr_rdp_new(config: *const RdpConfig, sink: Sink) -> *mut Rdp;
         pub fn cmr_rdp_run(s: *mut Rdp) -> c_int;
         pub fn cmr_rdp_stop(s: *mut Rdp);
-        pub fn cmr_rdp_mouse(s: *mut Rdp, flags: u16, x: u16, y: u16);
-        pub fn cmr_rdp_key(s: *mut Rdp, down: c_int, scancode: u16);
+        pub fn cmr_rdp_mouse(s: *mut Rdp, flags: u16, x: u16, y: u16) -> c_int;
+        pub fn cmr_rdp_key(s: *mut Rdp, down: c_int, scancode: u16, repeat: c_int) -> c_int;
+        pub fn cmr_rdp_unicode(s: *mut Rdp, code_unit: u16) -> c_int;
+        pub fn cmr_rdp_resize(s: *mut Rdp, width: c_int, height: c_int) -> c_int;
         pub fn cmr_rdp_free(s: *mut Rdp);
         pub fn cmr_vnc_new(host: *const c_char, port: c_int, username: *const c_char, password: *const c_char, sink: Sink) -> *mut Vnc;
         pub fn cmr_vnc_run(s: *mut Vnc) -> c_int;
@@ -88,7 +121,17 @@ pub struct CredentialRequest {
     pub saved_password: bool,
 }
 
-/// A server cursor: BGRA pixels with alpha 0 or 255.
+/// The server's pointer (RdpCursor / VNC cursor shape).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteCursor {
+    /// The local default cursor (Pointer_SetDefault).
+    Default,
+    /// No cursor (Pointer_SetNull).
+    Hidden,
+    Bitmap(Cursor),
+}
+
+/// A server cursor: straight-alpha BGRA pixels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cursor {
     pub hot: (u32, u32),
@@ -107,8 +150,8 @@ pub enum SessionEvent {
     Clipboard(String),
     /// Whether the server accepts desktop resize requests.
     Resizable(bool),
-    /// The server cursor changed; None hides it.
-    Cursor(Option<Cursor>),
+    /// The server cursor changed.
+    Cursor(RemoteCursor),
 }
 
 /// Why [`Session::credentials`] did not deliver an answer (VncWorker::credentials's texts).
@@ -277,12 +320,18 @@ unsafe extern "C" fn resizable_callback(user: *mut c_void, resizable: c_int) {
 
 unsafe extern "C" fn cursor_callback(user: *mut c_void, x: c_int, y: c_int, w: c_int, h: c_int, bgra: *const u8) {
     let shared = unsafe { &*(user as *const Shared) };
-    let cursor = (w > 0 && h > 0 && !bgra.is_null()).then(|| Cursor {
-        hot: (x.max(0) as u32, y.max(0) as u32),
-        width: w as u32,
-        height: h as u32,
-        bgra: unsafe { std::slice::from_raw_parts(bgra, w as usize * h as usize * 4) }.to_vec(),
-    });
+    let cursor = if w < 0 {
+        RemoteCursor::Default
+    } else if w == 0 || h <= 0 || bgra.is_null() {
+        RemoteCursor::Hidden
+    } else {
+        RemoteCursor::Bitmap(Cursor {
+            hot: (x.max(0) as u32, y.max(0) as u32),
+            width: w as u32,
+            height: h as u32,
+            bgra: unsafe { std::slice::from_raw_parts(bgra, w as usize * h as usize * 4) }.to_vec(),
+        })
+    };
     (shared.on_event)(SessionEvent::Cursor(cursor));
 }
 
@@ -294,11 +343,97 @@ enum Handle {
 unsafe impl Send for Handle {}
 unsafe impl Sync for Handle {}
 
+/// A profile's RDP settings (app/RdpTarget.h `RdpOptions`, Rust model names), with
+/// Qt's defaults.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RdpOptions {
+    pub resolution: String,
+    pub automatic_resize: bool,
+    pub color_depth: u8,
+    pub console_session: bool,
+    pub cache_bitmaps: bool,
+    pub wallpaper: bool,
+    pub themes: bool,
+    pub font_smoothing: bool,
+    pub security_protocol: String,
+    pub server_auth: String,
+    pub use_credssp: bool,
+    pub idle_minutes: u16,
+    pub load_balance_info: String,
+    pub gateway_usage: String,
+    pub gateway_host: String,
+    pub gateway_port: u16,
+    pub gateway_username: String,
+    pub gateway_domain: String,
+    pub gateway_credentials: String,
+    pub sound: String,
+    pub clipboard: bool,
+    pub shared_folder: String,
+}
+
+impl Default for RdpOptions {
+    fn default() -> Self {
+        Self {
+            resolution: "1024x768".into(),
+            automatic_resize: true,
+            color_depth: 32,
+            console_session: false,
+            cache_bitmaps: false,
+            wallpaper: true,
+            themes: true,
+            font_smoothing: true,
+            security_protocol: "auto".into(),
+            server_auth: "warn".into(),
+            use_credssp: true,
+            idle_minutes: 0,
+            load_balance_info: String::new(),
+            gateway_usage: "never".into(),
+            gateway_host: String::new(),
+            gateway_port: 443,
+            gateway_username: String::new(),
+            gateway_domain: String::new(),
+            gateway_credentials: "same".into(),
+            sound: "local".into(),
+            clipboard: false,
+            shared_folder: String::new(),
+        }
+    }
+}
+
+impl RdpOptions {
+    pub fn gateway_enabled(&self) -> bool {
+        self.gateway_usage != "never"
+    }
+
+    /// mRemoteNG SmartSize scales a screen-sized desktop and never resizes the session.
+    pub fn dynamic_resize(&self) -> bool {
+        self.automatic_resize && self.resolution != "smart_size"
+    }
+
+    /// `RdpOptions::initialSize`: the panel for "fit", the screen for SmartSize and
+    /// Fullscreen (like mRemoteNG), else the fixed resolution.
+    pub fn initial_size(&self, panel: (u32, u32), screen: Option<(u32, u32)>) -> (u32, u32) {
+        match self.resolution.as_str() {
+            "fit" => (panel.0.clamp(200, 4096), panel.1.clamp(200, 4096)),
+            "smart_size" | "fullscreen" => {
+                let size = screen.filter(|s| s.0 > 0 && s.1 > 0).unwrap_or(panel);
+                (size.0.clamp(200, 8192), size.1.clamp(200, 8192))
+            }
+            fixed => fixed
+                .split_once('x')
+                .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                .unwrap_or((1024, 768)),
+        }
+    }
+}
+
 /// What to connect to. Passwords are wiped from the shim after use.
 pub enum Target {
-    /// `config_dir` holds FreeRDP's own state; Qt uses `<app data>/freerdp`.
-    Rdp { host: String, port: u16, username: String, domain: String, password: String, width: u32, height: u32,
-          config_dir: String },
+    /// `config_dir` holds FreeRDP's own state; Qt uses `<app data>/freerdp`. `width` ×
+    /// `height` is the initial desktop ([`RdpOptions::initial_size`]); `gfx` selects
+    /// RdpGraphicsPolicy::Gfx (Qt's default).
+    Rdp { host: String, port: u16, username: String, domain: String, password: String, options: RdpOptions,
+          width: u32, height: u32, config_dir: String, gfx: bool },
     /// An empty password asks through [`SessionState::CredentialsRequired`] when the server wants one.
     Vnc { host: String, port: u16, username: String, password: String },
 }
@@ -337,12 +472,51 @@ impl Session {
         };
         let text = |s: &str| CString::new(s).map_err(|_| "text contains NUL".to_string());
         let handle = match &target {
-            Target::Rdp { host, port, username, domain, password, width, height, config_dir } => {
+            Target::Rdp { host, port, username, domain, password, options: o, width, height, config_dir, gfx } => {
                 std::fs::create_dir_all(config_dir).map_err(|e| format!("{config_dir}: {e}"))?;
-                let raw = unsafe {
-                    ffi::cmr_rdp_new(text(host)?.as_ptr(), *port as c_int, text(username)?.as_ptr(), text(domain)?.as_ptr(),
-                                     text(password)?.as_ptr(), *width as c_int, *height as c_int, text(config_dir)?.as_ptr(), sink)
+                let strings = [host, username, domain, password, config_dir, &o.security_protocol, &o.server_auth, &o.load_balance_info,
+                    &o.gateway_usage, &o.gateway_host, &o.gateway_username, &o.gateway_domain, &o.gateway_credentials, &o.sound,
+                    &o.shared_folder]
+                    .map(|s| text(s));
+                let mut owned = Vec::with_capacity(strings.len());
+                for s in strings {
+                    owned.push(s?);
+                }
+                let config = ffi::RdpConfig {
+                    host: owned[0].as_ptr(),
+                    port: *port as c_int,
+                    username: owned[1].as_ptr(),
+                    domain: owned[2].as_ptr(),
+                    password: owned[3].as_ptr(),
+                    width: *width as c_int,
+                    height: *height as c_int,
+                    config_dir: owned[4].as_ptr(),
+                    color_depth: o.color_depth as c_int,
+                    console_session: o.console_session as c_int,
+                    cache_bitmaps: o.cache_bitmaps as c_int,
+                    wallpaper: o.wallpaper as c_int,
+                    themes: o.themes as c_int,
+                    font_smoothing: o.font_smoothing as c_int,
+                    dynamic_resize: o.dynamic_resize() as c_int,
+                    security_protocol: owned[5].as_ptr(),
+                    server_auth: owned[6].as_ptr(),
+                    use_credssp: o.use_credssp as c_int,
+                    idle_minutes: o.idle_minutes as c_int,
+                    load_balance_info: owned[7].as_ptr(),
+                    gateway_usage: owned[8].as_ptr(),
+                    gateway_host: owned[9].as_ptr(),
+                    gateway_port: o.gateway_port as c_int,
+                    gateway_username: owned[10].as_ptr(),
+                    gateway_domain: owned[11].as_ptr(),
+                    gateway_credentials: owned[12].as_ptr(),
+                    sound: owned[13].as_ptr(),
+                    shared_folder: owned[14].as_ptr(),
+                    gfx: *gfx as c_int,
                 };
+                let raw = unsafe { ffi::cmr_rdp_new(&config, sink) };
+                // The shim copied the password; wipe this copy.
+                let mut secret = owned.swap_remove(3).into_bytes();
+                secret.iter_mut().for_each(|b| *b = 0);
                 if raw.is_null() { return Err("cannot create RDP session".into()); }
                 Handle::Rdp(raw)
             }
@@ -448,11 +622,24 @@ impl Session {
         unsafe { ffi::cmr_vnc_clipboard(raw, latin1.as_ptr() as *const c_char, latin1.len() as c_int) != 0 }
     }
 
-    /// Asks the server for a desktop size (VNC ExtendedDesktopSize).
+    /// Asks the server for a desktop size (VNC ExtendedDesktopSize, RDP DISP).
     pub fn resize(&self, width: u32, height: u32) -> bool {
         match *self.handle {
             Handle::Vnc(raw) => unsafe { ffi::cmr_vnc_resize(raw, width as c_int, height as c_int) != 0 },
-            Handle::Rdp(_) => false,
+            Handle::Rdp(raw) => unsafe { ffi::cmr_rdp_resize(raw, width as c_int, height as c_int) != 0 },
+        }
+    }
+
+    /// Text typed without a key mapping, as Unicode keyboard events (RDP only).
+    pub fn text(&self, text: &str) {
+        if let Handle::Rdp(raw) = *self.handle {
+            // RdpWorker::text: at most 4096 UTF-16 units per call.
+            if text.encode_utf16().count() > 4096 {
+                return;
+            }
+            for unit in text.encode_utf16() {
+                unsafe { ffi::cmr_rdp_unicode(raw, unit) };
+            }
         }
     }
 
@@ -466,7 +653,7 @@ impl Session {
     /// A key, as an RDP scancode (KBDEXT = 0x100) and an X11 keysym for VNC.
     pub fn key(&self, down: bool, scancode: u16, keysym: u32) {
         match *self.handle {
-            Handle::Rdp(raw) => unsafe { ffi::cmr_rdp_key(raw, down as c_int, scancode) },
+            Handle::Rdp(raw) => unsafe { ffi::cmr_rdp_key(raw, down as c_int, scancode, 0); },
             Handle::Vnc(raw) => unsafe { ffi::cmr_vnc_key(raw, down as c_int, keysym); },
         }
     }

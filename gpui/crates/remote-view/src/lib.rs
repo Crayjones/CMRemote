@@ -37,8 +37,33 @@ pub struct FrameStats {
     pub last_second_frames: u32,
 }
 
+/// RdpDesktopFit: DISP requests may be ignored while the server is still opening the
+/// desktop, so layout changes are debounced (200 ms) and retried every second, at most
+/// six times, until a frame confirms the requested size.
+#[derive(Default)]
+struct DesktopFit {
+    viewport: Option<(u32, u32)>,
+    desktop: Option<(u32, u32)>,
+    connected: bool,
+    available: bool,
+    attempts: u32,
+    timer: Option<Task<()>>,
+}
+
+const FIT_ATTEMPTS: u32 = 6;
+
+impl DesktopFit {
+    fn pending(&self) -> bool {
+        self.connected && self.available && self.viewport.is_some() && self.desktop.is_some() && self.desktop != self.viewport
+    }
+}
+
 pub struct RemoteDesktopView {
     session: Option<Session>,
+    /// RDP sessions follow the panel size (None for VNC).
+    fit: Option<DesktopFit>,
+    /// The size the desktop surface was last laid out at.
+    laid_out: Rc<Cell<Option<(u32, u32)>>>,
     status: SharedString,
     image: Option<Arc<RenderImage>>,
     retired: Vec<Arc<RenderImage>>,
@@ -63,6 +88,10 @@ impl EventEmitter<RemoteDesktopEvent> for RemoteDesktopView {}
 
 impl RemoteDesktopView {
     pub fn connect(target: Target, cx: &mut Context<Self>) -> Self {
+        let fit = match &target {
+            Target::Rdp { options, .. } if options.dynamic_resize() => Some(DesktopFit::default()),
+            _ => None,
+        };
         let (frame_tx, mut frame_rx) = futures::channel::mpsc::unbounded::<()>();
         let (event_tx, mut event_rx) = futures::channel::mpsc::unbounded::<SessionEvent>();
         let session = Session::start(
@@ -106,6 +135,8 @@ impl RemoteDesktopView {
         });
         Self {
             session,
+            fit,
+            laid_out: Rc::new(Cell::new(None)),
             status,
             image: None,
             retired: Vec::new(),
@@ -132,6 +163,10 @@ impl RemoteDesktopView {
     /// joins it); the tab stays for Reconnect.
     pub fn disconnect(&mut self) {
         self.session = None;
+        if let Some(fit) = &mut self.fit {
+            fit.connected = false;
+            fit.timer = None;
+        }
         self.status = "Disconnected — use Reconnect or close this tab".into();
     }
 
@@ -150,11 +185,77 @@ impl RemoteDesktopView {
         match event {
             SessionEvent::State(state) => {
                 self.status = state.detail().to_string().into();
+                if let Some(fit) = &mut self.fit {
+                    let connected = state == SessionState::Connected;
+                    if fit.connected != connected {
+                        fit.connected = connected;
+                        fit.attempts = 0;
+                    }
+                }
+                self.schedule_fit(cx);
                 cx.emit(RemoteDesktopEvent::StateChanged(state));
+            }
+            SessionEvent::Resizable(available) => {
+                if let Some(fit) = self.fit.as_mut().filter(|fit| fit.available != available) {
+                    fit.available = available;
+                    fit.attempts = 0;
+                }
+                self.schedule_fit(cx);
+                cx.emit(RemoteDesktopEvent::Session(SessionEvent::Resizable(available)));
             }
             other => cx.emit(RemoteDesktopEvent::Session(other)),
         }
         cx.notify();
+    }
+
+    /// RdpDesktopFit::setViewport: the panel's new size, clamped to 200–8192 with an even width.
+    fn set_viewport(&mut self, size: (u32, u32), cx: &mut Context<Self>) {
+        let Some(fit) = &mut self.fit else { return };
+        if size.0 == 0 || size.1 == 0 {
+            fit.viewport = None;
+            fit.timer = None;
+            return;
+        }
+        let size = (size.0.clamp(200, 8192) & !1, size.1.clamp(200, 8192));
+        if fit.viewport == Some(size) {
+            return;
+        }
+        fit.viewport = Some(size);
+        fit.attempts = 0;
+        fit.timer = None;
+        self.schedule_fit(cx);
+    }
+
+    fn schedule_fit(&mut self, cx: &mut Context<Self>) {
+        let Some(fit) = &mut self.fit else { return };
+        if !fit.pending() {
+            fit.timer = None;
+        } else if fit.timer.is_none() && fit.attempts < FIT_ATTEMPTS {
+            fit.timer = Some(Self::fit_timer(Duration::from_millis(200), cx));
+        }
+    }
+
+    fn fit_timer(delay: Duration, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |view, cx| view.request_fit(cx));
+        })
+    }
+
+    /// The debounce expired: ask the server for the panel size, and check again in a second.
+    fn request_fit(&mut self, cx: &mut Context<Self>) {
+        let Some(fit) = &mut self.fit else { return };
+        fit.timer = None;
+        if !fit.pending() || fit.attempts >= FIT_ATTEMPTS {
+            return;
+        }
+        fit.attempts += 1;
+        if let (Some(session), Some((w, h))) = (&self.session, fit.viewport) {
+            session.resize(w, h);
+        }
+        if fit.pending() && fit.attempts < FIT_ATTEMPTS {
+            fit.timer = Some(Self::fit_timer(Duration::from_secs(1), cx));
+        }
     }
 
     /// Converts the latest framebuffer into a RenderImage if it changed.
@@ -262,11 +363,31 @@ impl Render for RemoteDesktopView {
             let _ = window.drop_image(image);
         }
         self.refresh_image();
+        // RdpDesktopFit::setDesktop: a frame of another size may confirm or undo a request.
+        if let (Some(fit), Some(image)) = (&mut self.fit, &self.image) {
+            let size = image.size(0);
+            let desktop = Some((size.width.0 as u32, size.height.0 as u32));
+            if fit.desktop != desktop {
+                fit.desktop = desktop;
+                self.schedule_fit(cx);
+            }
+        }
         let image = self.image.clone();
         let placement = self.placement.clone();
+        let laid_out = self.laid_out.clone();
+        let view = cx.entity().downgrade();
         let surface = canvas(
             move |_, _, _| {},
-            move |bounds, _, window, _| {
+            move |bounds, _, window, cx| {
+                // DesktopView::viewportChanged, after layout.
+                let size = (f32::from(bounds.size.width).round() as u32, f32::from(bounds.size.height).round() as u32);
+                if laid_out.get() != Some(size) {
+                    laid_out.set(Some(size));
+                    let view = view.clone();
+                    cx.defer(move |cx| {
+                        let _ = view.update(cx, |view, cx| view.set_viewport(size, cx));
+                    });
+                }
                 let Some(image) = image else { placement.set(None); return };
                 let pixels = image.size(0);
                 let (w, h) = (pixels.width.0 as u32, pixels.height.0 as u32);

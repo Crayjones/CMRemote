@@ -35,21 +35,50 @@ typedef struct cmr_sink {
     void (*notice)(void* user, const char* message);
     /* Optional. The server supports desktop resizing (1) or no longer does (0). */
     void (*resizable)(void* user, int resizable);
-    /* Optional. The server cursor (BGRA, w*h*4 bytes, alpha 0 or 255); w = 0 hides it. */
+    /* Optional. The server cursor (BGRA, w*h*4 bytes, straight alpha); w = 0 hides it,
+     * w = -1 restores the default (local) cursor. */
     void (*cursor)(void* user, int hot_x, int hot_y, int w, int h, const uint8_t* bgra);
 } cmr_sink;
 
 typedef struct cmr_rdp cmr_rdp;
-/* config_dir: FreeRDP's own state (certificate store); like Qt, <app data>/freerdp.
- * Required, so FreeRDP never falls back to the user's ~/.config/freerdp. */
-cmr_rdp* cmr_rdp_new(const char* host, int port, const char* username, const char* domain, const char* password,
-                     int width, int height, const char* config_dir, cmr_sink sink);
+/* RdpWorker's configuration: the profile's RdpOptions (Rust model names) and the
+ * initial desktop size (RdpOptions::initialSize). Strings are copied. */
+typedef struct cmr_rdp_config {
+    const char* host; int port;
+    const char* username; const char* domain; const char* password;
+    int width, height;
+    /* FreeRDP's own state (certificate store); like Qt, <app data>/freerdp. Required,
+     * so FreeRDP never falls back to the user's ~/.config/freerdp. */
+    const char* config_dir;
+    int color_depth;
+    int console_session, cache_bitmaps, wallpaper, themes, font_smoothing;
+    /* RdpOptions::dynamicResize(): DISP resizing to the panel. */
+    int dynamic_resize;
+    const char* security_protocol; /* auto | nla | ext | tls | rdp */
+    const char* server_auth;       /* warn | always | required */
+    int use_credssp;
+    int idle_minutes;
+    const char* load_balance_info;
+    const char* gateway_usage;     /* never | always | detect */
+    const char* gateway_host; int gateway_port;
+    const char* gateway_username; const char* gateway_domain;
+    const char* gateway_credentials; /* same | separate */
+    const char* sound;             /* local | remote | none */
+    const char* shared_folder;
+    /* RdpGraphicsPolicy::Gfx (H.264 when the OpenH264 decoder loads). */
+    int gfx;
+} cmr_rdp_config;
+cmr_rdp* cmr_rdp_new(const cmr_rdp_config* config, cmr_sink sink);
 int cmr_rdp_run(cmr_rdp* session);
 void cmr_rdp_stop(cmr_rdp* session);
-/* FreeRDP PTR_FLAGS_* and desktop coordinates. */
-void cmr_rdp_mouse(cmr_rdp* session, uint16_t flags, uint16_t x, uint16_t y);
+/* FreeRDP PTR_FLAGS_* and desktop coordinates. 0 if the queue is full. */
+int cmr_rdp_mouse(cmr_rdp* session, uint16_t flags, uint16_t x, uint16_t y);
 /* Scancode with KBDEXT (0x100) for extended keys. */
-void cmr_rdp_key(cmr_rdp* session, int down, uint16_t scancode);
+int cmr_rdp_key(cmr_rdp* session, int down, uint16_t scancode, int repeat);
+/* One UTF-16 code unit as a Unicode keyboard event (press and release). */
+int cmr_rdp_unicode(cmr_rdp* session, uint16_t code_unit);
+/* DISP monitor layout for the panel size (dynamic resize sessions). */
+int cmr_rdp_resize(cmr_rdp* session, int width, int height);
 void cmr_rdp_free(cmr_rdp* session);
 
 typedef struct cmr_vnc cmr_vnc;

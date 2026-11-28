@@ -27,6 +27,43 @@ pub struct Connect {
     pub domain: String,
     pub password: String,
     pub key_path: String,
+    /// RDP: the profile's settings, the session panel's desktop area and the screen
+    /// (RdpConfig::panelSize / screenSize).
+    pub rdp: cmremote_remote_protocols::RdpOptions,
+    pub panel: (u32, u32),
+    pub screen: Option<(u32, u32)>,
+}
+
+/// `sessionTarget(const QJsonObject&)`: a profile's effective RDP values, with Qt's
+/// defaults for absent ones.
+pub fn rdp_options(e: &serde_json::Value) -> cmremote_remote_protocols::RdpOptions {
+    let text = |key: &str, default: &str| e.get(key).and_then(|v| v.as_str()).unwrap_or(default).to_string();
+    let flag = |key: &str, default: bool| e.get(key).and_then(|v| v.as_bool()).unwrap_or(default);
+    let number = |key: &str, default: i64| e.get(key).and_then(|v| v.as_i64()).unwrap_or(default);
+    cmremote_remote_protocols::RdpOptions {
+        resolution: text("resolution", "1024x768"),
+        automatic_resize: flag("automatic_resize", true),
+        color_depth: number("color_depth", 32) as u8,
+        console_session: flag("console_session", false),
+        cache_bitmaps: flag("cache_bitmaps", false),
+        wallpaper: flag("wallpaper", true),
+        themes: flag("themes", true),
+        font_smoothing: flag("font_smoothing", true),
+        security_protocol: text("security_protocol", "auto"),
+        server_auth: text("server_auth", "warn"),
+        use_credssp: flag("use_credssp", true),
+        idle_minutes: number("idle_minutes", 0).clamp(0, 240) as u16,
+        load_balance_info: text("load_balance_info", ""),
+        gateway_usage: text("gateway_usage", "never"),
+        gateway_host: text("gateway_host", ""),
+        gateway_port: number("gateway_port", 443) as u16,
+        gateway_username: text("gateway_username", ""),
+        gateway_domain: text("gateway_domain", ""),
+        gateway_credentials: text("gateway_credentials", "same"),
+        sound: text("sound", "local"),
+        clipboard: flag("clipboard", false),
+        shared_folder: text("shared_folder", ""),
+    }
 }
 
 pub enum View {
@@ -74,17 +111,20 @@ impl SessionTab {
         let caption = format!("{protocol} · {}", connect.name);
         let view = match connect.protocol.as_str() {
             "rdp" => {
+                let (width, height) = connect.rdp.initial_size(connect.panel, connect.screen);
                 let target = Target::Rdp {
                     host: connect.host.clone(),
                     port: connect.port,
                     username: connect.username.clone(),
                     domain: connect.domain.clone(),
                     password: connect.password.clone(),
-                    // RdpWorker's default desktop size before DISP resizing.
-                    width: 1024,
-                    height: 768,
+                    options: connect.rdp.clone(),
+                    width,
+                    height,
                     // Qt: <app data>/freerdp. Never FreeRDP's ~/.config fallback.
                     config_dir: data.join("freerdp").display().to_string(),
+                    // RdpConfig::graphicsPolicy's default.
+                    gfx: true,
                 };
                 View::Desktop(cx.new(|cx| RemoteDesktopView::connect(target, cx)))
             }

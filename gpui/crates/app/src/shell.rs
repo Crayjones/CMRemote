@@ -70,6 +70,9 @@ pub struct Shell {
     credential_events: Option<Subscription>,
     /// The main window's bounds at the last render, where prompts open as sheets.
     window_bounds: Bounds<Pixels>,
+    /// The window's content size and its display's size at the last render.
+    viewport: (f32, f32),
+    screen_size: Option<(u32, u32)>,
 }
 
 /// A connection waiting for its credentials (MainWindow::CredentialAttempt).
@@ -200,6 +203,8 @@ impl Shell {
             vnc_prompts: Vec::new(),
             credential_events: None,
             window_bounds: Bounds::default(),
+            viewport: (0., 0.),
+            screen_size: None,
         }
     }
 
@@ -356,6 +361,9 @@ impl Shell {
             domain: text("domain"),
             password: String::new(),
             key_path: key_path.clone(),
+            rdp: crate::sessions::rdp_options(e),
+            panel: self.desktop_area(),
+            screen: self.screen_size,
         };
         if let Some(source) = folder.and_then(|f| doc.get(f)) {
             if connect.username.is_empty() {
@@ -442,6 +450,16 @@ impl Shell {
             this.resume_folder_connect(cx);
             cx.notify();
         }));
+    }
+
+    /// The session panel's desktop area for a new session (SessionPane: the panel below the
+    /// dock title bar and the 16 px status label, inside the 1 px border).
+    fn desktop_area(&self) -> (u32, u32) {
+        let layout = Layout::new(self.viewport.0, self.viewport.1, self.notifications_open);
+        let x = m::LEFT_COLUMN + m::SPLITTER;
+        let width = layout.width - x - 2.;
+        let height = layout.main_h - 2. - (m::DOCK_TITLE + 2.) - 16.;
+        (width.max(0.) as u32, height.max(0.) as u32)
     }
 
     /// MainWindow::lookupFileCredentials: a reviewed saved password (the connection's
@@ -823,6 +841,11 @@ impl Ctx<'_> {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window_bounds = window.bounds();
+        self.viewport = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
+        self.screen_size = window.display(cx).map(|display| {
+            let size = display.bounds().size;
+            (f32::from(size.width) as u32, f32::from(size.height) as u32)
+        });
         let palette = *CmTheme::get(cx);
         let dark = cx.global::<CmTheme>().dark;
         let ctx = Ctx { p: &palette, dark, scale: window.scale_factor() };

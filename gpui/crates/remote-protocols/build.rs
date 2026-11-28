@@ -10,11 +10,11 @@ fn main() {
     let include = prefix.join("include");
     let lib = prefix.join("lib");
     println!("cargo:rerun-if-env-changed=RM_NATIVE_PREFIX");
-    println!("cargo:rerun-if-changed=shim/remote_shim.c");
+    println!("cargo:rerun-if-changed=shim/rdp_shim.c");
     println!("cargo:rerun-if-changed=shim/remote_shim.h");
     println!("cargo:rerun-if-changed=shim/vnc_shim.c");
     cc::Build::new()
-        .file("shim/remote_shim.c")
+        .file("shim/rdp_shim.c")
         .file("shim/vnc_shim.c")
         .include(include.join("freerdp3"))
         .include(include.join("winpr3"))
@@ -24,7 +24,8 @@ fn main() {
         .flag_if_supported("-Wno-deprecated-declarations")
         .compile("cmremote_remote_shim");
     println!("cargo:rustc-link-search=native={}", lib.display());
-    for library in ["freerdp3", "winpr3", "ssl", "crypto", "z"] {
+    // freerdp-client3: the client channel loader and its static channel add-ins (Qt links it too).
+    for library in ["freerdp-client3", "freerdp3", "winpr3", "ssl", "crypto", "z"] {
         println!("cargo:rustc-link-lib=dylib={library}");
     }
     println!("cargo:rustc-link-lib=static=vncclient");

@@ -28,10 +28,16 @@ pub fn run(args: &[String]) {
         [kind, host, port, user, rest @ ..] if kind.as_str() == "rdp" => {
             let (width, height) = rest.first().and_then(|s| s.split_once('x'))
                 .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1024, 768));
+            // The Phase 3 prototype's path: a fixed desktop over legacy (non-GFX) graphics.
+            let options = cmremote_remote_protocols::RdpOptions {
+                resolution: format!("{width}x{height}"),
+                automatic_resize: false,
+                ..Default::default()
+            };
             Target::Rdp { host: host.to_string(), port: port.parse().expect("port"), username: user.to_string(),
-                          domain: String::new(), password, width, height,
+                          domain: String::new(), password, options, width, height,
                           // Never the user's data: a dedicated prototype directory.
-                          config_dir: "/Users/Shared/cmremote-parity/prototype/freerdp".into() }
+                          config_dir: "/Users/Shared/cmremote-parity/prototype/freerdp".into(), gfx: false }
         }
         [kind, host, port, ..] if kind.as_str() == "vnc" => {
             Target::Vnc { host: host.to_string(), port: port.parse().expect("port"), username: String::new(), password }
