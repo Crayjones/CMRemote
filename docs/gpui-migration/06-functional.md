@@ -43,7 +43,7 @@ command line.
 
 ## Results (macOS 27, Apple silicon)
 
-21 of 21 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
+22 of 22 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
 scratch. The full report is in `phase6/report.json`.
 
 | Test | Result |
@@ -64,6 +64,7 @@ scratch. The full report is in `phase6/report.json`.
 | `folder_connect` | Connect on a folder of two SSH connections opens one prompt, then the second only after the first session opens, as `continueFolderConnect` does. Both sessions reach the shell. |
 | `ssh_saved`, `vnc_saved`, `rdp_saved` | A password the Qt app saved and reviewed (`qt_parity_driver --save-passwords`, the same `ConnectionXml` code) signs in with no prompt. VNC sends it only for the server's VncAuth challenge. |
 | `review_passwords` | The same file without CMRemote's bindings (a native mRemoteNG file) opens "Review imported passwords" on Connect. Cancel connects nothing; Yes binds the passwords in memory and signs in with them. |
+| `session_menu` | The session tab menu on a connected VNC session: items and enablement, Share clipboard turns sharing off, Disconnect keeps the tab (Disconnect then disabled), Reconnect signs in again in the same tab, Close tab closes it. |
 | `rdp_clipboard`, `vnc_clipboard` | Session clipboard sharing in both directions against the app's private clipboard (parity runs never touch the user's). `clipboard-focus on` stands in for a focused desktop in an active window, since the parity app is never focused. The RDP fixture runs its clipboard mode (`tests/rdp-fixture/session_features.py`) in a fresh container; the VNC fixture image now includes `xclip`. |
 | `server_cursors` | Over the presented desktop the view shows the server's cursor (TigerVNC's XFCE pointer, the RDP session's 32×32 pointer at 64×64 device pixels on a 2× display); outside it, the local arrow. |
 
@@ -95,7 +96,7 @@ Status values:
 | VNC password prompt during the handshake (`VncCredentialsDialog`) | Verified | `vnc`, `vnc_wrong_password`, `vnc_cancel`; 3 references (98.5–99.3% exact). The session thread waits for the answer as `VncWorker` does; Cancel ends the attempt and keeps the tab. The username variant (VeNCrypt Plain) is ported but untested: the fixture uses VncAuth. |
 | Save to Connections from the prompt | Partial | Qt shows it only for Quick Connect sessions and hides it for saved profiles, as the port does. Quick Connect sessions are not ported, so the GPUI prompt never shows it. |
 | Reconnect, Connect with different credentials | Missing | |
-| Session tab context menu | Missing | Rename tab, Move to panel, Save as connection, Share clipboard, SmartSize and Capture mouse are not ported. |
+| Session tab context menu | Partial | `menu::session_menu` (MainWindow::sessionMenu): items, icons, check states and enablement as Qt (reference `menu-session-vnc-light`, 98.9% exact). Working: Reconnect and Connect with different credentials (same tab), Disconnect (the tab stays), Share clipboard, Close tab, Disconnect other tabs / tabs to the right, Minimize tab. The tab also activates on click and closes from its close button. Not ported yet: Terminal Settings, Save as connection, SmartSize's resizing (the check state is kept), Capture mouse, Rename tab, Move to panel, Fullscreen, Transfer File and External Tools. |
 | Multiple session panels, drag tabs, tear out to a window | Missing | Needs the custom docking layer (audit finding 2). |
 | Per-session fullscreen window with the floating bar | Missing | |
 | Middle-click to close a tab | Missing | |

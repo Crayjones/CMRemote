@@ -34,17 +34,23 @@ pub enum Item {
         icon: Option<&'static str>,
         enabled: bool,
         submenu: bool,
+        /// A checkable action's state.
+        check: Option<bool>,
     },
     Separator,
 }
 
 impl Item {
     fn action(name: &'static str, text: &str, shortcut: &'static str, icon: Option<&'static str>, enabled: bool) -> Self {
-        Item::Action { name, text: text.into(), shortcut, icon, enabled, submenu: false }
+        Item::Action { name, text: text.into(), shortcut, icon, enabled, submenu: false, check: None }
+    }
+
+    fn checkable(name: &'static str, text: &str, checked: bool, enabled: bool) -> Self {
+        Item::Action { name, text: text.into(), shortcut: "", icon: None, enabled, submenu: false, check: Some(checked) }
     }
 
     fn submenu(text: &str, icon: Option<&'static str>, enabled: bool) -> Self {
-        Item::Action { name: "", text: text.into(), shortcut: "", icon, enabled, submenu: true }
+        Item::Action { name: "", text: text.into(), shortcut: "", icon, enabled, submenu: true, check: None }
     }
 
     pub fn height(&self) -> f32 {
@@ -131,7 +137,7 @@ impl Menu {
         for (item, top) in self.items.iter().zip(self.tops()) {
             out.push(match item {
                 Item::Separator => format!("|||es|0,{top},{},2", self.width),
-                Item::Action { name, text, shortcut, icon, enabled, submenu } => {
+                Item::Action { name, text, shortcut, icon, enabled, submenu, check } => {
                     let mut flags = String::new();
                     if *enabled {
                         flags.push('e');
@@ -141,6 +147,11 @@ impl Menu {
                     }
                     if icon.is_some() {
                         flags.push('i');
+                    }
+                    match check {
+                        Some(true) => flags.push_str("cx"),
+                        Some(false) => flags.push('c'),
+                        None => {}
                     }
                     format!("{name}|{text}|{shortcut}|{flags}|0,{top},{},{}", self.width, ITEM_H)
                 }
@@ -207,6 +218,64 @@ pub fn tree_menu(target: &TreeTarget) -> Vec<Item> {
         items.push(I::action("actionChangeMaster", "Set or change file password…", "", None, true));
         items.push(I::action("actionSaveFile", "Save connection file", "", None, writable));
         items.push(I::action("actionCloseFile", "Close connection file", "", None, true));
+    }
+    items
+}
+
+/// What a session tab's menu is for (MainWindow::sessionMenu's pane).
+pub struct SessionTarget {
+    pub protocol: String,
+    /// A saved connection (Quick Connect sessions have none).
+    pub saved: bool,
+    pub active: bool,
+    pub clipboard_sharing: bool,
+    pub clipboard_available: bool,
+    pub smart_size: bool,
+    pub capture_available: bool,
+    /// Sessions in the same panel, this one included.
+    pub siblings: usize,
+}
+
+/// MainWindow::sessionMenu (no transition pending, the window not closing, no mock sessions).
+pub fn session_menu(t: &SessionTarget) -> Vec<Item> {
+    use Item as I;
+    let mut items = Vec::new();
+    if t.protocol == "ssh" {
+        items.push(I::action("actionTerminalAppearance", "Terminal Settings…", "", None, true));
+    }
+    items.push(I::action("actionTabReconnect", "Reconnect", "", Some("original/Refresh_16x.png"), true));
+    items.push(I::action("actionDifferentCredentials", "Connect with different credentials…", "", None, t.saved));
+    items.push(I::action("actionTabDisconnect", "Disconnect", "", Some("original/Remove_16x.png"), t.active));
+    if !t.saved {
+        items.push(I::action("actionSaveAsConnection", "Save as connection…", "", None, true));
+    }
+    let rdp = t.protocol == "rdp";
+    items.push(I::checkable(
+        "actionSessionClipboard",
+        if rdp { "Share clipboard for this session" } else { "Share text clipboard for this session" },
+        t.clipboard_sharing,
+        t.clipboard_available,
+    ));
+    if t.protocol == "vnc" {
+        items.push(I::checkable("actionTabSmartSize", "SmartSize", t.smart_size, true));
+    }
+    // DesktopView::captureChordText.
+    let chord = if cfg!(target_os = "macos") { "Control+Option" } else { "Ctrl+Alt" };
+    items.push(I::action("actionSessionCaptureMouse", &format!("Capture mouse ({chord} to release)"), "", None, t.capture_available));
+    items.push(I::action("actionTabClose", "Close tab", "", None, true));
+    items.push(I::action("actionTabDisconnectOthers", "Disconnect other tabs", "", Some("original/Remove_16x.png"), t.siblings > 1));
+    items.push(I::action("actionTabDisconnectRight", "Disconnect tabs to the right", "", Some("original/Remove_16x.png"), t.siblings > 1));
+    items.push(I::action("actionTabRename", "Rename tab", "", Some("original/Rename_16x.png"), true));
+    items.push(I::submenu("Move to panel", Some("original/Panel_16x.png"), true));
+    items.push(I::Separator);
+    items.push(I::action("actionTabFullscreen", "Fullscreen (RDP)", "", Some("original/FullScreen_16x.png"), true));
+    items.push(I::action("actionTabMinimize", "Minimize tab", "", Some("original/GlyphDown_16x.png"), true));
+    if t.saved {
+        items.push(I::Separator);
+        if t.protocol == "ssh" {
+            items.push(I::action("actionTabTransfer", "Transfer File (SSH)", "", Some("original/SyncArrow_16x.png"), true));
+        }
+        items.push(I::submenu("External Tools", Some("original/Console_16x.png"), true));
     }
     items
 }
@@ -284,7 +353,7 @@ pub fn render(menu: &Menu, ctx: &Ctx, on_hover: impl Fn(Option<usize>, &mut App)
                 // darkShade.lighter(106) (black at alpha 60), from 5 to right − 5 at center + 0.5.
                 place(-1., top - 1., width, SEPARATOR_H).id(("menu-separator", index)).child(place(4.5, 0., width - 4.5 - 6., 1.).bg(qcolor::alpha(qcolor::lighter(rgba(0x000000ff), 106), 60)))
             }
-            Item::Action { text, shortcut, icon, enabled, submenu, .. } => {
+            Item::Action { text, shortcut, icon, enabled, submenu, check, .. } => {
                 let selected = menu.hovered == Some(index) && *enabled;
                 let mut row = place(-1., top - 1., width, ITEM_H).id(("menu-item", index));
                 if selected {
@@ -296,6 +365,10 @@ pub fn render(menu: &Menu, ctx: &Ctx, on_hover: impl Fn(Option<usize>, &mut App)
                     let cx_ = CHECK_COL_X + ((check_col - 1.) / 2.).floor();
                     let cy_ = ((ITEM_H - 1.) / 2.).floor();
                     row = row.child(place(cx_ - 7., cy_ - 7., 16., 16.).child(ctx.icon_mode(icon, true, mode, cx)));
+                }
+                if let Some(checked) = check {
+                    // Fusion CE_MenuItem: PE_IndicatorCheckBox, 14 px, at (8, 5) in the item.
+                    row = row.child(place(8., 5., 14., 14.).child(fusion::check_box(p, ctx.dark, *checked, *enabled)));
                 }
                 let color = if !enabled { p.disabled_text } else if selected { p.highlighted_text } else { p.text };
                 // textRect: windowsItemVMargin (8) top and bottom, AlignVCenter.

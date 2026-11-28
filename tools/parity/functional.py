@@ -436,6 +436,43 @@ def vnc_clipboard(t):
         t.ask('clipboard-focus off')
 
 
+def session_menu(t):
+    # MainWindow::sessionMenu on a connected VNC session: its items, then Share clipboard,
+    # Disconnect (the tab stays), Reconnect (same tab, saved password) and Close tab.
+    fresh_vnc()
+    t.c.send('connect vnc-saved')
+    connected = lambda r: r.startswith('vnc connected') and int(r.split()[3]) > 0
+    t.until('desktop frames', connected, 'session-state')
+    t.until('sharing from the connection\'s Clipboard', lambda r: r.startswith('true'), 'clipboard-state', timeout=10)
+
+    def menu():
+        t.c.send('menu session')
+        return {item.split('|')[0]: item.split('|')[3] for item in t.ask('menu-dump').split(';')[1:] if item.split('|')[0]}
+
+    def pick(name):
+        t.c.send(f'menu-pick {name}')
+
+    items = menu()
+    assert items['actionTabDisconnect'] == 'ei' and items['actionSessionClipboard'] == 'ecx' and items['actionTabSmartSize'] == 'ecx', items
+    pick('actionSessionClipboard')
+    t.until('sharing off', lambda r: r.startswith('false'), 'clipboard-state', timeout=5)
+    menu()
+    pick('actionTabDisconnect')
+    t.until('the session ended', lambda r: not r.startswith('vnc connected'), 'session-state', timeout=10)
+    assert t.ask('sessions').startswith('1'), 'Disconnect must keep the tab'
+    assert menu()['actionTabDisconnect'] == 'i', 'Disconnect stays disabled for an ended session'
+    t.c.send('close-popups')
+    fresh_vnc()
+    menu()
+    pick('actionTabReconnect')
+    t.until('reconnected in the same tab', connected, 'session-state', timeout=20)
+    assert t.ask('sessions').startswith('1'), 'Reconnect must reuse the tab'
+    menu()
+    pick('actionTabClose')
+    t.until('the tab closed', lambda r: r.startswith('0'), 'sessions', timeout=5)
+    return 'items and enablement as Qt; Share clipboard toggles; Disconnect keeps the tab; Reconnect reuses it; Close tab closes it'
+
+
 def fresh_rdp(features=False):
     """A new RDP fixture container (xrdp keeps the desktop session between logins). With
     `features`, its Tk app runs the clipboard fixture: F6 copies remote text, F8 pastes."""
@@ -541,7 +578,7 @@ def review_passwords(t):
 
 TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
          rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords,
-         server_cursors, rdp_clipboard, vnc_clipboard]
+         server_cursors, rdp_clipboard, vnc_clipboard, session_menu]
 
 
 def main():

@@ -169,6 +169,14 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
             cx.notify();
             "ok".into()
         }),
+        // The open session tab's menu at the tab's center (the driver's contextMenu()).
+        "menu" if words.get(1) == Some(&"session") => shell.update(cx, |shell, cx| {
+            let Some(index) = shell.active_session else { return "error no-target".into() };
+            let Some((x, y)) = shell.session_tab_center(index, cx) else { return "error no-target".into() };
+            shell.open_session_menu(index, x, y, cx);
+            cx.notify();
+            "ok".into()
+        }),
         // Clicks the open popup's item with that object name.
         "menu-pick" if words.len() == 2 => shell.update(cx, |shell, cx| {
             let Some(menu) = &shell.menu else { return "error no-menu".into() };

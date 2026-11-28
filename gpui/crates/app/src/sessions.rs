@@ -35,6 +35,10 @@ pub struct Connect {
     /// Share the clipboard once connected (the connection's Clipboard, or the RDP
     /// prompt's "Allow text clipboard sharing for this session").
     pub clipboard: bool,
+    /// Reconnect: the session tab to reopen in place, and whether to ask for credentials
+    /// even when a saved password exists ("Connect with different credentials…").
+    pub replace: Option<u64>,
+    pub prompt_only: bool,
 }
 
 /// `sessionTarget(const QJsonObject&)`: a profile's effective RDP values, with Qt's
@@ -89,6 +93,8 @@ pub struct SessionTab {
     /// SessionPane::connected_ and the clipboard consent the session started with.
     pub connected: bool,
     pub clipboard_consent: bool,
+    /// SessionPane::vncSmartSize (the tab menu's SmartSize; its resizing is not ported yet).
+    pub smart_size: bool,
 }
 
 /// A session's state as SessionPane emits it ("connecting", "connected", "failed",
@@ -167,6 +173,7 @@ impl SessionTab {
             subscriptions: Vec::new(),
             connected: false,
             clipboard_consent: connect.clipboard,
+            smart_size: true,
         })
     }
 

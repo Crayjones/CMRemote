@@ -327,6 +327,21 @@
    "settle": 1.0,
    "capture": "grab",
    "grab": "QMessageBox"
+  },
+  {
+   "name": "menu-session-vnc-light",
+   "description": "Session tab context menu of a VNC session whose password prompt was cancelled (needs the VNC fixture)",
+   "theme": "light",
+   "fixture": "sessions",
+   "popups": true,
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-cancel",
+    "sleep 0.5",
+    "menu session"
+   ],
+   "recreate": "cmremote-gpui-vnc"
   }
  ]
 }

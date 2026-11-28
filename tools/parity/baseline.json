@@ -129,6 +129,11 @@
   "near": 0.997404,
   "ssim": 0.998446
  },
+ "menu-session-vnc-light": {
+  "exact": 0.989347,
+  "near": 0.996433,
+  "ssim": 0.998253
+ },
  "menu-tree-connection-dark": {
   "exact": 0.989916,
   "near": 0.998513,

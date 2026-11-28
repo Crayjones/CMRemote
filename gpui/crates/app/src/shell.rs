@@ -82,6 +82,10 @@ pub struct Shell {
     /// parity app is never shown or focused, so as not to disturb the user).
     pub parity_clipboard_focus: bool,
     clipboard_poll: Option<Task<()>>,
+    /// The open popup is this session tab's menu (MainWindow::sessionMenu); None: the tree's.
+    menu_session: Option<u64>,
+    /// The main window, for commands that act on it (Minimize tab).
+    window_handle: Option<AnyWindowHandle>,
     next_session_id: u64,
     /// The window's content size and its display's size at the last render.
     viewport: (f32, f32),
@@ -249,6 +253,8 @@ impl Shell {
             desktop_focused: Vec::new(),
             parity_clipboard_focus: false,
             clipboard_poll: None,
+            menu_session: None,
+            window_handle: None,
             next_session_id: 1,
             viewport: (0., 0.),
             screen_size: None,
@@ -361,6 +367,114 @@ impl Shell {
         let items = crate::menu::tree_menu(&crate::menu::TreeTarget { doc, id, rdp: self.rdp, active });
         let Some(fonts) = qtext::fonts(cx) else { return };
         self.menu = Some(crate::menu::Menu::new(x, y, items, fonts));
+        self.menu_session = None;
+    }
+
+    /// The session tabs' (x, width) in the session panel's title strip.
+    fn session_tab_spans(&self, cx: &mut App) -> Vec<(f32, f32)> {
+        let mut x = 0.;
+        self.sessions
+            .iter()
+            .map(|tab| {
+                // CDockWidgetTab[session]: QSS padding 0 2 0 8, the layout's 8 px left margin, the
+                // 16 px icon, 6 px, the caption (its advance), 4 px, the close button (16 px with
+                // 1 px margins, a 10 px icon), then 5 px.
+                let advance = qtext::fonts(cx).map(|f| f.width(&tab.caption, Weight::Regular, font::SIZE)).unwrap_or(0.).round();
+                let w = 8. + 8. + 16. + 6. + advance + 4. + 1. + 16. + 1. + 5. + 2.;
+                let span = (x, w);
+                x += w;
+                span
+            })
+            .collect()
+    }
+
+    /// The window point Qt pops a session tab's menu at in the parity driver: the tab's
+    /// QRect::center() (integer).
+    pub fn session_tab_center(&self, index: usize, cx: &mut App) -> Option<(f32, f32)> {
+        let (x, w) = *self.session_tab_spans(cx).get(index)?;
+        let left = m::LEFT_COLUMN + m::SPLITTER + 1. + x;
+        let top = m::TITLE_ROW + 1.;
+        Some(((left + (left + w - 1.)) / 2.).floor()).map(|cx_| (cx_, ((top + (top + m::DOCK_TITLE - 1.)) / 2.).floor()))
+    }
+
+    /// MainWindow::eventFilter for a session tab: the tab becomes current, then its menu
+    /// (MainWindow::sessionMenu) pops up at (x, y).
+    pub fn open_session_menu(&mut self, index: usize, x: f32, y: f32, cx: &mut App) {
+        let Some(tab) = self.sessions.get(index) else { return };
+        self.active_session = Some(index);
+        let target = crate::menu::SessionTarget {
+            protocol: tab.protocol.clone(),
+            saved: !tab.profile.is_empty(),
+            active: tab.active(cx),
+            clipboard_sharing: self.clipboards.enabled(tab.id),
+            clipboard_available: tab.clipboard_available(cx),
+            smart_size: tab.smart_size,
+            // SessionPane::pointerCaptureAvailable: a connected desktop (capture is not ported).
+            capture_available: false,
+            siblings: self.sessions.len(),
+        };
+        let items = crate::menu::session_menu(&target);
+        let Some(fonts) = qtext::fonts(cx) else { return };
+        self.menu = Some(crate::menu::Menu::new(x, y, items, fonts));
+        self.menu_session = Some(tab.id);
+    }
+
+    /// MainWindow::disconnectPane: the session ends and its tab stays (for Reconnect).
+    fn disconnect_pane(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(tab) = self.sessions.iter_mut().find(|tab| tab.id == id) else { return };
+        let (profile, active, description) = (tab.profile.clone(), tab.active(cx), tab.description.clone());
+        tab.connected = false;
+        if active {
+            self.notices.push(crate::notifications::Notice::information(format!("Disconnecting {description}")));
+        }
+        self.close_vnc_prompt(&profile, cx);
+        self.with_clipboard(cx, |clipboards, host| clipboards.reset(host, id));
+        if let Some(tab) = self.sessions.iter().find(|tab| tab.id == id) {
+            tab.close(cx);
+        }
+        cx.notify();
+    }
+
+    /// MainWindow::reconnectPane: disconnects, then requests the session again in the same tab.
+    fn reconnect_pane(&mut self, id: u64, prompt_only: bool, cx: &mut Context<Self>) -> Result<(), String> {
+        let Some(profile) = self.sessions.iter().find(|tab| tab.id == id).map(|tab| tab.profile.clone()) else { return Ok(()) };
+        self.disconnect_pane(id, cx);
+        self.request_session(&profile, None, Some(id), prompt_only, cx)
+    }
+
+    /// The session tab menu's commands. Others are not ported yet; picking them only closes the menu.
+    fn trigger_session(&mut self, id: u64, name: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let Some(index) = self.sessions.iter().position(|tab| tab.id == id) else { return Ok(()) };
+        match name {
+            "actionTabReconnect" => self.reconnect_pane(id, false, cx)?,
+            "actionDifferentCredentials" => self.reconnect_pane(id, true, cx)?,
+            "actionTabDisconnect" => self.disconnect_pane(id, cx),
+            "actionSessionClipboard" => {
+                let enabled = self.clipboards.enabled(id);
+                self.set_clipboard_sharing(id, !enabled, cx);
+            }
+            "actionTabSmartSize" => {
+                let tab = &mut self.sessions[index];
+                tab.smart_size = !tab.smart_size;
+            }
+            "actionTabClose" => self.close_session(index, cx),
+            // Every other tab of the panel, or those after this one.
+            "actionTabDisconnectOthers" | "actionTabDisconnectRight" => {
+                let right_only = name == "actionTabDisconnectRight";
+                let others: Vec<u64> = self.sessions.iter().enumerate().filter(|(i, _)| *i != index && (!right_only || *i > index)).map(|(_, tab)| tab.id).collect();
+                for other in others {
+                    self.disconnect_pane(other, cx);
+                }
+            }
+            "actionTabMinimize" => {
+                if let Some(handle) = self.window_handle {
+                    let _ = handle.update(cx, |_, window, _| window.minimize_window());
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+        Ok(())
     }
 
     /// MainWindow::connectSelected for one connection: an open session of the
@@ -370,15 +484,21 @@ impl Shell {
         self.connect_member(id, None, cx)
     }
 
+    fn connect_member(&mut self, id: &str, folder: Option<&str>, cx: &mut Context<Self>) -> Result<(), String> {
+        self.request_session(id, folder, None, false, cx)
+    }
+
     /// `connect_profile` for one connection of a folder connect: an empty username
     /// comes from the folder, and the folder's saved password is the fallback
     /// (MainWindow::attemptTarget, lookupFileCredentials).
-    fn connect_member(&mut self, id: &str, folder: Option<&str>, cx: &mut Context<Self>) -> Result<(), String> {
+    /// MainWindow::requestSession. `replace`: reopen in that session tab (reconnectPane);
+    /// `prompt_only`: ask for credentials even when a saved password exists.
+    fn request_session(&mut self, id: &str, folder: Option<&str>, replace: Option<u64>, prompt_only: bool, cx: &mut Context<Self>) -> Result<(), String> {
         // MainWindow::requestSession: one credential attempt at a time.
         if self.review_events.is_some() {
             return Ok(());
         }
-        if let Some(index) = self.sessions.iter().position(|s| s.profile == id) {
+        if let (None, Some(index)) = (replace, self.sessions.iter().position(|s| s.profile == id)) {
             self.active_session = Some(index);
             cx.notify();
             return Ok(());
@@ -413,6 +533,8 @@ impl Shell {
             screen: self.screen_size,
             // The connection's Clipboard (inheriting Settings' default).
             clipboard: e.get("clipboard").and_then(|v| v.as_bool()).unwrap_or(false),
+            replace,
+            prompt_only,
         };
         if let Some(source) = folder.and_then(|f| doc.get(f)) {
             if connect.username.is_empty() {
@@ -439,7 +561,7 @@ impl Shell {
         }
         // A native file's saved passwords are used only after the user reviews them.
         let reviewable = match &self.document {
-            Some(doc) if doc.unlocked && doc.vault.review_required() => doc.vault.reviewable(),
+            Some(doc) if !prompt_only && doc.unlocked && doc.vault.review_required() => doc.vault.reviewable(),
             _ => Vec::new(),
         };
         if !reviewable.is_empty() {
@@ -515,7 +637,7 @@ impl Shell {
     /// own, else its folder's in a folder connect) connects without asking.
     fn lookup_credentials(&mut self, attempt: Attempt, cx: &mut Context<Self>) -> Result<(), String> {
         let Attempt { mut connect, request, folder } = attempt;
-        let saved = self.document.as_ref().and_then(|doc| {
+        let saved = self.document.as_ref().filter(|_| !connect.prompt_only).and_then(|doc| {
             let account = cmremote_connections::Account::new(&connect.protocol, &connect.host, connect.port, &connect.username, &connect.domain)
                 .normalize()?;
             doc.password(&connect.profile, &account).or_else(|| doc.folder_password(folder.as_deref()?))
@@ -625,9 +747,18 @@ impl Shell {
         use crate::sessions::{StateChange, View};
         // ConnectionIcons::profile for the session dock's icon.
         let icon = self.document.as_ref().and_then(|doc| doc.get(&connect.profile)).map(|p| p.effective_str("icon").to_string()).unwrap_or_default();
+        let replace = connect.replace.and_then(|id| self.sessions.iter().position(|tab| tab.id == id));
         let mut tab = crate::sessions::SessionTab::open(connect, crate::config::icon_path(&icon, false), &self.data, cx)?;
-        tab.id = self.next_session_id;
-        self.next_session_id += 1;
+        match replace {
+            Some(index) => {
+                tab.id = self.sessions[index].id;
+                tab.smart_size = self.sessions[index].smart_size;
+            }
+            None => {
+                tab.id = self.next_session_id;
+                self.next_session_id += 1;
+            }
+        }
         // MainWindow::attachSession's notification.
         self.notices.push(crate::notifications::Notice::information(format!("Opening {}", tab.description)));
         let profile = tab.profile.clone();
@@ -636,8 +767,16 @@ impl Shell {
             View::Terminal(view) => cx.subscribe(view, move |this, _, change: &StateChange, cx| this.session_state(&profile, change.name, &change.detail, cx)),
         };
         tab.subscriptions.push(subscription);
-        self.sessions.push(tab);
-        self.active_session = Some(self.sessions.len() - 1);
+        match replace {
+            Some(index) => {
+                self.sessions[index] = tab;
+                self.active_session = Some(index);
+            }
+            None => {
+                self.sessions.push(tab);
+                self.active_session = Some(self.sessions.len() - 1);
+            }
+        }
         cx.notify();
         Ok(())
     }
@@ -907,7 +1046,11 @@ impl Shell {
         let Some(menu) = self.menu.take() else { return };
         cx.notify();
         let Some(crate::menu::Item::Action { name, enabled: true, submenu: false, .. }) = menu.items.get(index) else { return };
-        if let Err(error) = self.trigger(name, cx) {
+        let result = match self.menu_session.take() {
+            Some(id) => self.trigger_session(id, name, cx),
+            None => self.trigger(name, cx),
+        };
+        if let Err(error) = result {
             self.notices.push(crate::notifications::Notice::error(error));
         }
     }
@@ -1068,6 +1211,7 @@ impl Ctx<'_> {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window_bounds = window.bounds();
+        self.window_handle = Some(window.window_handle());
         if self.sessions.iter().any(|tab| matches!(tab.view, crate::sessions::View::Desktop(_))) {
             // Focus and activation changes re-render the window; apply them after this frame.
             cx.defer_in(window, |this, window, cx| this.refresh_clipboard_focus(Some(window), cx));
@@ -1263,7 +1407,7 @@ impl Shell {
     /// A session panel: an ADS dock area (theme.qss `sessionPanel`) whose title bar holds one
     /// CDockWidgetTab per session, over the open SessionPane: its status label, then the
     /// desktop or terminal.
-    fn session_panel(&self, ctx: &Ctx, x: f32, y: f32, w: f32, h: f32, cx: &mut App) -> Div {
+    fn session_panel(&self, ctx: &Ctx, x: f32, y: f32, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
         let p = ctx.p;
         // Session focus is not tracked yet: the strip shows the unfocused colors.
         let focused = false;
@@ -1271,16 +1415,12 @@ impl Shell {
         let bar = m::DOCK_TITLE;
         let strip_line = if focused { p.accent } else { p.mid };
         let mut strip = at(0., 0., w - 2., bar + 2.).bg(p.window).child(at(0., bar, w - 2., 2.).bg(strip_line));
-        let mut tab_x = 0.;
-        for (index, tab) in self.sessions.iter().enumerate() {
+        let spans = self.session_tab_spans(cx);
+        for (index, (tab, (tab_x, tab_w))) in self.sessions.iter().zip(spans).enumerate() {
             let active = self.active_session == Some(index);
-            // CDockWidgetTab[session]: QSS padding 0 2 0 8, the layout's 8 px left margin, the
-            // 16 px icon, 6 px, the caption (its advance), 4 px, the close button (16 px with
-            // 1 px margins, a 10 px icon), then 5 px.
             let advance = qtext::fonts(cx).map(|f| f.width(&tab.caption, Weight::Regular, font::SIZE)).unwrap_or(0.).round();
             let label_x = 8. + 8. + 16. + 6.;
             let close_x = label_x + advance + 4. + 1.;
-            let tab_w = close_x + 16. + 1. + 5. + 2.;
             let mut cell = at(tab_x, 0., tab_w, bar);
             if active {
                 cell = cell.bg(if focused { p.accent } else { p.mid });
@@ -1293,9 +1433,33 @@ impl Shell {
             cell = cell
                 .child(at(16., 2., 16., 16.).child(ctx.item_icon(&tab.icon.0, tab.icon.1, icons::Mode::Normal, cx)))
                 .child(at(label_x, 2., advance, 16.).child(qtext::text(tab.caption.clone(), color, Weight::Regular, Align::Center, false).size_full()))
-                .child(at(close_x, 2., 16., 16.).child(glyph(Glyph::Close, p.button_text).size_full()));
+                .child(
+                    at(close_x, 2., 16., 16.)
+                        .id(("session-tab-close", tab.id as usize))
+                        .child(glyph(Glyph::Close, p.button_text).size_full())
+                        // CDockWidgetTab's close button: MainWindow::closePane.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_session(index, cx);
+                        })),
+                );
+            let cell = cell
+                .id(("session-tab", tab.id as usize))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        this.active_session = Some(index);
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.open_session_menu(index, f32::from(event.position.x), f32::from(event.position.y), cx);
+                        cx.notify();
+                    }),
+                );
             strip = strip.child(cell);
-            tab_x += tab_w;
         }
         let body_h = h - 2. - (bar + 2.);
         let mut body = at(0., bar + 2., w - 2., body_h);
@@ -1640,7 +1804,7 @@ impl Shell {
             .child(at(5., 22., width - 10., height - 27.).overflow_hidden().child(qtext::paragraph(text, p.window_text, Weight::Regular, Align::Left).size_full()))
     }
 
-    fn general_panel(&self, ctx: &Ctx, layout: &Layout, cx: &mut App) -> Div {
+    fn general_panel(&self, ctx: &Ctx, layout: &Layout, cx: &mut Context<Self>) -> Div {
         let p = ctx.p;
         let x = m::LEFT_COLUMN + m::SPLITTER;
         if !self.sessions.is_empty() {

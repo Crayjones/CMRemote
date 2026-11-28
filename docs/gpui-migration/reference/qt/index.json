@@ -369,21 +369,14 @@
   ]
  },
  "dialog-review-passwords-dark": {
-  "scale": 2.0,
-  "grab": "QMessageBox",
-  "windows": [
-   {
-    "x": 0,
-    "y": 0,
-    "w": 420.0,
-    "h": 395.0,
-    "layer": 0
-   }
-  ],
-  "masks": [],
   "active": false,
+  "app": "qt",
+  "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
+  "grab": "QMessageBox",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
   "scenario": "dialog-review-passwords-dark",
-  "theme": "dark",
   "size": [
    1129,
    603
@@ -391,27 +384,27 @@
   "steps": [
    "connect ssh-gateway"
   ],
-  "platform": "macOS 27.0 arm64",
-  "app": "qt",
-  "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
-  "time": "2026-11-28T15:59:29"
+  "theme": "dark",
+  "time": "2026-11-28T15:59:29",
+  "windows": [
+   {
+    "h": 395.0,
+    "layer": 0,
+    "w": 420.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
  },
  "dialog-review-passwords-light": {
-  "scale": 2.0,
-  "grab": "QMessageBox",
-  "windows": [
-   {
-    "x": 0,
-    "y": 0,
-    "w": 420.0,
-    "h": 395.0,
-    "layer": 0
-   }
-  ],
-  "masks": [],
   "active": false,
+  "app": "qt",
+  "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
+  "grab": "QMessageBox",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
   "scenario": "dialog-review-passwords-light",
-  "theme": "light",
   "size": [
    1129,
    603
@@ -419,10 +412,17 @@
   "steps": [
    "connect ssh-gateway"
   ],
-  "platform": "macOS 27.0 arm64",
-  "app": "qt",
-  "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
-  "time": "2026-11-28T15:59:27"
+  "theme": "light",
+  "time": "2026-11-28T15:59:27",
+  "windows": [
+   {
+    "h": 395.0,
+    "layer": 0,
+    "w": 420.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
  },
  "main-default-dark": {
   "app": "qt",
@@ -732,6 +732,44 @@
    }
   ]
  },
+ "menu-session-vnc-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Session tab context menu of a VNC session whose password prompt was cancelled (needs the VNC fixture)",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-session-vnc-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-cancel",
+   "sleep 0.5",
+   "menu session"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T16:44:50",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   },
+   {
+    "h": 340,
+    "layer": 101,
+    "w": 318,
+    "x": 611,
+    "y": 296
+   }
+  ]
+ },
  "menu-tree-connection-dark": {
   "app": "qt",
   "description": "Connection context menu, dark",
@@ -810,7 +848,7 @@
    603
   ],
   "steps": [
-   "menu tree Connections \u2014 confCons.xml"
+   "menu tree Connections — confCons.xml"
   ],
   "theme": "light",
   "time": "2026-11-28T00:33:39",

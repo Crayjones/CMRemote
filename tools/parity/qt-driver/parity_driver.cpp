@@ -47,6 +47,9 @@
 //                                  (benchmarks: neither app renders a fully covered window)
 //   quit
 #include "Appearance.h"
+#include "DockWidget.h"
+#include "DockWidgetTab.h"
+#include "SessionPane.h"
 #include "ConnectionXml.h"
 #include "Branding.h"
 #include "DataPaths.h"
@@ -179,6 +182,16 @@ int main(int argc, char** argv) {
                 if (words.size() > 2) { auto* item = findItem(tree, line.section(' ', 2)); if (!item) return "error no-item"; tree->setCurrentItem(item); at = tree->visualItemRect(item).center(); }
             } else if (words[1] == "config") target = window.findChild<QWidget*>("configGrid");
             else if (words[1] == "notifications") target = window.findChild<QWidget*>("notificationsList");
+            else if (words[1] == "session") {
+                // The open session's dock tab (MainWindow::sessionMenu).
+                for (auto* pane : window.findChildren<SessionPane*>()) {
+                    if (!pane->isVisible()) continue;
+                    for (QWidget* w = pane; w; w = w->parentWidget())
+                        if (auto* dock = qobject_cast<ads::CDockWidget*>(w)) { target = dock->tabWidget(); break; }
+                    if (target) break;
+                }
+                if (target) at = target->rect().center();
+            }
             if (!target) return "error no-target";
             QTimer::singleShot(0, target, [target, at] { contextMenu(target, at); });
             return "ok";
@@ -214,6 +227,7 @@ int main(int argc, char** argv) {
                 const auto r = menu->actionGeometry(action);
                 QString flags; if (action->isEnabled()) flags += 'e'; if (action->isSeparator()) flags += 's';
                 if (action->menu()) flags += 'm'; if (!action->icon().isNull()) flags += 'i';
+                if (action->isCheckable()) flags += action->isChecked() ? "cx" : "c";
                 out << action->objectName() + "|" + action->text() + "|" + action->shortcut().toString(QKeySequence::NativeText) + "|" + flags
                        + QString("|%1,%2,%3,%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
             }
