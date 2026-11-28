@@ -9,3 +9,21 @@ publish.workspace = true
 gpui-kit.workspace = true
 cmremote-remote-protocols = { path = "../remote-protocols" }
 cmremote-remote-view = { path = "../remote-view" }
+remotemanager-core = { path = "../../../core" }
+cmremote-assets = { path = "../assets" }
+cmremote-connections = { path = "../connections" }
+cmremote-theme = { path = "../theme" }
+chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
+futures = "=0.3.34"
+# GPUI's RenderImage takes image::Frame; png/ico decode the embedded icons as Qt does.
+image = { version = "=0.25.10", default-features = false, features = ["png", "ico"] }
+serde_json = "=1.0.151"
+# Qt shapes with HarfBuzz (AAT 'trak' applied); harfrust is HarfBuzz's Rust port.
+harfrust = "=0.5.2"
+core-text = "=21.0.0"
+core-graphics = "=0.24.0"
+smallvec = "=1.16.6"
+
+[features]
+# Parity tooling: offscreen capture through GPUI's test-support renderer hooks.
+parity = ["gpui-kit/test-support"]

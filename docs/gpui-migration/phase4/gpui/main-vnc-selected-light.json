@@ -1,0 +1,28 @@
+{
+ "scale": 2.0,
+ "offscreen": true,
+ "windows": [
+  {
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "layer": 0
+  }
+ ],
+ "masks": [],
+ "active": false,
+ "scenario": "main-vnc-selected-light",
+ "theme": "light",
+ "size": [
+  1129,
+  603
+ ],
+ "steps": [
+  "select kiosk"
+ ],
+ "platform": "macOS 27.0 arm64",
+ "app": "gpui",
+ "description": "VNC connection Config fields",
+ "time": "2026-11-28T02:03:44"
+}

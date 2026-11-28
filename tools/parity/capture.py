@@ -12,6 +12,11 @@ input is sent. Scenarios that need focus or a real pointer are marked
   .dev/parity-venv/bin/python tools/parity/capture.py qt   [--only NAME] [--foreground]
   .dev/parity-venv/bin/python tools/parity/capture.py gpui [--only NAME]
 
+GPUI main-window captures come from the app itself (`capture PATH`: GPUI's Metal
+renderer drawing the window offscreen), because GPUI stops drawing occluded
+windows. That image has no native chrome (traffic lights, corner rounding);
+compare.py masks those regions in both apps (see CHROME_MASKS there).
+
 Output: build/parity/captures/<app>/<scenario>.png plus <scenario>.json (platform,
 scale, window bounds, state) and an index.json.
 """
@@ -161,6 +166,18 @@ def capture_windows(pid, path, mode):
     return {'scale': scale, 'windows': [{k: w[k] for k in ('x', 'y', 'w', 'h', 'layer')} for w, _ in shots]}
 
 
+def capture_offscreen(control, pid, path):
+    """GPUI: the app renders its own window to PNG (see module docstring)."""
+    from PIL import Image
+    control.send(f'capture {path}')
+    found = windows(pid)
+    found.sort(key=lambda w: (w['layer'], -w['w'] * w['h']))
+    main = found[0] if found else {'x': 0, 'y': 0, 'w': 0, 'h': 0, 'layer': 0}
+    image = Image.open(path)
+    scale = image.width / main['w'] if main['w'] else 2.0
+    return {'scale': scale, 'offscreen': True, 'windows': [{k: main[k] for k in ('x', 'y', 'w', 'h', 'layer')}]}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('app', choices=sorted(APPS))
@@ -198,7 +215,10 @@ def main():
                 control.send(step)
             time.sleep(scenario.get('settle', 0.6))
             mode = scenario.get('capture', 'popups' if scenario.get('popups') else 'main')
-            meta = capture_windows(session['pid'], out / f'{name}.png', mode)
+            if args.app == 'gpui' and mode == 'main':
+                meta = capture_offscreen(control, session['pid'], out / f'{name}.png')
+            else:
+                meta = capture_windows(session['pid'], out / f'{name}.png', mode)
             meta['masks'] = scenario.get('masks', [])
             # Inactive chrome is the baseline; flag captures where something activated the app.
             front = subprocess.run(['osascript', '-e', 'tell application "System Events" to get unix id of first process whose frontmost is true'],

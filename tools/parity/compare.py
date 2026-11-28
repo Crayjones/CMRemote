@@ -14,6 +14,8 @@ and a report.json with per-scenario metrics:
   regions      bounding boxes (points) of the largest differing areas, to direct fixes
 
 Masks from the scenario metadata (wall-clock text) are excluded from every metric.
+When the candidate was rendered offscreen (GPUI `capture`, no native window chrome),
+CHROME_MASKS also exclude the traffic lights and the four rounded window corners.
 
   .dev/parity-venv/bin/python tools/parity/compare.py [--ref build/parity/captures/qt]
       [--cand build/parity/captures/gpui] [--out build/parity/compare] [--only NAME]
@@ -29,6 +31,16 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 TOLERANCE = 8
+# Native chrome missing from offscreen renders, in points: traffic lights (x 8/31/54,
+# y 8, 16 px, plus their shadow) and the 12 px rounded corners of a macOS window.
+TRAFFIC_LIGHTS = [0, 0, 76, 31]
+CORNER = 12
+
+
+def chrome_masks(size):
+    w, h = size
+    return [TRAFFIC_LIGHTS, [0, 0, CORNER, CORNER], [w - CORNER, 0, CORNER, CORNER],
+            [0, h - CORNER, CORNER, CORNER], [w - CORNER, h - CORNER, CORNER, CORNER]]
 
 
 def load(path):
@@ -135,8 +147,10 @@ def main():
             continue
         meta = json.loads(meta_path.read_text())
         cand_meta = json.loads((cand / f'{name}.json').read_text()) if (cand / f'{name}.json').exists() else {}
-        metrics, triptych, overlay = compare(load(ref / f'{name}.png'), load(cand / f'{name}.png'),
-                                             meta.get('masks', []), meta['scale'])
+        masks = list(meta.get('masks', []))
+        if cand_meta.get('offscreen'):
+            masks += chrome_masks(meta.get('size', [1129, 603]))
+        metrics, triptych, overlay = compare(load(ref / f'{name}.png'), load(cand / f'{name}.png'), masks, meta['scale'])
         metrics['activation_mismatch'] = bool(meta.get('active')) != bool(cand_meta.get('active'))
         cv2.imwrite(str(out / f'{name}-diff.png'), triptych)
         cv2.imwrite(str(out / f'{name}-overlay.png'), overlay)

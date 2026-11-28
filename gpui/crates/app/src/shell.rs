@@ -1,0 +1,702 @@
+//! The main window (Qt `MainWindow` with `ShellUi`): the Quick Connect title
+//! row, the Connections and Config panes docked on the left, the General
+//! panel and the Notifications strip. Geometry is Qt's: theme.qss metrics,
+//! Fusion painting, QSplitter proportions and the measured macOS layout
+//! (docs/gpui-migration/01-audit.md §5).
+
+use crate::config::{self, Entry, Subject};
+use crate::document::{Document, Kind};
+use crate::fusion::{self, Arrow};
+use crate::icons;
+use crate::qtext::{self, Align, Weight};
+use cmremote_theme::{font, metrics as m, qcolor, CmTheme, Palette};
+use gpui_kit::*;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Selection {
+    Root,
+    Profile(String),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Pane {
+    Connections,
+    Config,
+    Notifications,
+}
+
+pub struct Shell {
+    pub document: Option<Document>,
+    pub root_expanded: bool,
+    pub expanded: HashSet<String>,
+    pub selection: Selection,
+    pub config_key: &'static str,
+    pub categorized: bool,
+    pub help_visible: bool,
+    pub group_expanded: HashMap<&'static str, bool>,
+    pub notifications_open: bool,
+    pub focused: Pane,
+    pub quick_connect: bool,
+    pub notices: Vec<crate::notifications::Notice>,
+}
+
+/// One visible tree row.
+struct TreeRow {
+    selection: Selection,
+    depth: usize,
+    text: String,
+    icon: (String, bool),
+    children: bool,
+    open: bool,
+}
+
+/// Window geometry derived like Qt's dock splitters (ShellUi::resetDocks):
+/// the left column is 226 px, Connections and Config split 21:25, Config's
+/// grid and help split 170:65 with help at least 60 px, Notifications 95 px.
+struct Layout {
+    width: f32,
+    connections_h: f32,
+    config_y: f32,
+    config_h: f32,
+    grid_h: f32,
+    help_h: f32,
+    main_h: f32,
+}
+
+impl Layout {
+    fn new(width: f32, height: f32, notifications: bool) -> Self {
+        let dock_h = height - m::TITLE_ROW;
+        let main_h = if notifications { dock_h - m::SPLITTER - m::NOTIFICATIONS_HEIGHT } else { dock_h };
+        let available = main_h - m::SPLITTER;
+        let connections_h = (available * 21. / 46.).round();
+        let config_h = available - connections_h;
+        let contents = config_h - 2. - m::DOCK_TITLE - TOOLBAR_H;
+        let mut grid_h = ((contents - m::SPLITTER) * 170. / 235.).round();
+        let mut help_h = contents - m::SPLITTER - grid_h;
+        if help_h < m::HELP_MIN {
+            help_h = m::HELP_MIN;
+            grid_h = contents - m::SPLITTER - help_h;
+        }
+        Self {
+            width,
+            connections_h,
+            config_y: m::TITLE_ROW + connections_h + m::SPLITTER,
+            config_h,
+            grid_h,
+            help_h,
+            main_h,
+        }
+    }
+}
+
+/// A pane toolbar: 1 px padding around 25 px tool buttons.
+const TOOLBAR_H: f32 = 27.;
+const SEARCH_H: f32 = 24.;
+
+fn at(x: f32, y: f32, w: f32, h: f32) -> Div {
+    div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h))
+}
+
+/// A single-line label filling its box: Qt-shaped text, vertically centered (QStyle::drawItemText).
+fn label(text: impl Into<SharedString>, color: Rgba) -> Div {
+    div().size_full().child(qtext::text(text, color, Weight::Regular, Align::Left, false).size_full())
+}
+
+/// `label` with weight and right elision (item views elide with "…").
+fn cell(text: impl Into<SharedString>, color: Rgba, weight: Weight) -> Div {
+    div().size_full().child(qtext::text(text, color, weight, Align::Left, true).size_full())
+}
+
+impl Shell {
+    pub fn new(data: &PathBuf, preferences: &crate::Preferences) -> Self {
+        let path = data.join("confCons.xml");
+        let mut notices = Vec::new();
+        let document = match Document::open(&path) {
+            Ok(doc) => {
+                notices.push(crate::notifications::Notice::information(format!("Opened {}", doc.path.display())));
+                Some(doc)
+            }
+            // MainWindow::fail: the error goes to the notifications (the warning
+            // QMessageBox that also opens outside test mode is not ported yet).
+            Err(error) => {
+                notices.push(crate::notifications::Notice::error(error));
+                None
+            }
+        };
+        Self {
+            document,
+            root_expanded: true,
+            expanded: HashSet::new(),
+            selection: Selection::Root,
+            config_key: "name",
+            categorized: preferences.categorized,
+            help_visible: preferences.property_help,
+            group_expanded: HashMap::new(),
+            notifications_open: false,
+            focused: Pane::Connections,
+            quick_connect: preferences.quick_connect,
+            notices,
+        }
+    }
+
+    pub fn root_text(&self) -> String {
+        self.document.as_ref().map(|d| format!("Connections — {}", d.file_name())).unwrap_or_default()
+    }
+
+    fn rows(&self) -> Vec<TreeRow> {
+        let mut rows = Vec::new();
+        let Some(doc) = &self.document else { return rows };
+        rows.push(TreeRow {
+            selection: Selection::Root,
+            depth: 0,
+            text: self.root_text(),
+            icon: ("original/ASPWebSite_16x.png".into(), true),
+            children: doc.children(None).next().is_some(),
+            open: self.root_expanded,
+        });
+        if self.root_expanded {
+            self.push_children(doc, None, 1, &mut rows);
+        }
+        rows
+    }
+
+    fn push_children(&self, doc: &Document, parent: Option<&str>, depth: usize, rows: &mut Vec<TreeRow>) {
+        for profile in doc.children(parent) {
+            let open = self.expanded.contains(&profile.id);
+            let children = doc.children(Some(&profile.id)).next().is_some();
+            rows.push(TreeRow {
+                selection: Selection::Profile(profile.id.clone()),
+                depth,
+                text: profile.name.clone(),
+                icon: config::icon_path(profile.effective_str("icon"), profile.kind == Kind::Folder),
+                children,
+                open,
+            });
+            if open {
+                self.push_children(doc, Some(&profile.id), depth + 1, rows);
+            }
+        }
+    }
+
+    /// Finds a tree item by its text, as the parity driver's findItem does.
+    pub fn find(&self, text: &str) -> Option<Selection> {
+        if text == self.root_text() {
+            return Some(Selection::Root);
+        }
+        let doc = self.document.as_ref()?;
+        doc.profiles.iter().find(|p| p.name == text).map(|p| Selection::Profile(p.id.clone()))
+    }
+
+    /// Expands every ancestor so `selection` is visible.
+    pub fn reveal(&mut self, selection: &Selection) {
+        let Selection::Profile(id) = selection else { return };
+        self.root_expanded = true;
+        let mut parent = self.document.as_ref().and_then(|d| d.get(id)).and_then(|p| p.parent.clone());
+        while let Some(id) = parent {
+            self.expanded.insert(id.clone());
+            parent = self.document.as_ref().and_then(|d| d.get(&id)).and_then(|p| p.parent.clone());
+        }
+    }
+
+    pub fn set_expanded(&mut self, selection: &Selection, open: bool) {
+        match selection {
+            Selection::Root => self.root_expanded = open,
+            Selection::Profile(id) => {
+                if open {
+                    self.expanded.insert(id.clone());
+                } else {
+                    self.expanded.remove(id);
+                }
+            }
+        }
+    }
+
+    pub fn select(&mut self, selection: Selection) {
+        if self.selection != selection {
+            self.selection = selection;
+            // ProfileEditor::load → rows(): the current row returns to Name, and
+            // setCurrentKey expands its category.
+            self.config_key = "name";
+            if let Some(field) = config::field(self.config_key, self.selection == Selection::Root) {
+                self.group_expanded.insert(field.category, true);
+            }
+        }
+    }
+
+    fn category_expanded(&self, category: &str) -> bool {
+        self.group_expanded.get(category).copied().unwrap_or(true)
+    }
+
+    fn subject(&self) -> Option<Subject<'_>> {
+        let doc = self.document.as_ref()?;
+        Some(match &self.selection {
+            Selection::Root => Subject::Document(doc),
+            Selection::Profile(id) => Subject::Profile(doc, doc.get(id)?),
+        })
+    }
+}
+
+// ---- Rendering ---------------------------------------------------------------
+
+pub(crate) struct Ctx<'a> {
+    pub p: &'a Palette,
+    pub dark: bool,
+    pub scale: f32,
+}
+
+impl Ctx<'_> {
+    fn icon(&self, path: &str, themed: bool, enabled: bool, cx: &mut App) -> AnyElement {
+        let mode = if enabled { icons::Mode::Normal } else { icons::Mode::Disabled(icons::Mode::rgb(self.p.window)) };
+        self.icon_mode(path, themed, mode, cx)
+    }
+
+    pub(crate) fn icon_mode(&self, path: &str, themed: bool, mode: icons::Mode, cx: &mut App) -> AnyElement {
+        self.icon_filtered(path, themed, mode, icons::Filter::Smooth, cx)
+    }
+
+    /// An item view's icon (QIcon::paint: nearest-neighbor scaling).
+    pub(crate) fn item_icon(&self, path: &str, themed: bool, mode: icons::Mode, cx: &mut App) -> AnyElement {
+        self.icon_filtered(path, themed, mode, icons::Filter::Nearest, cx)
+    }
+
+    fn icon_filtered(&self, path: &str, themed: bool, mode: icons::Mode, filter: icons::Filter, cx: &mut App) -> AnyElement {
+        match icons::icon_filtered(path, themed && self.dark, mode, self.scale, filter, cx) {
+            Some(image) => img(ImageSource::Render(image)).w(px(icons::ICON)).h(px(icons::ICON)).into_any_element(),
+            None => div().w(px(icons::ICON)).h(px(icons::ICON)).into_any_element(),
+        }
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = *CmTheme::get(cx);
+        let dark = cx.global::<CmTheme>().dark;
+        let ctx = Ctx { p: &palette, dark, scale: window.scale_factor() };
+        let size = window.viewport_size();
+        let layout = Layout::new(f32::from(size.width), f32::from(size.height), self.notifications_open);
+
+        let mut root = div()
+            .id("shell")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(palette.window)
+            .font_family(font::FAMILY)
+            .text_size(px(font::SIZE))
+            .line_height(px(font::LINE_HEIGHT))
+            .text_color(palette.window_text);
+        root = root.child(self.title_row(&ctx, &layout, cx));
+        root = root.child(self.connections_pane(&ctx, &layout, cx));
+        root = root.child(self.config_pane(&ctx, &layout, cx));
+        root = root.child(self.general_panel(&ctx, &layout));
+        if self.notifications_open {
+            root = root.child(crate::notifications::pane(self, &ctx, &layout_bottom(&layout), cx));
+        }
+        root
+    }
+}
+
+/// Where the Notifications strip goes: full width under the left column and General.
+pub struct BottomArea {
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+fn layout_bottom(layout: &Layout) -> BottomArea {
+    BottomArea { y: m::TITLE_ROW + layout.main_h + m::SPLITTER, width: layout.width, height: m::NOTIFICATIONS_HEIGHT }
+}
+
+/// Dock glyphs (Appearance.cpp DockGlyph): drawn at 16 px from a 10 px design, 1.2 px stroke, square caps.
+#[derive(Clone, Copy)]
+pub enum Glyph {
+    Close,
+    Pin,
+}
+
+pub fn glyph(glyph: Glyph, color: Rgba) -> Canvas<()> {
+    canvas(|_, _, _| (), move |bounds, _, window, _| {
+        let side = f32::from(bounds.size.width.min(bounds.size.height));
+        let scale = side / 10.;
+        let ox = f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - side) / 2.;
+        let oy = f32::from(bounds.origin.y) + (f32::from(bounds.size.height) - side) / 2.;
+        let p = |x: f32, y: f32| point(px(ox + x * scale), px(oy + y * scale));
+        let stroke = || {
+            PathBuilder::stroke(px(1.2 * scale)).with_style(PathStyle::Stroke(StrokeOptions {
+                line_width: 1.2 * scale,
+                line_cap: LineCap::Square,
+                line_join: LineJoin::Miter,
+                ..Default::default()
+            }))
+        };
+        let mut lines: Vec<[Point<Pixels>; 2]> = Vec::new();
+        let mut rects: Vec<(f32, f32, f32, f32)> = Vec::new();
+        match glyph {
+            Glyph::Close => {
+                lines.push([p(1.5, 1.5), p(8.5, 8.5)]);
+                lines.push([p(8.5, 1.5), p(1.5, 8.5)]);
+            }
+            Glyph::Pin => {
+                rects.push((3., 1., 4., 4.5));
+                lines.push([p(5.5, 1.5), p(5.5, 5.)]);
+                lines.push([p(1.5, 5.5), p(8.5, 5.5)]);
+                lines.push([p(5., 5.5), p(5., 9.5)]);
+            }
+        }
+        for (x, y, w, h) in rects {
+            let mut b = stroke();
+            b.add_polygon(&[p(x, y), p(x + w, y), p(x + w, y + h), p(x, y + h)], true);
+            if let Ok(path) = b.build() {
+                window.paint_path(path, color);
+            }
+        }
+        for [a, z] in lines {
+            let mut b = stroke();
+            b.move_to(a);
+            b.line_to(z);
+            if let Ok(path) = b.build() {
+                window.paint_path(path, color);
+            }
+        }
+    })
+}
+
+/// A Qt ADS dock area: 1 px button-colored frame and a 21 px title bar,
+/// accent-colored while the pane has focus, with pin and close buttons.
+pub fn dock_area(p: &Palette, x: f32, y: f32, w: f32, h: f32, title: &str, focused: bool, contents: Div, cx: &mut App) -> Div {
+    let title_bg = if focused { p.accent } else { p.button };
+    let title_fg = if focused { p.highlighted_text } else { p.button_text };
+    let bar_w = w - 2.;
+    // CDockWidgetTab: the title CElidingLabel sits 2 × round(height / 4) = 8 px in from
+    // the tab (after its 5 px QSS padding) and 2 px down, as wide as
+    // QFontMetrics::horizontalAdvance (rounded) and 16 px tall, text AlignCenter.
+    let advance = qtext::fonts(cx).map(|f| f.width(title, Weight::Regular, font::SIZE)).unwrap_or(0.);
+    at(x, y, w, h)
+        .bg(p.window)
+        .border_1()
+        .border_color(p.button)
+        .child(
+            at(0., 0., bar_w, m::DOCK_TITLE)
+                .bg(title_bg)
+                .child(
+                    at(m::DOCK_TITLE_TEXT_X - 1., 2., advance.round(), 16.)
+                        .child(qtext::text(title.to_string(), title_fg, Weight::Regular, Align::Center, false).size_full()),
+                )
+                .child(at(bar_w - 51. + 5., 2., 16., 16.).child(glyph(Glyph::Pin, p.button_text).size_full()))
+                .child(at(bar_w - 26. + 5., 2., 16., 16.).child(glyph(Glyph::Close, p.button_text).size_full())),
+        )
+        // Pane contents keep their 226 px minimum width; the area's frame clips them (as Qt does).
+        .child(at(0., m::DOCK_TITLE, bar_w, h - 2. - m::DOCK_TITLE).overflow_hidden().child(contents))
+}
+
+impl Shell {
+    fn title_row(&self, ctx: &Ctx, layout: &Layout, cx: &mut Context<Self>) -> Div {
+        let p = ctx.p;
+        let mut row = at(0., 0., layout.width, m::TITLE_ROW)
+            // TitleBarDecoration: window.darker(118) line on the row's last pixel.
+            .child(at(0., m::TITLE_ROW - 1.5, layout.width, 1.).bg(qcolor::darker(p.window, 118)));
+        if self.quick_connect {
+            row = row
+                .child(at(85., 3., 55., 25.).child(label("Connect:", p.window_text).h_full()))
+                .child(self.quick_connect_combo(ctx))
+                .child(self.rdp_button(ctx, cx))
+                .child(self.globe_button(ctx, cx));
+        }
+        // The window title, bold and centered on the row.
+        // TitleBarDecoration: a rect of the integer advance, moveCenter(width / 2, 16).
+        let advance = qtext::fonts(cx).map(|f| f.width("CMRemote", Weight::Bold, font::SIZE)).unwrap_or(70.).round();
+        let left = (layout.width / 2.).floor() - ((advance - 1.) / 2.).floor();
+        // It keeps 16 px clear of the rightmost toolbar control (QRect::right(), so
+        // x + width - 1): the globe button, or the traffic-light inset alone.
+        let controls = if self.quick_connect { 388. + 25. - 1. } else { m::TOOLBAR_START_X - 1. };
+        if left < controls + 16. {
+            return row;
+        }
+        row.child(at(left, 1., advance, m::TITLE_ROW).child(qtext::text("CMRemote", p.window_text, Weight::Bold, Align::Center, false).size_full()))
+    }
+
+    fn quick_connect_combo(&self, ctx: &Ctx) -> Div {
+        let p = ctx.p;
+        at(144., 3., 180., 24.)
+            .bg(p.base)
+            .border_1()
+            .border_color(p.mid)
+            // The line edit's text starts at the edit field (border 1 + padding 2) plus QLineEdit's 2 px margin.
+            .child(at(4., 0., 150., 22.).child(label("Hostname or IP", fusion::qss_placeholder(p.text)).h_full()))
+            // ::drop-down defaults: 16 px at the top right of the padding rect.
+            .child(fusion::qss_combo_drop_down(p.base, (178. - 16., 0., 16., 22.), ctx.scale))
+            .child(at(178. - 16., 0., 16., 22.).child(fusion::arrow(Arrow::Down, fusion::arrow_color(p)).size_full()))
+    }
+
+    fn rdp_button(&self, ctx: &Ctx, cx: &mut Context<Self>) -> Div {
+        let p = ctx.p;
+        at(328., 3., 56., 25.)
+            .child(fusion::panel_button(p, 44., 25., false))
+            .child(at(44., 0., 12., 25.).child(fusion::panel_button(p, 12., 25., false)))
+            .child(at(44., 0., 12., 25.).child(fusion::arrow(Arrow::Down, fusion::arrow_color(p)).size_full()))
+            .child(at(3., 4., 16., 16.).child(ctx.icon("original/Run_16x.png", true, true, cx)))
+            .child(at(21., 1., 22., 23.).child(qtext::sized("RDP", p.button_text, Weight::Regular, Align::Left, false, 10.).size_full()))
+    }
+
+    fn globe_button(&self, ctx: &Ctx, cx: &mut Context<Self>) -> Div {
+        let p = ctx.p;
+        at(388., 3., 25., 25.)
+            .child(fusion::panel_button(p, 25., 25., false))
+            .child(at(4., 4., 16., 16.).child(ctx.icon("original/ASPWebSite_16x.png", true, true, cx)))
+            .child(at(17., 17. + 0.29, 6., 6.).child(fusion::arrow(Arrow::Down, fusion::arrow_color(p)).size_full()))
+    }
+
+    /// A toolbar tool button (AutoRaise): a sunken panel only when checked.
+    fn tool_button(&self, ctx: &Ctx, x: f32, icon: &str, checked: bool, enabled: bool, menu: bool, cx: &mut Context<Self>) -> Div {
+        let mut button = at(x, 1., 25., 25.);
+        if checked {
+            button = button.child(fusion::panel_button(ctx.p, 25., 25., true));
+        }
+        button = button.child(at(4., 4., 16., 16.).child(ctx.icon(icon, !icon.starts_with("connection-icons/"), enabled, cx)));
+        if menu {
+            // CC_ToolButton HasMenu: a 6 px arrow at (right + 5 - 12, bottom - 12 + 4).
+            button = button.child(at(25. - 1. + 5. - 12., 25. - 12. + 4., 6., 6.).child(fusion::arrow(Arrow::Down, fusion::arrow_color(ctx.p)).size_full()));
+        }
+        button
+    }
+
+    fn connections_pane(&self, ctx: &Ctx, layout: &Layout, cx: &mut Context<Self>) -> Div {
+        let p = ctx.p;
+        // connectionsContents' minimum width; 2 px of it sit under the area's right frame.
+        let inner_w = m::LEFT_COLUMN;
+        let inner_h = layout.connections_h - 2. - m::DOCK_TITLE;
+        let tree_h = inner_h - TOOLBAR_H - SEARCH_H;
+        let toolbar = at(0., 0., inner_w, TOOLBAR_H)
+            .child(self.tool_button(ctx, 1., "original/AddItem_16x.png", false, true, false, cx))
+            .child(self.tool_button(ctx, 27., "original/AddFolder_16x.png", false, true, false, cx))
+            .child(self.tool_button(ctx, 53., "original/ExpandAll_16x.png", false, true, false, cx))
+            .child(self.tool_button(ctx, 79., "original/SortAscending_16x.png", false, true, true, cx));
+        let contents = div()
+            .size_full()
+            .child(toolbar)
+            .child(self.tree(ctx, inner_w, tree_h, cx))
+            .child(self.search(ctx, TOOLBAR_H + tree_h, inner_w, cx));
+        dock_area(p, 0., m::TITLE_ROW, m::LEFT_COLUMN, layout.connections_h, "Connections", self.focused == Pane::Connections, contents, cx)
+    }
+
+    fn tree(&self, ctx: &Ctx, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+        let p = ctx.p;
+        let mut tree = at(0., TOOLBAR_H, width, height).bg(p.base).overflow_hidden();
+        for (index, row) in self.rows().into_iter().enumerate() {
+            let y = index as f32 * m::TREE_ROW;
+            let selected = row.selection == self.selection;
+            let x = m::TREE_INDENT * (row.depth + 1) as f32;
+            let mut line = at(0., y, width, m::TREE_ROW);
+            if selected {
+                line = line.bg(p.highlight);
+            }
+            if row.children {
+                let arrow = if row.open { Arrow::Down } else { Arrow::Right };
+                line = line.child(at(x - m::TREE_INDENT, 0., m::TREE_INDENT, m::TREE_ROW).child(fusion::arrow(arrow, fusion::arrow_color(p)).size_full()));
+            }
+            let text_color = if selected { p.highlighted_text } else { p.text };
+            line = line
+                // The decoration rect is centered with integer division: (19 - 16) / 2 = 1.
+                .child(at(x + 3., 1., 16., 16.).child(ctx.item_icon(
+                    &row.icon.0,
+                    row.icon.1,
+                    if selected { icons::Mode::Selected(icons::Mode::rgb(p.highlight)) } else { icons::Mode::Normal },
+                    cx,
+                )))
+                .child(at(x + 25., -1., width - x - 25., m::TREE_ROW).child(label(row.text, text_color).h_full()));
+            let selection = row.selection.clone();
+            let toggles = row.children;
+            line = line.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.focused = Pane::Connections;
+                    let on_branch = f32::from(event.position.x) < x + 1.;
+                    if toggles && (on_branch || event.click_count == 2) {
+                        let open = this.is_open(&selection);
+                        this.set_expanded(&selection, !open);
+                    }
+                    if !on_branch || !toggles {
+                        this.select(selection.clone());
+                    }
+                    cx.notify();
+                }),
+            );
+            tree = tree.child(line);
+        }
+        tree
+    }
+
+    pub fn is_open(&self, selection: &Selection) -> bool {
+        match selection {
+            Selection::Root => self.root_expanded,
+            Selection::Profile(id) => self.expanded.contains(id),
+        }
+    }
+
+    fn search(&self, ctx: &Ctx, y: f32, width: f32, cx: &mut Context<Self>) -> Div {
+        let p = ctx.p;
+        at(0., y, width, SEARCH_H)
+            .bg(p.base)
+            .border_1()
+            .border_color(p.mid)
+            .child(at(6., 3., 16., 16.).child(ctx.icon("original/Search_16x.png", true, false, cx)))
+            .child(at(30., 0., width - 32., SEARCH_H - 2.).child(label("Search", fusion::qss_placeholder(p.text)).h_full()))
+    }
+
+    fn config_pane(&self, ctx: &Ctx, layout: &Layout, cx: &mut Context<Self>) -> Div {
+        let p = ctx.p;
+        let inner_w = m::LEFT_COLUMN;
+        let profile = match (&self.selection, &self.document) {
+            (Selection::Profile(id), Some(doc)) => doc.get(id),
+            _ => None,
+        };
+        let root = self.selection == Selection::Root;
+        let has_parent = profile.is_some_and(|p| p.parent.is_some());
+        let (icon_path, _) = config::icon_path(profile.map(|p| p.effective_str("icon")).unwrap_or_default(), profile.is_some_and(|p| p.kind == Kind::Folder));
+        let toolbar = at(0., 0., inner_w, TOOLBAR_H)
+            .child(self.tool_button(ctx, 1., "original/SchemaObjectProperty_16x.png", self.categorized, true, false, cx))
+            .child(self.tool_button(ctx, 27., "original/SortAscending_16x.png", !self.categorized, true, false, cx))
+            .child(fusion::toolbar_separator(p, 53., 1., 25.))
+            .child(self.tool_button(ctx, 60., "original/Property_16x.png", true, true, false, cx))
+            .child(self.tool_button(ctx, 86., "original/Schema_16x.png", false, has_parent, false, cx))
+            .child(self.tool_button(ctx, 112., "original/ExtendedProperty_16x.png", false, root, false, cx))
+            .child(self.tool_button(ctx, 138., "original/ViewDownBySchema_16x.png", false, root, false, cx))
+            .child(fusion::toolbar_separator(p, 164., 1., 25.))
+            .child(self.tool_button(ctx, 171., &icon_path, false, profile.is_some(), true, cx))
+            .child(self.tool_button(ctx, 197., "original/HostStatus_Check.png", false, profile.is_some_and(|p| p.kind == Kind::Connection), false, cx));
+        let grid_y = TOOLBAR_H;
+        let help_y = grid_y + layout.grid_h + m::SPLITTER;
+        let mut contents = div()
+            .size_full()
+            .child(toolbar)
+            .child(self.grid(ctx, grid_y, inner_w, layout.grid_h, cx))
+            .child(fusion::splitter_grip(0., grid_y + layout.grid_h, inner_w, m::SPLITTER));
+        if self.help_visible {
+            contents = contents.child(self.help(ctx, help_y, inner_w, layout.help_h));
+        }
+        dock_area(p, 0., layout.config_y, m::LEFT_COLUMN, layout.config_h, "Config", self.focused == Pane::Config, contents, cx)
+    }
+
+    fn grid(&self, ctx: &Ctx, y: f32, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+        let p = ctx.p;
+        let mut grid = at(0., y, width, height).bg(p.base).overflow_hidden();
+        let Some(subject) = self.subject() else { return grid };
+        // Rows under a collapsed category are hidden (ProfileEditor keeps each
+        // category's expansion by name across loads; categories start expanded).
+        let mut collapsed = false;
+        let entries: Vec<Entry> = config::entries(&subject, self.categorized)
+            .into_iter()
+            .filter(|entry| match entry {
+                Entry::Category(name) => {
+                    collapsed = !self.category_expanded(name);
+                    true
+                }
+                Entry::Property(_) => !collapsed,
+            })
+            .collect();
+        let visible_rows = (height / m::GRID_ROW).floor().max(1.);
+        let scrolls = entries.len() as f32 > visible_rows;
+        let view_w = if scrolls { width - m::SCROLLBAR } else { width };
+        // ProfileEditor::fitColumns: label column 140, leaving the value at least 80.
+        let label_w = (view_w - 80.).min(140.).max(40.);
+        let grid_line = qcolor::darker(p.base, 120);
+        let indent = 14.;
+        for (index, entry) in entries.iter().enumerate() {
+            let top = index as f32 * m::GRID_ROW;
+            let mut row = at(0., top, view_w, m::GRID_ROW);
+            match entry {
+                Entry::Category(name) => {
+                    let arrow = if self.category_expanded(name) { Arrow::Down } else { Arrow::Right };
+                    let name: &'static str = name;
+                    row = row
+                        .bg(p.dark)
+                        .child(at(0., 0., indent, m::GRID_ROW).child(fusion::arrow(arrow, fusion::arrow_color(p)).size_full()))
+                        .child(at(indent + 3., -0.5, view_w - indent - 3., m::GRID_ROW - 1.).child(label(name.to_string(), p.bright_text).h_full()))
+                        // QTreeView: the branch indicator toggles; so does a double-click on the row.
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                this.focused = Pane::Config;
+                                let on_branch = f32::from(event.position.x) < indent;
+                                if on_branch || event.click_count == 2 {
+                                    let expanded = this.category_expanded(name);
+                                    this.group_expanded.insert(name, !expanded);
+                                }
+                                cx.notify();
+                            }),
+                        );
+                }
+                Entry::Property(property) => {
+                    let selected = property.key == self.config_key;
+                    let text = if selected { p.highlighted_text } else { p.text };
+                    if selected {
+                        row = row.bg(p.highlight);
+                    }
+                    let weight = if property.local { Weight::Bold } else { Weight::Regular };
+                    row = row.child(at(indent * 2. + 3., -0.5, label_w - indent * 2. - 3. - 3., m::GRID_ROW - 1.).child(cell(property.label, text, weight)));
+                    let mut value_x = label_w + 3.;
+                    if let Some(icon) = &property.icon {
+                        row = row.child(at(label_w + 3., 3., 16., 16.).child(ctx.icon(icon, false, true, cx)));
+                        value_x += 16. + 4.;
+                    }
+                    row = row.child(at(value_x, -0.5, view_w - value_x - 3., m::GRID_ROW - 1.).child(cell(property.value.clone(), text, Weight::Regular)));
+                    // Column separator: QtPropertyEditorDelegate draws it at opt.rect.right()
+                    // (label_w - 1), an aliased 1 px line covering ±0.5 px around it.
+                    row = row.child(at(label_w - 1.5, 0., 1., m::GRID_ROW).bg(grid_line));
+                    let key = property.key;
+                    row = row.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            this.focused = Pane::Config;
+                            this.config_key = key;
+                            cx.notify();
+                        }),
+                    );
+                }
+            }
+            // Row grid line at the row's bottom pixel.
+            row = row.child(at(0., m::GRID_ROW - 1.5, view_w, 1.).bg(grid_line));
+            grid = grid.child(row);
+        }
+        if scrolls {
+            let page = visible_rows;
+            let range = entries.len() as f32 - page;
+            // QCommonStyle: pageStep × track / (range + pageStep), integer division.
+            let length = (height * page / (range + page)).floor().max(24.);
+            grid = grid.child(
+                at(view_w, 0., m::SCROLLBAR, height)
+                    .bg(p.window)
+                    .child(at(3., 2., m::SCROLLBAR - 6., length - 4.).rounded(px(m::SCROLL_HANDLE_RADIUS)).bg(p.placeholder_text)),
+            );
+        }
+        grid
+    }
+
+    fn help(&self, ctx: &Ctx, y: f32, width: f32, height: f32) -> Div {
+        let p = ctx.p;
+        let (title, text) = match self.subject() {
+            Some(subject) => config::help(&subject, self.config_key),
+            None => ("Connections".into(), "Select a connection or folder to edit its settings.".into()),
+        };
+        at(0., y, width, height)
+            .bg(p.window)
+            .border_t_1()
+            .border_color(p.button)
+            .overflow_hidden()
+            // configHelpLayout: margins 5, spacing 2; the title is one 16 px line.
+            .child(at(5., 4., width - 10., 16.).child(qtext::text(title, p.window_text, Weight::Bold, Align::Left, false).size_full()))
+            .child(at(5., 22., width - 10., height - 27.).overflow_hidden().child(qtext::paragraph(text, p.window_text, Weight::Regular, Align::Left).size_full()))
+    }
+
+    fn general_panel(&self, ctx: &Ctx, layout: &Layout) -> Div {
+        let p = ctx.p;
+        let x = m::LEFT_COLUMN + m::SPLITTER;
+        at(x, m::TITLE_ROW, layout.width - x, layout.main_h)
+            .bg(p.base)
+            .border_1()
+            .border_color(p.button)
+            .child(qtext::text("Double-click a connection to open it here.", p.placeholder_text, Weight::Regular, Align::Center, false).size_full())
+    }
+}

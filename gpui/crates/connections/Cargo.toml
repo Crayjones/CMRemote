@@ -1,0 +1,13 @@
+[package]
+name = "cmremote-connections"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Interim reader: mRemoteNG confCons.xml to the core projection (rules of app/ConnectionXml.cpp)"
+
+[dependencies]
+roxmltree = "=0.21.2"
+serde_json = "=1.0.151"
+
+[dev-dependencies]
+remotemanager-core = { path = "../../../core" }

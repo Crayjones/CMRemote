@@ -19,6 +19,7 @@
 //   close-popups                   close menus and dialogs
 //   hover OBJECTNAME               (reserved; hover needs a real pointer, see capture.py)
 //   windows                        list top-level windows "title|x,y,w,h" for capture
+//   widgets                        list visible widgets "class|name|x,y,w,h[|label text]"
 //   quit
 #include "Appearance.h"
 #include "Branding.h"
@@ -30,6 +31,7 @@
 #include <QCommandLineParser>
 #include <QContextMenuEvent>
 #include <QDir>
+#include <QLabel>
 #include <QFile>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -126,6 +128,19 @@ int main(int argc, char** argv) {
             for (auto* widget : QApplication::topLevelWidgets()) if (widget->isVisible()) {
                 const auto g = widget->frameGeometry();
                 out << widget->metaObject()->className() + QString("|") + widget->windowTitle() + QString("|%1,%2,%3,%4").arg(g.x()).arg(g.y()).arg(g.width()).arg(g.height());
+            }
+            return "ok " + out.join(";");
+        }
+        if (command == "widgets") {
+            // Every visible widget's class, objectName and geometry in window
+            // coordinates, so the GPUI port can take exact layout from Qt.
+            QStringList out;
+            for (auto* widget : window.findChildren<QWidget*>()) if (widget->isVisible()) {
+                const auto origin = widget->mapTo(&window, QPoint(0, 0));
+                QString extra;
+                if (auto* label = qobject_cast<QLabel*>(widget)) extra = "|" + label->text();
+                out << widget->metaObject()->className() + QString("|") + widget->objectName()
+                       + QString("|%1,%2,%3,%4").arg(origin.x()).arg(origin.y()).arg(widget->width()).arg(widget->height()) + extra;
             }
             return "ok " + out.join(";");
         }
