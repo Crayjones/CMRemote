@@ -1,0 +1,2050 @@
+{
+ "ConfigPane.ui": {
+  "actions": {},
+  "root": {
+   "children": [
+    {
+     "children": [
+      {
+       "class": "QToolBar",
+       "name": "configToolbar",
+       "properties": {
+        "iconSize": {
+         "height": 16,
+         "width": 16
+        },
+        "movable": false
+       }
+      },
+      {
+       "children": [
+        {
+         "class": "QtTreePropertyBrowser",
+         "name": "configGrid"
+        },
+        {
+         "children": [
+          {
+           "children": [
+            {
+             "class": "QLabel",
+             "name": "configHelpTitle",
+             "properties": {
+              "text": "Name",
+              "textFormat": "Qt::PlainText"
+             }
+            },
+            {
+             "class": "QLabel",
+             "name": "configHelpText",
+             "properties": {
+              "alignment": "Qt::AlignLeft|Qt::AlignTop",
+              "text": "This is the name displayed in the connections tree.",
+              "textFormat": "Qt::PlainText",
+              "wordWrap": true
+             }
+            },
+            {
+             "class": "spacer",
+             "name": "configHelpSpacer",
+             "properties": {
+              "orientation": "Qt::Vertical",
+              "sizeHint": {
+               "height": 0,
+               "width": 0
+              }
+             }
+            }
+           ],
+           "class": "QVBoxLayout",
+           "name": "configHelpLayout",
+           "properties": {
+            "bottomMargin": 5,
+            "leftMargin": 5,
+            "rightMargin": 5,
+            "spacing": 2,
+            "topMargin": 5
+           }
+          }
+         ],
+         "class": "QWidget",
+         "name": "configHelp",
+         "properties": {
+          "minimumSize": {
+           "height": 60,
+           "width": 0
+          }
+         }
+        }
+       ],
+       "class": "QSplitter",
+       "name": "configSplitter",
+       "properties": {
+        "childrenCollapsible": false,
+        "orientation": "Qt::Vertical"
+       }
+      }
+     ],
+     "class": "QVBoxLayout",
+     "name": "configLayout",
+     "properties": {
+      "bottomMargin": 0,
+      "leftMargin": 0,
+      "rightMargin": 0,
+      "spacing": 0,
+      "topMargin": 0
+     }
+    }
+   ],
+   "class": "QWidget",
+   "name": "configContents",
+   "properties": {
+    "minimumSize": {
+     "height": 180,
+     "width": 226
+    }
+   }
+  }
+ },
+ "ConnectionsPane.ui": {
+  "actions": {},
+  "root": {
+   "children": [
+    {
+     "children": [
+      {
+       "class": "QToolBar",
+       "name": "connectionsToolbar",
+       "properties": {
+        "iconSize": {
+         "height": 16,
+         "width": 16
+        },
+        "movable": false
+       }
+      },
+      {
+       "children": [
+        {
+         "children": [
+          {
+           "class": "item",
+           "name": "",
+           "properties": {
+            "icon": ":/original/Connection.ico",
+            "text": "server01"
+           }
+          }
+         ],
+         "class": "item",
+         "properties": {
+          "icon": ":/original/ASPWebSite_16x.png",
+          "text": "Connections"
+         }
+        },
+        {
+         "children": [],
+         "class": "item",
+         "properties": {
+          "icon": ":/original/PuttySessions.png",
+          "text": "PuTTY Saved Sessions"
+         }
+        }
+       ],
+       "class": "ConnectionTree",
+       "name": "connectionTree",
+       "properties": {
+        "headerHidden": true,
+        "indentation": 16,
+        "selectionMode": "QAbstractItemView::SingleSelection"
+       }
+      },
+      {
+       "class": "QLineEdit",
+       "name": "searchEdit",
+       "properties": {
+        "clearButtonEnabled": true,
+        "placeholderText": "Search"
+       }
+      }
+     ],
+     "class": "QVBoxLayout",
+     "name": "connectionsLayout",
+     "properties": {
+      "bottomMargin": 0,
+      "leftMargin": 0,
+      "rightMargin": 0,
+      "spacing": 0,
+      "topMargin": 0
+     }
+    }
+   ],
+   "class": "QWidget",
+   "name": "connectionsContents",
+   "properties": {
+    "minimumSize": {
+     "height": 130,
+     "width": 226
+    }
+   }
+  }
+ },
+ "CredentialsDialog.ui": {
+  "actions": {},
+  "root": {
+   "children": [
+    {
+     "children": [
+      {
+       "class": "QLabel",
+       "name": "endpointLabel",
+       "properties": {
+        "wordWrap": true
+       }
+      },
+      {
+       "class": "QLabel",
+       "name": "hintLabel",
+       "properties": {
+        "text": "Password is used for this session only. It is not saved.",
+        "wordWrap": true
+       }
+      },
+      {
+       "class": "QLineEdit",
+       "name": "usernameEdit",
+       "properties": {
+        "placeholderText": "Username or DOMAIN\\username"
+       }
+      },
+      {
+       "class": "QLineEdit",
+       "name": "domainEdit",
+       "properties": {
+        "placeholderText": "Domain (empty for qualified username or UPN)",
+        "toolTip": "Use an unqualified Username with a separate Domain."
+       }
+      },
+      {
+       "class": "QLineEdit",
+       "name": "passwordEdit",
+       "properties": {
+        "echoMode": "QLineEdit::Password",
+        "placeholderText": "Password"
+       }
+      },
+      {
+       "class": "QCheckBox",
+       "name": "clipboardCheck",
+       "properties": {
+        "text": "Allow text clipboard sharing for this session"
+       }
+      },
+      {
+       "class": "QCheckBox",
+       "name": "saveCheck",
+       "properties": {
+        "text": "Save to Connections",
+        "toolTip": "Save this connection, its username and password to a connection file"
+       }
+      },
+      {
+       "class": "QDialogButtonBox",
+       "name": "buttons",
+       "properties": {
+        "standardButtons": "QDialogButtonBox::Cancel|QDialogButtonBox::Ok"
+       }
+      }
+     ],
+     "class": "QVBoxLayout",
+     "name": "layout"
+    }
+   ],
+   "class": "QDialog",
+   "name": "CredentialsDialog",
+   "properties": {
+    "windowTitle": "RDP session credentials"
+   }
+  }
+ },
+ "FilePasswordDialog.ui": {
+  "actions": {},
+  "root": {
+   "children": [
+    {
+     "children": [
+      {
+       "class": "QLabel",
+       "name": "hintLabel",
+       "properties": {
+        "text": "Enter this connection file’s exact master password.",
+        "textFormat": "Qt::PlainText",
+        "wordWrap": true
+       }
+      },
+      {
+       "class": "QLabel",
+       "name": "passphraseLabel",
+       "properties": {
+        "text": "File password"
+       }
+      },
+      {
+       "class": "QLineEdit",
+       "name": "masterEdit",
+       "properties": {
+        "echoMode": "QLineEdit::Password",
+        "maxLength": 4097
+       }
+      },
+      {
+       "class": "QLabel",
+       "name": "confirmLabel",
+       "properties": {
+        "text": "Confirm password"
+       }
+      },
+      {
+       "class": "QLineEdit",
+       "name": "masterConfirmEdit",
+       "properties": {
+        "echoMode": "QLineEdit::Password",
+        "maxLength": 4097
+       }
+      },
+      {
+       "class": "QLabel",
+       "name": "errorLabel",
+       "properties": {
+        "text": "",
+        "textFormat": "Qt::PlainText",
+        "wordWrap": true
+       }
+      },
+      {
+       "class": "QDialogButtonBox",
+       "name": "buttonBox",
+       "properties": {
+        "standardButtons": "QDialogButtonBox::Cancel|QDialogButtonBox::Ok"
+       }
+      }
+     ],
+     "class": "QFormLayout",
+     "name": "formLayout"
+    }
+   ],
+   "class": "QDialog",
+   "name": "FilePasswordDialog",
+   "properties": {
+    "windowTitle": "Connection file password"
+   }
+  }
+ },
+ "NotificationsPane.ui": {
+  "actions": {},
+  "root": {
+   "children": [
+    {
+     "children": [
+      {
+       "children": [
+        {
+         "children": [
+          {
+           "children": [
+            {
+             "children": [
+              {
+               "class": "QLabel",
+               "name": "notificationIcon",
+               "properties": {
+                "pixmap": ":/original/StatusInformation_16x.png"
+               }
+              },
+              {
+               "class": "QLabel",
+               "name": "notificationDate",
+               "properties": {
+                "text": "UI preview",
+                "textFormat": "Qt::PlainText"
+               }
+              }
+             ],
+             "class": "QHBoxLayout",
+             "name": "notificationHeadingLayout"
+            },
+            {
+             "class": "QPlainTextEdit",
+             "name": "notificationText",
+             "properties": {
+              "plainText": "No network sessions. Changes stay in memory.",
+              "readOnly": true
+             }
+            }
+           ],
+           "class": "QVBoxLayout",
+           "name": "notificationDetailsLayout",
+           "properties": {
+            "bottomMargin": 3,
+            "leftMargin": 5,
+            "rightMargin": 5,
+            "spacing": 2,
+            "topMargin": 3
+           }
+          }
+         ],
+         "class": "QWidget",
+         "name": "notificationDetails"
+        },
+        {
+         "children": [
+          {
+           "children": [],
+           "class": "item",
+           "properties": {
+            "text": "Qt preview loaded — no network sessions or profile file access."
+           }
+          }
+         ],
+         "class": "QListWidget",
+         "name": "notificationsList",
+         "properties": {
+          "selectionMode": "QAbstractItemView::ExtendedSelection"
+         }
+        }
+       ],
+       "class": "QSplitter",
+       "name": "notificationSplitter",
+       "properties": {
+        "orientation": "Qt::Horizontal"
+       }
+      }
+     ],
+     "class": "QVBoxLayout",
+     "name": "notificationsLayout",
+     "properties": {
+      "bottomMargin": 0,
+      "leftMargin": 0,
+      "rightMargin": 0,
+      "topMargin": 0
+     }
+    }
+   ],
+   "class": "QWidget",
+   "name": "notificationsContents",
+   "properties": {
+    "minimumSize": {
+     "height": 95,
+     "width": 0
+    }
+   }
+  }
+ },
+ "OptionsDialog.ui": {
+  "actions": {},
+  "root": {
+   "children": [
+    {
+     "children": [
+      {
+       "children": [
+        {
+         "children": [
+          {
+           "children": [],
+           "class": "item",
+           "properties": {
+            "text": "Appearance"
+           }
+          },
+          {
+           "children": [],
+           "class": "item",
+           "properties": {
+            "text": "Terminal"
+           }
+          },
+          {
+           "children": [],
+           "class": "item",
+           "properties": {
+            "text": "Tabs & Panels"
+           }
+          },
+          {
+           "children": [],
+           "class": "item",
+           "properties": {
+            "text": "Remote Desktop"
+           }
+          },
+          {
+           "children": [],
+           "class": "item",
+           "properties": {
+            "text": "Updates"
+           }
+          }
+         ],
+         "class": "QListWidget",
+         "name": "categories",
+         "properties": {
+          "maximumSize": {
+           "height": 16777215,
+           "width": 150
+          }
+         }
+        },
+        {
+         "children": [
+          {
+           "children": [
+            {
+             "children": [
+              {
+               "children": [
+                {
+                 "class": "QLabel",
+                 "name": "themeLabel",
+                 "properties": {
+                  "buddy": "theme",
+                  "text": "Theme"
+                 }
+                },
+                {
+                 "class": "QComboBox",
+                 "name": "theme"
+                },
+                {
+                 "class": "spacer",
+                 "name": "themeSpace",
+                 "properties": {
+                  "orientation": "Qt::Horizontal",
+                  "sizeHint": {
+                   "height": 20,
+                   "width": 40
+                  }
+                 }
+                }
+               ],
+               "class": "QHBoxLayout",
+               "name": "themeLayout"
+              },
+              {
+               "class": "QLabel",
+               "name": "appearanceTitle",
+               "properties": {
+                "text": "Config appearance"
+               }
+              },
+              {
+               "class": "QCheckBox",
+               "name": "categorized",
+               "properties": {
+                "text": "Group properties by category"
+               }
+              },
+              {
+               "class": "QCheckBox",
+               "name": "propertyHelp",
+               "properties": {
+                "text": "Show property help"
+               }
+              },
+              {
+               "class": "spacer",
+               "name": "appearanceSpace",
+               "properties": {
+                "orientation": "Qt::Vertical",
+                "sizeHint": {
+                 "height": 40,
+                 "width": 20
+                }
+               }
+              }
+             ],
+             "class": "QVBoxLayout",
+             "name": "appearanceLayout"
+            }
+           ],
+           "class": "QWidget",
+           "name": "appearancePage"
+          },
+          {
+           "children": [
+            {
+             "class": "QVBoxLayout",
+             "name": "terminalLayout",
+             "properties": {
+              "bottomMargin": 0,
+              "leftMargin": 0,
+              "rightMargin": 0,
+              "topMargin": 0
+             }
+            }
+           ],
+           "class": "QWidget",
+           "name": "terminalPage"
+          },
+          {
+           "children": [
+            {
+             "children": [
+              {
+               "class": "QLabel",
+               "name": "panelsTitle",
+               "properties": {
+                "text": "Toolbars"
+               }
+              },
+              {
+               "class": "QCheckBox",
+               "name": "quickConnect",
+               "properties": {
+                "text": "Show Quick Connect toolbar"
+               }
+              },
+              {
+               "class": "QCheckBox",
+               "name": "lockToolbars",
+               "properties": {
+                "text": "Lock toolbar positions"
+               }
+              },
+              {
+               "class": "spacer",
+               "name": "panelsSpace",
+               "properties": {
+                "orientation": "Qt::Vertical",
+                "sizeHint": {
+                 "height": 40,
+                 "width": 20
+                }
+               }
+              }
+             ],
+             "class": "QVBoxLayout",
+             "name": "panelsLayout"
+            }
+           ],
+           "class": "QWidget",
+           "name": "panelsPage"
+          },
+          {
+           "children": [
+            {
+             "children": [
+              {
+               "class": "QLabel",
+               "name": "rdpTitle",
+               "properties": {
+                "text": "Video"
+               }
+              },
+              {
+               "class": "QCheckBox",
+               "name": "openh264",
+               "properties": {
+                "text": "Use H.264 video (downloads Cisco's OpenH264)"
+               }
+              },
+              {
+               "class": "QLabel",
+               "name": "openh264Credit",
+               "properties": {
+                "text": "OpenH264 Video Codec provided by Cisco Systems, Inc.",
+                "wordWrap": true
+               }
+              },
+              {
+               "class": "QLabel",
+               "name": "openh264Status",
+               "properties": {
+                "text": "",
+                "textFormat": "Qt::PlainText",
+                "wordWrap": true
+               }
+              },
+              {
+               "class": "QLabel",
+               "name": "openh264Help",
+               "properties": {
+                "text": "H.264 makes video and animation smoother on slow connections. When it is off, remote desktops use other graphics formats.",
+                "wordWrap": true
+               }
+              },
+              {
+               "class": "QLabel",
+               "name": "clipboardTitle",
+               "properties": {
+                "text": "Clipboard"
+               }
+              },
+              {
+               "class": "QCheckBox",
+               "name": "clipboard",
+               "properties": {
+                "text": "Share clipboard text with remote desktops"
+               }
+              },
+              {
+               "class": "QLabel",
+               "name": "clipboardHelp",
+               "properties": {
+                "text": "Applies to Quick Connect and to every RDP or VNC connection whose Clipboard is not set on the connection or one of its folders. Set Clipboard in Config to change one connection. RDP also shares files; images are not shared.",
+                "wordWrap": true
+               }
+              },
+              {
+               "class": "QLabel",
+               "name": "keyboardTitle",
+               "properties": {
+                "text": "Keyboard"
+               }
+              },
+              {
+               "class": "QCheckBox",
+               "name": "commandAsControl",
+               "properties": {
+                "text": "Command key sends Control (Control key sends Windows)"
+               }
+              },
+              {
+               "class": "QLabel",
+               "name": "commandAsControlHelp",
+               "properties": {
+                "text": "Applies to RDP and VNC desktops. When off, Control sends Control and Command sends the Windows/Super key.",
+                "wordWrap": true
+               }
+              },
+              {
+               "class": "QLabel",
+               "name": "vncTitle",
+               "properties": {
+                "text": "VNC certificates"
+               }
+              },
+              {
+               "class": "QLabel",
+               "name": "vncHelp",
+               "properties": {
+                "text": "Servers using a VeNCrypt X509 type are verified like websites: certificate authorities your system trusts (Keychain on macOS) are always accepted, and the certificate must name the host you connect to. Import a private certificate authority to trust every server it issued. Changes here are saved immediately.",
+                "wordWrap": true
+               }
+              },
+              {
+               "class": "QLabel",
+               "name": "vncAuthoritiesTitle",
+               "properties": {
+                "text": "Imported certificate authorities"
+               }
+              },
+              {
+               "class": "QListWidget",
+               "name": "vncAuthorities",
+               "properties": {
+                "maximumSize": {
+                 "height": 88,
+                 "width": 16777215
+                }
+               }
+              },
+              {
+               "children": [
+                {
+                 "class": "QPushButton",
+                 "name": "vncAuthorityImport",
+                 "properties": {
+                  "text": "Import…"
+                 }
+                },
+                {
+                 "class": "QPushButton",
+                 "name": "vncAuthorityRemove",
+                 "properties": {
+                  "text": "Remove"
+                 }
+                },
+                {
+                 "class": "spacer",
+                 "name": "vncAuthoritySpace",
+                 "properties": {
+                  "orientation": "Qt::Horizontal"
+                 }
+                }
+               ],
+               "class": "QHBoxLayout",
+               "name": "vncAuthorityButtons"
+              },
+              {
+               "class": "QLabel",
+               "name": "vncServersTitle",
+               "properties": {
+                "text": "Server certificates you chose to always trust"
+               }
+              },
+              {
+               "class": "QListWidget",
+               "name": "vncServers",
+               "properties": {
+                "maximumSize": {
+                 "height": 88,
+                 "width": 16777215
+                }
+               }
+              },
+              {
+               "children": [
+                {
+                 "class": "QPushButton",
+                 "name": "vncServerRemove",
+                 "properties": {
+                  "text": "Remove"
+                 }
+                },
+                {
+                 "class": "spacer",
+                 "name": "vncServerSpace",
+                 "properties": {
+                  "orientation": "Qt::Horizontal"
+                 }
+                }
+               ],
+               "class": "QHBoxLayout",
+               "name": "vncServerButtons"
+              },
+              {
+               "class": "QLabel",
+               "name": "vncTrustError",
+               "properties": {
+                "textFormat": "Qt::PlainText",
+                "wordWrap": true
+               }
+              },
+              {
+               "class": "spacer",
+               "name": "rdpSpace",
+               "properties": {
+                "orientation": "Qt::Vertical",
+                "sizeHint": {
+                 "height": 40,
+                 "width": 20
+                }
+               }
+              }
+             ],
+             "class": "QVBoxLayout",
+             "name": "rdpLayout"
+            }
+           ],
+           "class": "QWidget",
+           "name": "rdpPage"
+          },
+          {
+           "children": [
+            {
+             "children": [
+              {
+               "class": "QLabel",
+               "name": "updatesTitle",
+               "properties": {
+                "text": "Updates"
+               }
+              },
+              {
+               "class": "QCheckBox",
+               "name": "autoUpdate",
+               "properties": {
+                "text": "Automatically check for and download new versions"
+               }
+              },
+              {
+               "class": "QLabel",
+               "name": "autoUpdateHelp",
+               "properties": {
+                "text": "CMRemote checks GitHub at startup and once a day. A verified update downloads in the background, then CMRemote asks whether to install it now, when you quit, later, or not at all. Nothing installs or restarts without your choice. The macOS app and the Linux AppImage install updates themselves; other copies link to the download.",
+                "wordWrap": true
+               }
+              },
+              {
+               "class": "spacer",
+               "name": "updatesSpace",
+               "properties": {
+                "orientation": "Qt::Vertical",
+                "sizeHint": {
+                 "height": 40,
+                 "width": 20
+                }
+               }
+              }
+             ],
+             "class": "QVBoxLayout",
+             "name": "updatesLayout"
+            }
+           ],
+           "class": "QWidget",
+           "name": "updatesPage"
+          }
+         ],
+         "class": "QStackedWidget",
+         "name": "pages"
+        }
+       ],
+       "class": "QHBoxLayout",
+       "name": "pagesLayout"
+      },
+      {
+       "class": "QLabel",
+       "name": "error",
+       "properties": {
+        "text": "",
+        "textFormat": "Qt::PlainText",
+        "wordWrap": true
+       }
+      },
+      {
+       "class": "QDialogButtonBox",
+       "name": "buttons",
+       "properties": {
+        "standardButtons": "QDialogButtonBox::Apply|QDialogButtonBox::Cancel|QDialogButtonBox::Ok"
+       }
+      }
+     ],
+     "class": "QVBoxLayout",
+     "name": "layout"
+    }
+   ],
+   "class": "QDialog",
+   "name": "OptionsDialog",
+   "properties": {
+    "minimumSize": {
+     "height": 560,
+     "width": 720
+    },
+    "windowTitle": "Settings"
+   }
+  }
+ },
+ "SshCredentialsDialog.ui": {
+  "actions": {},
+  "root": {
+   "children": [
+    {
+     "children": [
+      {
+       "class": "QLabel",
+       "name": "endpointLabel",
+       "properties": {
+        "textFormat": "Qt::PlainText",
+        "wordWrap": true
+       }
+      },
+      {
+       "children": [
+        {
+         "class": "QLabel",
+         "name": "usernameLabel",
+         "properties": {
+          "buddy": "usernameEdit",
+          "text": "Username"
+         }
+        },
+        {
+         "class": "QLineEdit",
+         "name": "usernameEdit",
+         "properties": {
+          "maxLength": 4097
+         }
+        },
+        {
+         "class": "QLabel",
+         "name": "authLabel",
+         "properties": {
+          "buddy": "authCombo",
+          "text": "Authentication"
+         }
+        },
+        {
+         "class": "QComboBox",
+         "name": "authCombo"
+        },
+        {
+         "class": "QLabel",
+         "name": "keyPathLabel",
+         "properties": {
+          "buddy": "keyPathEdit",
+          "text": "Key file"
+         }
+        },
+        {
+         "class": "QLineEdit",
+         "name": "keyPathEdit",
+         "properties": {
+          "maxLength": 4097
+         }
+        },
+        {
+         "class": "QLabel",
+         "name": "authenticationLabel",
+         "properties": {
+          "buddy": "authenticationEdit",
+          "text": "Password"
+         }
+        },
+        {
+         "class": "QLineEdit",
+         "name": "authenticationEdit",
+         "properties": {
+          "echoMode": "QLineEdit::Password",
+          "maxLength": 4097
+         }
+        }
+       ],
+       "class": "QFormLayout",
+       "name": "formLayout"
+      },
+      {
+       "class": "QPushButton",
+       "name": "chooseKeyButton",
+       "properties": {
+        "text": "Choose SSH key file…"
+       }
+      },
+      {
+       "class": "QCheckBox",
+       "name": "saveCheck",
+       "properties": {
+        "text": "Save to Connections",
+        "toolTip": "Save this connection, its username and password to a connection file"
+       }
+      },
+      {
+       "class": "QLabel",
+       "name": "sessionLabel",
+       "properties": {
+        "text": "Credentials are used only for this session. No password, key contents, or passphrase are saved by this dialog.",
+        "textFormat": "Qt::PlainText",
+        "wordWrap": true
+       }
+      },
+      {
+       "class": "QLabel",
+       "name": "errorLabel",
+       "properties": {
+        "textFormat": "Qt::PlainText",
+        "wordWrap": true
+       }
+      },
+      {
+       "class": "QDialogButtonBox",
+       "name": "buttonBox",
+       "properties": {
+        "standardButtons": "QDialogButtonBox::Cancel|QDialogButtonBox::Ok"
+       }
+      }
+     ],
+     "class": "QVBoxLayout",
+     "name": "verticalLayout"
+    }
+   ],
+   "class": "QDialog",
+   "name": "SshCredentialsDialog",
+   "properties": {
+    "windowTitle": "SSH credentials"
+   }
+  }
+ },
+ "TerminalAppearancePage.ui": {
+  "actions": {},
+  "root": {
+   "children": [
+    {
+     "children": [
+      {
+       "class": "QLabel",
+       "name": "scopeLabel",
+       "properties": {
+        "text": "Applies to all SSH terminals. Connection files and remote desktops are unchanged.",
+        "wordWrap": true
+       }
+      },
+      {
+       "children": [
+        {
+         "attributes": {
+          "title": "Text"
+         },
+         "children": [
+          {
+           "children": [
+            {
+             "class": "QLabel",
+             "name": "fontLabel",
+             "properties": {
+              "buddy": "fontFamily",
+              "text": "Font"
+             }
+            },
+            {
+             "class": "QFontComboBox",
+             "name": "fontFamily",
+             "properties": {
+              "fontFilters": "QFontComboBox::MonospacedFonts"
+             }
+            },
+            {
+             "class": "QLabel",
+             "name": "sizeLabel",
+             "properties": {
+              "buddy": "fontSize",
+              "text": "Size (points)"
+             }
+            },
+            {
+             "class": "QSpinBox",
+             "name": "fontSize",
+             "properties": {
+              "maximum": 48,
+              "minimum": 6,
+              "value": 12
+             }
+            },
+            {
+             "class": "QLabel",
+             "name": "cursorLabel",
+             "properties": {
+              "buddy": "cursorShape",
+              "text": "Cursor"
+             }
+            },
+            {
+             "class": "QComboBox",
+             "name": "cursorShape"
+            },
+            {
+             "class": "QCheckBox",
+             "name": "cursorBlink",
+             "properties": {
+              "text": "Blink cursor"
+             }
+            },
+            {
+             "class": "QLabel",
+             "name": "boldLabel",
+             "properties": {
+              "buddy": "boldStyle",
+              "text": "Bold text"
+             }
+            },
+            {
+             "class": "QComboBox",
+             "name": "boldStyle"
+            },
+            {
+             "class": "QLabel",
+             "name": "fontHelp",
+             "properties": {
+              "text": "Font changes resize the terminal grid in open sessions. Unavailable fonts use the system fixed-width font.",
+              "wordWrap": true
+             }
+            }
+           ],
+           "class": "QFormLayout",
+           "name": "textLayout",
+           "properties": {
+            "fieldGrowthPolicy": "QFormLayout::AllNonFixedFieldsGrow"
+           }
+          }
+         ],
+         "class": "QWidget",
+         "name": "textPage"
+        },
+        {
+         "attributes": {
+          "title": "Colors"
+         },
+         "children": [
+          {
+           "children": [
+            {
+             "children": [
+              {
+               "class": "QLabel",
+               "name": "presetLabel",
+               "properties": {
+                "buddy": "palettePreset",
+                "text": "Palette"
+               }
+              },
+              {
+               "class": "QComboBox",
+               "name": "palettePreset",
+               "properties": {
+                "sizePolicy": ""
+               }
+              }
+             ],
+             "class": "QHBoxLayout",
+             "name": "presetLayout"
+            },
+            {
+             "class": "QTableWidget",
+             "name": "colorTable",
+             "properties": {
+              "editTriggers": "QAbstractItemView::NoEditTriggers",
+              "selectionBehavior": "QAbstractItemView::SelectRows",
+              "selectionMode": "QAbstractItemView::SingleSelection"
+             }
+            },
+            {
+             "class": "QPushButton",
+             "name": "changeColor",
+             "properties": {
+              "text": "Change selected color…"
+             }
+            },
+            {
+             "class": "QLabel",
+             "name": "colorHelp",
+             "properties": {
+              "text": "ANSI colors and default text/background only. Application-specified true colors and extended colors are unchanged.",
+              "wordWrap": true
+             }
+            }
+           ],
+           "class": "QVBoxLayout",
+           "name": "colorsLayout"
+          }
+         ],
+         "class": "QWidget",
+         "name": "colorsPage"
+        }
+       ],
+       "class": "QTabWidget",
+       "name": "terminalTabs"
+      },
+      {
+       "class": "QLabel",
+       "name": "previewLabel",
+       "properties": {
+        "text": "Preview — sample text only"
+       }
+      },
+      {
+       "class": "QVBoxLayout",
+       "name": "previewLayout"
+      },
+      {
+       "children": [
+        {
+         "class": "QLabel",
+         "name": "statusLabel",
+         "properties": {
+          "sizePolicy": "",
+          "wordWrap": true
+         }
+        },
+        {
+         "class": "QPushButton",
+         "name": "resetDefaults",
+         "properties": {
+          "text": "Reset Terminal Defaults"
+         }
+        }
+       ],
+       "class": "QHBoxLayout",
+       "name": "footerLayout"
+      }
+     ],
+     "class": "QVBoxLayout",
+     "name": "mainLayout",
+     "properties": {
+      "bottomMargin": 0,
+      "leftMargin": 0,
+      "rightMargin": 0,
+      "topMargin": 0
+     }
+    }
+   ],
+   "class": "QWidget",
+   "name": "TerminalAppearancePage"
+  }
+ },
+ "VncCredentialsDialog.ui": {
+  "actions": {},
+  "root": {
+   "children": [
+    {
+     "children": [
+      {
+       "class": "QLineEdit",
+       "name": "usernameEdit",
+       "properties": {
+        "maxLength": 4097,
+        "minimumWidth": 220,
+        "placeholderText": "Username"
+       }
+      },
+      {
+       "class": "QLineEdit",
+       "name": "passwordEdit",
+       "properties": {
+        "echoMode": "QLineEdit::Password",
+        "maxLength": 4097,
+        "minimumWidth": 220
+       }
+      },
+      {
+       "class": "QDialogButtonBox",
+       "name": "buttonBox",
+       "properties": {
+        "orientation": "Qt::Vertical",
+        "standardButtons": "QDialogButtonBox::Cancel|QDialogButtonBox::Ok"
+       }
+      },
+      {
+       "class": "QLabel",
+       "name": "errorLabel",
+       "properties": {
+        "alignment": "Qt::AlignLeft|Qt::AlignTop",
+        "maximumWidth": 260,
+        "textFormat": "Qt::PlainText",
+        "wordWrap": true
+       }
+      }
+     ],
+     "class": "QGridLayout",
+     "name": "gridLayout",
+     "properties": {
+      "sizeConstraint": "QLayout::SetFixedSize"
+     }
+    }
+   ],
+   "class": "QDialog",
+   "name": "VncCredentialsDialog",
+   "properties": {
+    "windowTitle": "Password"
+   }
+  }
+ },
+ "test.ui": {
+  "actions": {
+   "actionAbout": {
+    "icon": ":/original/UIAboutBox_16x.png",
+    "text": "About CMRemote"
+   },
+   "actionAddConnection": {
+    "icon": ":/original/AddItem_16x.png",
+    "text": "New connection"
+   },
+   "actionAddFolder": {
+    "icon": ":/original/AddFolder_16x.png",
+    "text": "New folder"
+   },
+   "actionAddPanel": {
+    "icon": ":/original/InsertPanel_16x.png",
+    "text": "New Panel"
+   },
+   "actionAddRoot": {
+    "icon": ":/original/ASPWebSite_16x.png",
+    "text": "New root"
+   },
+   "actionAlphabetical": {
+    "checkable": true,
+    "icon": ":/original/SortAscending_16x.png",
+    "text": "Alphabetical"
+   },
+   "actionApplyDefaultInheritance": {
+    "text": "Apply default inheritance"
+   },
+   "actionApplyInheritance": {
+    "text": "Apply inheritance to children"
+   },
+   "actionCategorized": {
+    "checkable": true,
+    "checked": true,
+    "icon": ":/original/SchemaObjectProperty_16x.png",
+    "text": "Categorized"
+   },
+   "actionChangeMaster": {
+    "enabled": false,
+    "text": "Change master passphrase…"
+   },
+   "actionChat": {
+    "enabled": false,
+    "text": "Chat"
+   },
+   "actionCheckUpdates": {
+    "enabled": false,
+    "icon": ":/original/RunUpdate_16x.png",
+    "text": "Check for updates"
+   },
+   "actionChoosePanel": {
+    "icon": ":/original/Panel_16x.png",
+    "text": "Choose panel before connecting"
+   },
+   "actionClearCredentials": {
+    "text": "Clear credentials"
+   },
+   "actionCollapseAll": {
+    "icon": ":/original/CollapseAll_16x.png",
+    "text": "Collapse all folders"
+   },
+   "actionCommunity": {
+    "enabled": false,
+    "text": "Community"
+   },
+   "actionConnectFullscreen": {
+    "icon": ":/original/FullScreen_16x.png",
+    "text": "Connect in fullscreen mode"
+   },
+   "actionConnectOptions": {
+    "text": "Connect (with options)"
+   },
+   "actionConnectViewOnly": {
+    "icon": ":/original/Monitor_16x.png",
+    "text": "Connect in view-only mode"
+   },
+   "actionConnectionIcon": {
+    "enabled": false,
+    "icon": ":/original/Monitor_16x.png",
+    "text": "Connection icon",
+    "toolTip": "Icon picker is not connected to profiles"
+   },
+   "actionConsoleSession": {
+    "text": "Connect to console session"
+   },
+   "actionCopyHostname": {
+    "text": "Copy hostname"
+   },
+   "actionCtrlAltDel": {
+    "text": "Ctrl+Alt+Del"
+   },
+   "actionCtrlEsc": {
+    "text": "Ctrl+Esc"
+   },
+   "actionDefaultInheritance": {
+    "checkable": true,
+    "icon": ":/original/ViewDownBySchema_16x.png",
+    "text": "Default inheritance"
+   },
+   "actionDefaultProperties": {
+    "checkable": true,
+    "icon": ":/original/ExtendedProperty_16x.png",
+    "text": "Default properties"
+   },
+   "actionDifferentCredentials": {
+    "enabled": false,
+    "text": "Connect with different credentials…"
+   },
+   "actionDonate": {
+    "enabled": false,
+    "text": "Donate"
+   },
+   "actionExit": {
+    "icon": ":/original/CloseSolution_16x.png",
+    "text": "Exit"
+   },
+   "actionExpandAll": {
+    "icon": ":/original/ExpandAll_16x.png",
+    "text": "Expand all"
+   },
+   "actionExport": {
+    "text": "Export to File…"
+   },
+   "actionExternalTools": {
+    "enabled": false,
+    "icon": ":/original/Console_16x.png",
+    "text": "External tools…"
+   },
+   "actionFavorites": {
+    "checkable": true,
+    "icon": ":/original/Favorite_16x.png",
+    "text": "Favorites"
+   },
+   "actionFullscreen": {
+    "checkable": true,
+    "icon": ":/original/FullScreen_16x.png",
+    "shortcut": "F11",
+    "text": "Full Screen"
+   },
+   "actionHelpContents": {
+    "enabled": false,
+    "icon": ":/original/F1Help_16x.png",
+    "text": "Help contents"
+   },
+   "actionHostStatus": {
+    "enabled": false,
+    "icon": ":/original/HostStatus_Check.png",
+    "text": "Check host status",
+    "toolTip": "Host ping is disabled in the preview"
+   },
+   "actionImport": {
+    "text": "Import"
+   },
+   "actionImportAd": {
+    "text": "Import from Active Directory…"
+   },
+   "actionImportFile": {
+    "text": "Import from file…"
+   },
+   "actionImportPutty": {
+    "text": "Import from PuTTY…"
+   },
+   "actionImportRdm": {
+    "text": "Import from Remote Desktop Manager"
+   },
+   "actionInheritance": {
+    "checkable": true,
+    "icon": ":/original/Schema_16x.png",
+    "text": "Inheritance"
+   },
+   "actionLockPasswords": {
+    "enabled": false,
+    "text": "Lock passwords"
+   },
+   "actionLockToolbars": {
+    "checkable": true,
+    "text": "Lock toolbar positions"
+   },
+   "actionMoveDown": {
+    "icon": ":/original/GlyphDown_16x.png",
+    "shortcut": "Ctrl+Down",
+    "shortcutSource": "code",
+    "text": "Move down"
+   },
+   "actionMoveUp": {
+    "icon": ":/original/GlyphUp_16x.png",
+    "shortcut": "Ctrl+Up",
+    "shortcutSource": "code",
+    "text": "Move up"
+   },
+   "actionNewFile": {
+    "enabled": false,
+    "icon": ":/original/NewFile_16x.png",
+    "text": "New connection file"
+   },
+   "actionNextSession": {
+    "text": "Next session"
+   },
+   "actionNoConsoleSession": {
+    "text": "Don't connect to console session"
+   },
+   "actionNoCredentials": {
+    "icon": ":/original/UniqueKeyError_16x.png",
+    "text": "Connect without credentials"
+   },
+   "actionNotificationCopy": {
+    "icon": ":/original/Copy_16x.png",
+    "text": "Copy"
+   },
+   "actionNotificationDelete": {
+    "icon": ":/original/Close_16x.png",
+    "text": "Delete"
+   },
+   "actionOpenFile": {
+    "enabled": false,
+    "icon": ":/original/OpenFile_16x.png",
+    "text": "Open connection file…"
+   },
+   "actionOptions": {
+    "enabled": false,
+    "icon": ":/original/Settings_16x.png",
+    "shortcut": "Preferences (Cmd+, on macOS; Ctrl+, elsewhere)",
+    "shortcutSource": "code",
+    "text": "Settings…"
+   },
+   "actionPanelSendTo": {
+    "icon": ":/original/Monitor_16x.png",
+    "text": "Send to"
+   },
+   "actionPreviousSession": {
+    "text": "Previous session"
+   },
+   "actionProperties": {
+    "checkable": true,
+    "checked": true,
+    "icon": ":/original/Property_16x.png",
+    "text": "Properties"
+   },
+   "actionPropertyReset": {
+    "enabled": false,
+    "text": "Reset",
+    "toolTip": "Preview properties are read-only"
+   },
+   "actionPuttySettings": {
+    "icon": ":/original/PuttyConfig.png",
+    "text": "PuTTY settings"
+   },
+   "actionReconnectAll": {
+    "enabled": false,
+    "icon": ":/original/Refresh_16x.png",
+    "text": "Reconnect all connections"
+   },
+   "actionReportIssue": {
+    "enabled": false,
+    "text": "Report issue"
+   },
+   "actionResetLayout": {
+    "text": "Reset layout"
+   },
+   "actionSaveAsConnection": {
+    "enabled": false,
+    "text": "Save as connection…"
+   },
+   "actionSaveFile": {
+    "enabled": false,
+    "text": "Save connection file"
+   },
+   "actionSaveFileAs": {
+    "enabled": false,
+    "text": "Save connection file as…"
+   },
+   "actionShowHelp": {
+    "checkable": true,
+    "checked": true,
+    "text": "Show Help Text"
+   },
+   "actionShowToolText": {
+    "checkable": true,
+    "checked": true,
+    "text": "Show Text"
+   },
+   "actionSort": {
+    "icon": ":/original/SortAscending_16x.png",
+    "text": "Sort"
+   },
+   "actionSortAscending": {
+    "icon": ":/original/SortAscending_16x.png",
+    "text": "Ascending (A–Z)"
+   },
+   "actionSortDescending": {
+    "icon": ":/original/SortDescending_16x.png",
+    "text": "Descending (Z–A)"
+   },
+   "actionSpecialKeys": {
+    "icon": ":/original/ToggleOfficeKeyboardScheme_16x.png",
+    "text": "Send special keys (VNC)"
+   },
+   "actionSupportForum": {
+    "enabled": false,
+    "text": "Support forum"
+   },
+   "actionTabChat": {
+    "icon": ":/original/Message_16x.png",
+    "text": "Start chat (VNC)"
+   },
+   "actionTabDisconnect": {
+    "icon": ":/original/Remove_16x.png",
+    "text": "Disconnect",
+    "toolTip": "Close this local preview tab"
+   },
+   "actionTabDisconnectOthers": {
+    "icon": ":/original/Remove_16x.png",
+    "text": "Disconnect other tabs"
+   },
+   "actionTabDisconnectRight": {
+    "icon": ":/original/Remove_16x.png",
+    "text": "Disconnect tabs to the right"
+   },
+   "actionTabDuplicate": {
+    "icon": ":/original/Add_16x.png",
+    "text": "Duplicate tab"
+   },
+   "actionTabExternalTools": {
+    "icon": ":/original/Console_16x.png",
+    "text": "External applications"
+   },
+   "actionTabFullscreen": {
+    "icon": ":/original/FullScreen_16x.png",
+    "text": "Fullscreen (RDP)"
+   },
+   "actionTabMinimize": {
+    "icon": ":/original/GlyphDown_16x.png",
+    "text": "Minimize tab"
+   },
+   "actionTabReconnect": {
+    "icon": ":/original/Refresh_16x.png",
+    "text": "Reconnect"
+   },
+   "actionTabRefresh": {
+    "icon": ":/original/Refresh_16x.png",
+    "text": "Refresh screen (VNC)"
+   },
+   "actionTabRename": {
+    "icon": ":/original/Rename_16x.png",
+    "text": "Rename tab"
+   },
+   "actionTabSmartSize": {
+    "icon": ":/original/Resize_16x.png",
+    "text": "SmartSize (RDP/VNC)"
+   },
+   "actionTabTransfer": {
+    "icon": ":/original/SyncArrow_16x.png",
+    "text": "Transfer file (SSH)"
+   },
+   "actionTabViewOnly": {
+    "icon": ":/original/Monitor_16x.png",
+    "text": "View only"
+   },
+   "actionTerminalAppearance": {
+    "text": "Terminal Settings…"
+   },
+   "actionTreeConnect": {
+    "icon": ":/original/Run_16x.png",
+    "shortcut": "Ctrl+Shift+C",
+    "shortcutSource": "code",
+    "text": "Connect"
+   },
+   "actionTreeDelete": {
+    "icon": ":/original/Close_16x.png",
+    "shortcut": "Delete",
+    "shortcutSource": "code",
+    "text": "Delete…"
+   },
+   "actionTreeDisconnect": {
+    "icon": ":/original/Stop_16x.png",
+    "text": "Disconnect"
+   },
+   "actionTreeDuplicate": {
+    "icon": ":/original/Copy_16x.png",
+    "shortcut": "Ctrl+D",
+    "shortcutSource": "code",
+    "text": "Duplicate"
+   },
+   "actionTreeExternalTools": {
+    "icon": ":/original/Console_16x.png",
+    "text": "External applications"
+   },
+   "actionTreeInheritance": {
+    "text": "Inheritance"
+   },
+   "actionTreeRename": {
+    "icon": ":/original/Rename_16x.png",
+    "shortcut": "F2",
+    "shortcutSource": "code",
+    "text": "Rename"
+   },
+   "actionTreeSort": {
+    "text": "Sort"
+   },
+   "actionUnlockPasswords": {
+    "enabled": false,
+    "text": "Unlock passwords…"
+   },
+   "actionViewConfig": {
+    "checkable": true,
+    "checked": true,
+    "text": "Config"
+   },
+   "actionViewConnections": {
+    "checkable": true,
+    "checked": true,
+    "text": "Connections"
+   },
+   "actionViewExternalTools": {
+    "checkable": true,
+    "text": "External Tools Toolbar"
+   },
+   "actionViewMultiSsh": {
+    "checkable": true,
+    "text": "Multi SSH Toolbar"
+   },
+   "actionViewNotifications": {
+    "checkable": true,
+    "checked": false,
+    "text": "Notifications"
+   },
+   "actionViewQuickConnect": {
+    "checkable": true,
+    "checked": true,
+    "text": "Quick Connect Toolbar"
+   },
+   "actionViewScreenshots": {
+    "enabled": false,
+    "text": "Screenshots",
+    "toolTip": "Screenshot capture is not implemented"
+   },
+   "actionWakeOnLan": {
+    "text": "Wake up (Wake-on-LAN)"
+   },
+   "actionWebsite": {
+    "enabled": false,
+    "text": "Website"
+   }
+  },
+  "root": {
+   "children": [
+    {
+     "children": [
+      {
+       "children": [
+        {
+         "class": "QLabel",
+         "name": "emptySessionsMessage",
+         "properties": {
+          "alignment": "Qt::AlignCenter",
+          "text": "Double-click a connection to open it here.",
+          "textFormat": "Qt::PlainText",
+          "wordWrap": true
+         }
+        }
+       ],
+       "class": "QVBoxLayout",
+       "name": "emptySessionsLayout"
+      }
+     ],
+     "class": "QWidget",
+     "name": "emptySessions"
+    },
+    {
+     "actions": [
+      "menuFile",
+      "menuView",
+      "menuTools",
+      "menuHelp"
+     ],
+     "children": [
+      {
+       "actions": [
+        "actionAddConnection",
+        "actionAddFolder",
+        "separator",
+        "actionNewFile",
+        "actionOpenFile",
+        "separator",
+        "actionSaveAsConnection",
+        "separator",
+        "actionOptions",
+        "separator",
+        "actionExit"
+       ],
+       "class": "QMenu",
+       "name": "menuFile",
+       "properties": {
+        "title": "&File"
+       }
+      },
+      {
+       "actions": [
+        "actionAddPanel",
+        "menuConnectionPanels",
+        "separator",
+        "actionViewConnections",
+        "actionViewConfig",
+        "actionViewNotifications",
+        "actionViewScreenshots",
+        "separator",
+        "menuJumpTo",
+        "actionResetLayout",
+        "actionLockToolbars",
+        "separator",
+        "actionViewQuickConnect",
+        "actionViewExternalTools",
+        "actionViewMultiSsh",
+        "separator",
+        "actionFullscreen"
+       ],
+       "children": [
+        {
+         "class": "QMenu",
+         "name": "menuConnectionPanels",
+         "properties": {
+          "title": "Connection Panels"
+         }
+        },
+        {
+         "actions": [
+          "actionNextSession",
+          "actionPreviousSession"
+         ],
+         "class": "QMenu",
+         "name": "menuJumpTo",
+         "properties": {
+          "title": "Jump To"
+         }
+        }
+       ],
+       "class": "QMenu",
+       "name": "menuView",
+       "properties": {
+        "title": "&View"
+       }
+      },
+      {
+       "actions": [
+        "actionUnlockPasswords",
+        "actionLockPasswords",
+        "actionChangeMaster",
+        "separator",
+        "actionDifferentCredentials",
+        "actionReconnectAll",
+        "separator",
+        "actionExternalTools"
+       ],
+       "class": "QMenu",
+       "name": "menuTools",
+       "properties": {
+        "title": "&Tools"
+       }
+      },
+      {
+       "actions": [
+        "actionHelpContents",
+        "separator",
+        "actionWebsite",
+        "actionSupportForum",
+        "actionChat",
+        "actionCommunity",
+        "actionReportIssue",
+        "separator",
+        "actionCheckUpdates",
+        "separator",
+        "actionDonate",
+        "separator",
+        "actionAbout"
+       ],
+       "class": "QMenu",
+       "name": "menuHelp",
+       "properties": {
+        "title": "&Help"
+       }
+      }
+     ],
+     "class": "QMenuBar",
+     "name": "menubar"
+    },
+    {
+     "attributes": {
+      "toolBarArea": "TopToolBarArea"
+     },
+     "children": [
+      {
+       "children": [
+        {
+         "children": [
+          {
+           "class": "QLabel",
+           "name": "quickConnectLabel",
+           "properties": {
+            "buddy": "quickConnectCombo",
+            "text": "Connect:"
+           }
+          },
+          {
+           "class": "QComboBox",
+           "name": "quickConnectCombo",
+           "properties": {
+            "editable": true,
+            "insertPolicy": "QComboBox::NoInsert",
+            "minimumSize": {
+             "height": 0,
+             "width": 200
+            },
+            "toolTip": "Open a local preview tab; no networking"
+           }
+          },
+          {
+           "class": "QToolButton",
+           "name": "quickConnectButton",
+           "properties": {
+            "icon": ":/original/Run_16x.png",
+            "popupMode": "QToolButton::MenuButtonPopup",
+            "text": "RDP",
+            "toolButtonStyle": "Qt::ToolButtonTextBesideIcon",
+            "toolTip": "Preview session / choose protocol"
+           }
+          },
+          {
+           "class": "QToolButton",
+           "name": "savedConnectionsButton",
+           "properties": {
+            "icon": ":/original/ASPWebSite_16x.png",
+            "popupMode": "QToolButton::InstantPopup",
+            "text": "Connections",
+            "toolTip": "Saved preview connections"
+           }
+          }
+         ],
+         "class": "QHBoxLayout",
+         "name": "quickConnectLayout",
+         "properties": {
+          "bottomMargin": 1,
+          "leftMargin": 2,
+          "rightMargin": 2,
+          "spacing": 4,
+          "topMargin": 1
+         }
+        }
+       ],
+       "class": "QWidget",
+       "name": "quickConnectControls",
+       "properties": {
+        "geometry": {
+         "height": 28,
+         "width": 450,
+         "x": 12,
+         "y": 0
+        }
+       }
+      }
+     ],
+     "class": "QToolBar",
+     "name": "quickConnectToolbar",
+     "properties": {
+      "allowedAreas": "Qt::TopToolBarArea|Qt::BottomToolBarArea",
+      "floatable": false,
+      "iconSize": {
+       "height": 16,
+       "width": 16
+      },
+      "windowTitle": "Quick connect"
+     }
+    },
+    {
+     "attributes": {
+      "toolBarArea": "TopToolBarArea"
+     },
+     "class": "QToolBar",
+     "name": "multiSshToolbar",
+     "properties": {
+      "windowTitle": "Multi SSH"
+     }
+    },
+    {
+     "actions": [
+      "actionExternalTools"
+     ],
+     "attributes": {
+      "toolBarArea": "TopToolBarArea"
+     },
+     "class": "QToolBar",
+     "name": "externalToolsToolbar",
+     "properties": {
+      "windowTitle": "External tools"
+     }
+    }
+   ],
+   "class": "QMainWindow",
+   "name": "MainWindow",
+   "properties": {
+    "font": {
+     "family": "Arial",
+     "pointsize": "9"
+    },
+    "geometry": {
+     "height": 571,
+     "width": 1129,
+     "x": 0,
+     "y": 0
+    },
+    "minimumSize": {
+     "height": 480,
+     "width": 640
+    },
+    "windowIcon": ":/branding/cmremote-256.png",
+    "windowTitle": "CMRemote — Qt UI preview"
+   }
+  }
+ }
+}
