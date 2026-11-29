@@ -205,6 +205,8 @@ impl Shell {
     pub fn new(data: &PathBuf, preferences: &crate::Preferences, parity: bool) -> Self {
         let path = data.join("confCons.xml");
         let mut notices = Vec::new();
+        // MainWindow: DesktopView::setCommandAsControl from Settings.
+        cmremote_remote_view::input::set_command_as_control(preferences.command_as_control);
         let document = match Document::open(&path, preferences.clipboard) {
             Ok(doc) => {
                 notices.push(crate::notifications::Notice::information(format!("Opened {}", doc.path.display())));
@@ -1152,6 +1154,7 @@ impl Shell {
         self.help_visible = preferences.property_help;
         self.quick_connect = preferences.quick_connect;
         apply_theme(&preferences.theme, cx);
+        cmremote_remote_view::input::set_command_as_control(preferences.command_as_control);
         // MainWindow::applyClipboardDefault.
         if preferences.clipboard != self.preferences.clipboard {
             if let Some(doc) = self.document.as_mut() {

@@ -132,7 +132,7 @@ From `03-architecture.md`, with Phase 7 corrections:
 | L1 | `surface()` accepts only 4:2:0 YUV and is drawn only on macOS (an empty function on Windows; ignored on Linux) | Desktops use exact BGRA images. A partially updatable texture needs dirty tiles or a GPUI patch. |
 | L2 | No drawing while a window is fully covered | Qt behaves the same; not a parity issue. |
 | L3 | 30 fps cap in inactive and Low Power Mode windows | Disabled on the main window |
-| L4 | Key events have no physical key codes | Needs platform key hooks for non-US layouts, right-side modifiers and keypad keys |
+| L4 | Key events have no physical key codes | macOS ported: the view reads the dispatched `NSEvent` (`[NSApp currentEvent]`) for the virtual key code, keypad flag and left/right modifier state; Windows and Linux still need theirs |
 | L5 | Only system cursors | macOS hook ported (`NSCursor` from the server bitmap over the desktop); Windows and Linux still need theirs |
 | L6 | No docking | The largest build-it-ourselves item |
 | L7 | No property grid | Built for the Config pane (display), editing still to do |

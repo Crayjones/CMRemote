@@ -2,111 +2,116 @@
  "ssh_password": {
   "pass": true,
   "detail": "password login with no host-key prompt and nothing saved, as Qt; command output read back",
-  "seconds": 0.55
+  "seconds": 1.26
  },
  "ssh_key": {
   "pass": true,
   "detail": "ed25519 key login",
-  "seconds": 0.45
+  "seconds": 0.68
  },
  "ssh_resize": {
   "pass": true,
   "detail": "window resize 124x39 -> 189x67; the remote pty reports 67 189",
-  "seconds": 0.51
+  "seconds": 0.63
  },
  "ssh_wrong_password": {
   "pass": true,
   "detail": "wrong password ends the session as failed: ssh failed 124x37 6",
-  "seconds": 0.22
+  "seconds": 0.28
  },
  "ssh_unreachable": {
   "pass": true,
   "detail": "closed port fails cleanly: ssh failed 124x37 6",
-  "seconds": 0.03
+  "seconds": 0.04
  },
  "vnc": {
   "pass": true,
   "detail": "VncAuth login, 1280x800 desktop; right-click opened the desktop menu and Escape closed it",
-  "seconds": 3.62
+  "seconds": 11.26
  },
  "vnc_wrong_password": {
   "pass": true,
   "detail": "wrong password: vnc failed:The_VNC_server_rejected_the_password._(Authentication_failure) 0x0 0 0",
-  "seconds": 1.02
+  "seconds": 4.13
  },
  "vnc_cancel": {
   "pass": true,
   "detail": "Cancel in the VNC prompt ends the attempt and keeps the tab",
-  "seconds": 0.91
+  "seconds": 3.61
  },
  "notifications": {
   "pass": true,
   "detail": "Opening, state and Disconnecting notifications match the Qt app for a VNC login",
-  "seconds": 0.63
+  "seconds": 6.31
  },
  "rdp": {
   "pass": true,
   "detail": "NLA login, 897x530 desktop; typed keys and a click arrived in the remote app",
-  "seconds": 3.61
+  "seconds": 11.12
  },
  "rdp_wrong_password": {
   "pass": true,
   "detail": "wrong password: xrdp shows its login screen; the user session receives nothing",
-  "seconds": 4.35
+  "seconds": 8.73
  },
  "tabs": {
   "pass": true,
   "detail": "connecting an open profile shows its tab; disconnect closes tabs",
-  "seconds": 0.05
+  "seconds": 0.18
  },
  "tree_menu": {
   "pass": true,
   "detail": "context menu Connect opens the session; Disconnect enables with it and closes the tab",
-  "seconds": 0.23
+  "seconds": 0.54
  },
  "folder_connect": {
   "pass": true,
   "detail": "folder Connect prompts for each connection in turn and opens both sessions",
-  "seconds": 0.28
+  "seconds": 0.88
  },
  "ssh_saved": {
   "pass": true,
   "detail": "the saved SSH password signs in with no prompt",
-  "seconds": 1.1
+  "seconds": 1.39
  },
  "vnc_saved": {
   "pass": true,
-  "detail": "the saved VNC password answers the handshake with no prompt: vnc connected 1280x800 6 1",
-  "seconds": 1.09
+  "detail": "the saved VNC password answers the handshake with no prompt: vnc connected 1280x800 2 1",
+  "seconds": 5.19
  },
  "rdp_saved": {
   "pass": true,
-  "detail": "the saved RDP password signs in with no prompt: rdp connected 897x530 9 1",
-  "seconds": 1.08
+  "detail": "the saved RDP password signs in with no prompt: rdp connected 897x530 1 1",
+  "seconds": 1.2
  },
  "review_passwords": {
   "pass": true,
   "detail": "a native file asks to review its passwords: Cancel connects nothing, Yes signs in with the saved password",
-  "seconds": 6.28
+  "seconds": 10.78
  },
  "server_cursors": {
   "pass": true,
   "detail": "vnc bitmap 16x24 shown 22x33@1,1; rdp bitmap 32x32 shown 64x64@0,0",
-  "seconds": 1.44
+  "seconds": 11.21
  },
  "rdp_clipboard": {
   "pass": true,
   "detail": "remote copy (newline, emoji) reaches the host clipboard; host text pastes remotely; a blurred session fetches nothing",
-  "seconds": 5.47
+  "seconds": 20.14
  },
  "vnc_clipboard": {
   "pass": true,
   "detail": "host text reaches the server as ISO 8859-1 cut text; a server copy reaches the host clipboard",
-  "seconds": 1.29
+  "seconds": 6.86
  },
  "session_menu": {
   "pass": true,
   "detail": "items and enablement as Qt; Share clipboard toggles; Disconnect keeps the tab; Reconnect reuses it; Close tab closes it",
-  "seconds": 1.94
+  "seconds": 9.01
+ },
+ "rdp_keyboard": {
+  "pass": true,
+  "detail": "k, Shift+K, @ (Unicode) and Return arrive as the Qt app sends them: k Shift_L K at Return",
+  "seconds": 8.44
  }
 }

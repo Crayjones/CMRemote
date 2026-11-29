@@ -43,7 +43,7 @@ command line.
 
 ## Results (macOS 27, Apple silicon)
 
-22 of 22 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
+23 of 23 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
 scratch. The full report is in `phase6/report.json`.
 
 | Test | Result |
@@ -64,6 +64,7 @@ scratch. The full report is in `phase6/report.json`.
 | `folder_connect` | Connect on a folder of two SSH connections opens one prompt, then the second only after the first session opens, as `continueFolderConnect` does. Both sessions reach the shell. |
 | `ssh_saved`, `vnc_saved`, `rdp_saved` | A password the Qt app saved and reviewed (`qt_parity_driver --save-passwords`, the same `ConnectionXml` code) signs in with no prompt. VNC sends it only for the server's VncAuth challenge. |
 | `review_passwords` | The same file without CMRemote's bindings (a native mRemoteNG file) opens "Review imported passwords" on Connect. Cancel connects nothing; Yes binds the passwords in memory and signs in with them. |
+| `rdp_keyboard` | GPUI key events dispatched through the window to the focused desktop view: `k`, Shift+`K`, `@` (no key code: Unicode) and Return reach the remote Tk app. |
 | `session_menu` | The session tab menu on a connected VNC session: items and enablement, Share clipboard turns sharing off, Disconnect keeps the tab (Disconnect then disabled), Reconnect signs in again in the same tab, Close tab closes it. |
 | `rdp_clipboard`, `vnc_clipboard` | Session clipboard sharing in both directions against the app's private clipboard (parity runs never touch the user's). `clipboard-focus on` stands in for a focused desktop in an active window, since the parity app is never focused. The RDP fixture runs its clipboard mode (`tests/rdp-fixture/session_features.py`) in a fresh container; the VNC fixture image now includes `xclip`. |
 | `server_cursors` | Over the presented desktop the view shows the server's cursor (TigerVNC's XFCE pointer, the RDP session's 32×32 pointer at 64×64 device pixels on a 2× display); outside it, the local arrow. |
@@ -109,9 +110,9 @@ Status values:
 |---|---|---|
 | NLA login (FreeRDP 3, same C API and settings path) | Verified | `rdp` |
 | Wrong password does not reach the session | Verified | `rdp_wrong_password` |
-| Keyboard (US-layout scancodes) | Verified | `rdp` |
+| Keyboard | Verified | `rdp`, `rdp_keyboard`. `remote-view/src/input.rs` ports `DesktopView::key`: Qt key codes first (`scanCode`), else the physical key from the native event (`physicalScanCode`, with the ISO section/grave swap from `KBGetLayoutType`), else the text as Unicode; Command sends the Windows key and Control sends Ctrl unless Settings makes Command send Control; held keys are released on focus loss. |
 | Mouse buttons and position mapping through letterboxing | Verified | `rdp` (the click lands at the exact desktop pixel) |
-| Vertical wheel | Ported | |
+| Vertical wheel | Ported | `DesktopView::wheelEvent`: one wheel PDU of the clamped angle delta, never a zero one, with Qt's Cocoa angle conversion (2 per pixel, ±120 per line event). |
 | Modifier tracking, ⌘ as Ctrl preference | Partial | Modifiers are sent. The `command_as_control` mapping is not applied yet. |
 | Fit to window, letterboxing | Verified | Screenshot. Bars are black, as DesktopView draws them after the first frame. |
 | Initial desktop size (`RdpOptions::initialSize`) | Verified | `rdp`: a "fit" profile opens at the session panel's desktop area, 897×530 in a 1129×603 window, as the Qt app does (measured with both drivers). Fixed resolutions use their size; SmartSize and Fullscreen the screen's. |
@@ -133,7 +134,7 @@ Status values:
 |---|---|---|
 | VncAuth login (LibVNCClient) | Verified | `vnc` |
 | Wrong password | Verified | `vnc_wrong_password` |
-| Keyboard and mouse | Verified | `vnc` (right-click menu, Escape) |
+| Keyboard and mouse | Verified | `vnc` (right-click menu, Escape). `VncDesktopView::key`: named keysyms (keypad, left/right modifiers, Command as Super), text keysyms (Latin-1 or Unicode), per-key held symbols released with the last key holding them; pointer clicks start inside the desktop and drags clamp; wheel pulses per 120 angle or 40 pixels with the 256-pulse limit; input released on focus loss and window deactivation. IME composition is not ported. |
 | Fit to window | Verified | Screenshot |
 | Lossless encodings and settings as `VncWorker` (no JPEG, same order, compression 6) | Ported | Fixed in Phase 7. |
 | VeNCrypt Plain/TLS/X509, certificate prompt | Missing | Only VncAuth is mapped. |

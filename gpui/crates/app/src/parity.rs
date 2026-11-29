@@ -430,6 +430,33 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
             });
             format!("ok {}", view.read(cx).cursor_state())
         }
+        // Key presses through the window's own event dispatch to the focused desktop view
+        // (the view's Qt key handling, not the session directly): "key-event KEY [CHAR]"
+        // with GPUI key names; Shift+ prefixes add the modifier.
+        "key-event" if words.len() >= 2 => {
+            let Some(view) = active_desktop(shell, cx) else { return "error no-desktop".into() };
+            let (mut spec, char_) = (words[1], words.get(2).map(|c| c.to_string()));
+            let mut modifiers = Modifiers::default();
+            if let Some(rest) = spec.strip_prefix("shift+") {
+                modifiers.shift = true;
+                spec = rest;
+            }
+            let keystroke = Keystroke { modifiers, key: spec.to_string(), key_char: char_ };
+            let _ = window.update(cx, |_, window, cx| {
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+                if modifiers.shift {
+                    let shifted = Modifiers { shift: true, ..Default::default() };
+                    window.dispatch_event(PlatformInput::ModifiersChanged(ModifiersChangedEvent { modifiers: shifted, capslock: Default::default() }), cx);
+                }
+                window.dispatch_event(PlatformInput::KeyDown(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false }), cx);
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+                if modifiers.shift {
+                    window.dispatch_event(PlatformInput::ModifiersChanged(ModifiersChangedEvent { modifiers: Modifiers::default(), capslock: Default::default() }), cx);
+                }
+            });
+            "ok".into()
+        }
         // A digest of the desktop framebuffer, to observe remote changes.
         "frame-hash" => {
             let shell = shell.read(cx);

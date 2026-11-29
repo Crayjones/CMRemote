@@ -703,6 +703,38 @@ impl Session {
     }
 
     /// A key, as an RDP scancode (KBDEXT = 0x100) and an X11 keysym for VNC.
+    pub fn is_vnc(&self) -> bool {
+        matches!(*self.handle, Handle::Vnc(_))
+    }
+
+    /// RdpWorker::pointerInput: one FreeRDP PTR_FLAGS_* event at desktop coordinates.
+    pub fn rdp_mouse(&self, flags: u16, x: u16, y: u16) {
+        if let Handle::Rdp(raw) = *self.handle {
+            unsafe { ffi::cmr_rdp_mouse(raw, flags, x, y) };
+        }
+    }
+
+    /// RdpWorker::keyInput: a scancode (KBDEXT 0x100 for extended keys).
+    pub fn rdp_key(&self, scancode: u16, down: bool, repeat: bool) {
+        if let Handle::Rdp(raw) = *self.handle {
+            unsafe { ffi::cmr_rdp_key(raw, down as c_int, scancode, repeat as c_int) };
+        }
+    }
+
+    /// VncWorker::pointerInput: the RFB button mask at desktop coordinates.
+    pub fn vnc_pointer(&self, mask: u8, x: u16, y: u16) {
+        if let Handle::Vnc(raw) = *self.handle {
+            unsafe { ffi::cmr_vnc_pointer(raw, x as c_int, y as c_int, mask as c_int) };
+        }
+    }
+
+    /// VncWorker::keyInput: an X11 keysym.
+    pub fn vnc_key(&self, keysym: u32, down: bool) {
+        if let Handle::Vnc(raw) = *self.handle {
+            unsafe { ffi::cmr_vnc_key(raw, down as c_int, keysym) };
+        }
+    }
+
     pub fn key(&self, down: bool, scancode: u16, keysym: u32) {
         match *self.handle {
             Handle::Rdp(raw) => unsafe { ffi::cmr_rdp_key(raw, down as c_int, scancode, 0); },

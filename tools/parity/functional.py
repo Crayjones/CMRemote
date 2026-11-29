@@ -473,6 +473,33 @@ def session_menu(t):
     return 'items and enablement as Qt; Share clipboard toggles; Disconnect keeps the tab; Reconnect reuses it; Close tab closes it'
 
 
+def rdp_keyboard(t):
+    # GPUI key events through the window's dispatch to the desktop view's Qt key handling:
+    # letters by Qt key code, Shift as its own key, a symbol with no key code as Unicode.
+    rdp_input()
+    t.c.send('connect rdp-saved')
+    t.until('desktop frames', lambda r: r.startswith('rdp connected') and int(r.split()[3]) > 0, 'session-state', timeout=40)
+    time.sleep(2)
+    rdp_input()
+    for step in ('key-event k k', 'key-event shift+k K', 'key-event @ @', 'key-event enter'):
+        t.c.send(step)
+    wanted = ['k', 'Shift_L', 'K', 'at', 'Return']
+    # xrdp types Unicode '@' itself as Shift+2, so its own Shift press may come in between.
+    def in_order(keys):
+        it = iter(keys)
+        return all(any(k == w for k in it) for w in wanted)
+    deadline = time.time() + 10
+    log = ''
+    while time.time() < deadline:
+        log += rdp_input()
+        keys = [e[1] for e in (line.split() for line in log.splitlines()) if e and e[0] in ('2', 'KeyPress')]
+        if in_order(keys):
+            break
+        time.sleep(0.5)
+    assert in_order(keys), f'remote key presses: {keys!r}'
+    return 'k, Shift+K, @ (Unicode) and Return arrive as the Qt app sends them: ' + ' '.join(wanted)
+
+
 def fresh_rdp(features=False):
     """A new RDP fixture container (xrdp keeps the desktop session between logins). With
     `features`, its Tk app runs the clipboard fixture: F6 copies remote text, F8 pastes."""
@@ -578,7 +605,7 @@ def review_passwords(t):
 
 TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
          rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords,
-         server_cursors, rdp_clipboard, vnc_clipboard, session_menu]
+         server_cursors, rdp_clipboard, vnc_clipboard, session_menu, rdp_keyboard]
 
 
 def main():

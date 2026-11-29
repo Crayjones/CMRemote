@@ -14,9 +14,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cmremote_remote_protocols::{keys, RemoteCursor, Session, SessionEvent, SessionState, Target};
+use cmremote_remote_protocols::{RemoteCursor, Session, SessionEvent, SessionState, Target};
 
 pub mod cursor;
+pub mod input;
 use futures::StreamExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -77,8 +78,17 @@ pub struct RemoteDesktopView {
     retired: Vec<Arc<RenderImage>>,
     generation: u64,
     placement: Rc<Cell<Option<Placement>>>,
+    /// Held buttons (RFB bits: left 1, middle 2, right 4).
     buttons: u8,
     modifiers: Modifiers,
+    /// DesktopView / VncDesktopView input state: held keys, the last remote pointer
+    /// position, and VNC's wheel remainders (angle x/y, pixel x/y) and input switch.
+    rdp_keys: input::RdpKeys,
+    vnc_keys: input::VncKeys,
+    last_pointer: (u16, u16),
+    wheel: [i64; 4],
+    input_enabled: bool,
+    focus_subscriptions: Vec<Subscription>,
     focus: FocusHandle,
     stats: FrameStats,
     second_start: Instant,
@@ -155,6 +165,12 @@ impl RemoteDesktopView {
             generation: 0,
             placement: Rc::new(Cell::new(None)),
             buttons: 0,
+            rdp_keys: Default::default(),
+            vnc_keys: Default::default(),
+            last_pointer: (0, 0),
+            wheel: [0; 4],
+            input_enabled: true,
+            focus_subscriptions: Vec::new(),
             modifiers: Modifiers::default(),
             focus: cx.focus_handle(),
             stats: FrameStats::default(),
@@ -387,42 +403,214 @@ impl RemoteDesktopView {
         }
     }
 
-    fn desktop_point(&self, position: Point<Pixels>) -> Option<(u32, u32)> {
-        let placement = self.placement.get()?;
-        Some(map_to_desktop(placement.image, placement.desktop, position))
+    fn is_vnc(&self) -> bool {
+        self.session.as_ref().is_some_and(Session::is_vnc)
     }
 
-    fn send_pointer(&mut self, position: Point<Pixels>, buttons: u8, wheel: i32) {
-        if let (Some(session), Some((x, y))) = (&self.session, self.desktop_point(position)) {
-            session.pointer(x, y, buttons, self.buttons, wheel);
+    fn apply(&self, outputs: Vec<input::Output>) {
+        let Some(session) = &self.session else { return };
+        for output in outputs {
+            match output {
+                input::Output::RdpKey { scancode, down, repeat } => session.rdp_key(scancode, down, repeat),
+                input::Output::RdpText(text) => session.text(&text),
+                input::Output::VncKey { keysym, down } => session.vnc_key(keysym, down),
+            }
         }
-        self.buttons = buttons;
     }
 
-    fn send_key(&self, key: &str, down: bool) {
-        if let (Some(session), Some((scancode, keysym))) = (&self.session, keys::lookup(key)) {
-            session.key(down, scancode, keysym);
+    /// A key event in Qt's terms (the native key code from the event being dispatched).
+    fn key_event(keystroke: &Keystroke, repeat: bool) -> input::KeyEvent {
+        let native = input::native();
+        input::KeyEvent {
+            key: input::qt_key(&keystroke.key, native.key_code),
+            text: keystroke.key_char.clone().unwrap_or_default(),
+            native: native.key_code,
+            keypad: native.keypad,
+            shift: keystroke.modifiers.shift,
+            repeat,
+        }
+    }
+
+    fn key(&mut self, event: &input::KeyEvent, down: bool) {
+        let mut out = Vec::new();
+        if self.is_vnc() {
+            if !self.input_enabled {
+                return;
+            }
+            self.vnc_keys.key(event, down, &mut out);
+        } else {
+            self.rdp_keys.key(event, down, input::iso_keyboard(), &mut out);
+        }
+        self.apply(out);
+    }
+
+    /// Modifier keys arrive as flag changes: the native event names the key and whether it
+    /// went down (Qt's key press/release for it); without one, each changed flag counts.
+    fn modifiers_changed(&mut self, event: &ModifiersChangedEvent) {
+        let native = input::native();
+        if let (Some(code), Some(down)) = (native.key_code, native.modifier_down) {
+            if let Some(key) = input::modifier_key(code) {
+                let event = input::KeyEvent { key, native: Some(code), keypad: native.keypad, ..Default::default() };
+                self.key(&event, down);
+            }
+        } else {
+            let previous = self.modifiers;
+            let next = event.modifiers;
+            for (was, now, key) in [
+                (previous.shift, next.shift, input::qt::SHIFT),
+                (previous.control, next.control, input::qt::META),
+                (previous.alt, next.alt, input::qt::ALT),
+                (previous.platform, next.platform, input::qt::CONTROL),
+            ] {
+                if was != now {
+                    self.key(&input::KeyEvent { key, ..Default::default() }, now);
+                }
+            }
+        }
+        self.modifiers = event.modifiers;
+    }
+
+    /// DesktopView::pointer (RDP) and VncDesktopView::pointer: `button` with its new state,
+    /// or None for motion.
+    fn pointer(&mut self, position: Point<Pixels>, button: Option<(MouseButton, bool)>) {
+        let Some(placement) = self.placement.get() else { return };
+        let Some(session) = &self.session else { return };
+        let inside = placement.image.contains(&position);
+        let bit = button.map_or(0, |(b, _)| button_bit(b));
+        if button.is_some() && bit == 0 {
+            return;
+        }
+        let (x, y) = map_to_desktop(placement.image, placement.desktop, position);
+        let (x, y) = (x as u16, y as u16);
+        if session.is_vnc() {
+            if !self.input_enabled {
+                return;
+            }
+            if let Some((_, false)) = button {
+                if self.buttons & bit == 0 {
+                    return;
+                }
+            }
+            // A new click must start inside the desktop; motion and release of a drag
+            // are clamped to it.
+            let clamp = self.buttons != 0 && !matches!(button, Some((_, true)));
+            if !inside && !clamp {
+                return;
+            }
+            self.last_pointer = (x, y);
+            match button {
+                Some((_, true)) => self.buttons |= bit,
+                Some((_, false)) => self.buttons &= !bit,
+                None => {}
+            }
+            session.vnc_pointer(self.buttons, x, y);
+        } else {
+            if !inside && self.buttons == 0 {
+                return;
+            }
+            let flags = match button {
+                None => 0x0800,
+                Some((b, down)) => {
+                    let flag = match b {
+                        MouseButton::Left => 0x1000,
+                        MouseButton::Right => 0x2000,
+                        _ => 0x4000,
+                    };
+                    if down {
+                        self.buttons |= bit;
+                        flag | 0x8000
+                    } else {
+                        self.buttons &= !bit;
+                        flag
+                    }
+                }
+            };
+            self.last_pointer = (x, y);
+            session.rdp_mouse(flags, x, y);
+        }
+    }
+
+    /// DesktopView::wheelEvent (RDP: one event of the clamped angle) and
+    /// VncDesktopView::wheelEvent (button 4/5 and 6/7 pulses per 120 angle or 40 pixels).
+    fn wheel(&mut self, position: Point<Pixels>, delta: ScrollDelta) {
+        let ((angle_x, angle_y), (pixel_x, pixel_y)) = input::wheel_deltas(delta);
+        let Some(session) = &self.session else { return };
+        if !session.is_vnc() {
+            let delta = angle_y.clamp(-255, 255);
+            // Zero deltas must not be sent: xrdp treats any non-negative wheel PDU as up.
+            if delta != 0 {
+                let flags = 0x0200 | if delta < 0 { 0x0100 } else { 0 } | (delta as u16 & 0x00ff);
+                session.rdp_mouse(flags, self.last_pointer.0, self.last_pointer.1);
+            }
+            return;
+        }
+        if !self.input_enabled {
+            return;
+        }
+        let Some(placement) = self.placement.get() else { return };
+        if !placement.image.contains(&position) && self.buttons == 0 {
+            return;
+        }
+        let (x, y) = map_to_desktop(placement.image, placement.desktop, position);
+        self.last_pointer = (x as u16, y as u16);
+        let pulses = |remainder: i64, delta: i32, unit: i64| (remainder + delta as i64).abs() / unit;
+        let x_pulses = if angle_x != 0 { pulses(self.wheel[0], angle_x, 120) } else { pulses(self.wheel[2], pixel_x, 40) };
+        let y_pulses = if angle_y != 0 { pulses(self.wheel[1], angle_y, 120) } else { pulses(self.wheel[3], pixel_y, 40) };
+        if x_pulses + y_pulses > 256 {
+            self.release_input();
+            self.input_enabled = false;
+            return;
+        }
+        let (mask, (px_, py_)) = (self.buttons, self.last_pointer);
+        let session = self.session.as_ref().unwrap();
+        let axis = |remainder: &mut i64, delta: i32, unit: i64, positive: u8, negative: u8| {
+            *remainder += delta as i64;
+            while *remainder >= unit || *remainder <= -unit {
+                let up = *remainder > 0;
+                *remainder += if up { -unit } else { unit };
+                session.vnc_pointer(mask | if up { positive } else { negative }, px_, py_);
+                session.vnc_pointer(mask, px_, py_);
+            }
+        };
+        let [ax, ay, pxr, pyr] = &mut self.wheel;
+        if angle_x != 0 {
+            axis(ax, angle_x, 120, 64, 32);
+        } else if pixel_x != 0 {
+            axis(pxr, pixel_x, 40, 64, 32);
+        }
+        if angle_y != 0 {
+            axis(ay, angle_y, 120, 8, 16);
+        } else if pixel_y != 0 {
+            axis(pyr, pixel_y, 40, 8, 16);
         }
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        let buttons = self.buttons & !button_bit(event.button);
-        self.send_pointer(event.position, buttons, 0);
+        self.pointer(event.position, Some((event.button, false)));
     }
 
-    fn modifiers_changed(&mut self, next: Modifiers) {
-        let previous = self.modifiers;
-        for (was, now, key) in [
-            (previous.shift, next.shift, "shift"),
-            (previous.control, next.control, "control"),
-            (previous.alt, next.alt, "alt"),
-            (previous.platform, next.platform, "platform"),
-        ] {
-            if was != now {
-                self.send_key(key, now);
+    /// focusOutEvent / releaseInput: held keys and buttons are released.
+    fn release_input(&mut self) {
+        let mut out = Vec::new();
+        self.rdp_keys.release(&mut out);
+        self.vnc_keys.release(&mut out);
+        self.apply(out);
+        if let Some(session) = &self.session {
+            let (x, y) = self.last_pointer;
+            if session.is_vnc() {
+                self.wheel = [0; 4];
+                if self.buttons != 0 {
+                    session.vnc_pointer(0, x, y);
+                }
+            } else {
+                for (bit, flag) in [(1u8, 0x1000u16), (4, 0x2000), (2, 0x4000)] {
+                    if self.buttons & bit != 0 {
+                        session.rdp_mouse(flag, x, y);
+                    }
+                }
             }
         }
-        self.modifiers = next;
+        self.buttons = 0;
     }
 }
 
@@ -456,6 +644,15 @@ fn button_bit(button: MouseButton) -> u8 {
 
 impl Render for RemoteDesktopView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_subscriptions.is_empty() {
+            // focusOutEvent; VNC also releases when the window deactivates.
+            self.focus_subscriptions.push(cx.on_blur(&self.focus, window, |view, _, _| view.release_input()));
+            self.focus_subscriptions.push(cx.observe_window_activation(window, |view, window, _| {
+                if !window.is_window_active() && view.is_vnc() {
+                    view.release_input();
+                }
+            }));
+        }
         for image in self.retired.drain(..) {
             let _ = window.drop_image(image);
         }
@@ -505,8 +702,7 @@ impl Render for RemoteDesktopView {
             .when(self.image.is_some(), |this| this.bg(rgb(0x000000)))
             .child(surface)
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, _| {
-                let buttons = view.buttons;
-                view.send_pointer(event.position, buttons, 0);
+                view.pointer(event.position, None);
                 let remote = view.over_desktop(event.position);
                 view.apply_cursor(remote);
             }))
@@ -517,33 +713,27 @@ impl Render for RemoteDesktopView {
             }))
             .on_any_mouse_down(cx.listener(|view, event: &MouseDownEvent, window, cx| {
                 window.focus(&view.focus, cx);
-                let buttons = view.buttons | button_bit(event.button);
-                view.send_pointer(event.position, buttons, 0);
+                view.pointer(event.position, Some((event.button, true)));
             }))
             // GPUI has no element-level "any button up" listener; register each button.
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_scroll(cx.listener(|view, event: &ScrollEvent, _, _| {
-                let lines = match event.delta {
-                    ScrollDelta::Lines(delta) => delta.y.round() as i32,
-                    ScrollDelta::Pixels(delta) => (f32::from(delta.y) / 20.).round() as i32,
-                };
-                if lines != 0 {
-                    let buttons = view.buttons;
-                    view.send_pointer(event.position, buttons, lines);
-                }
+                view.wheel(event.position, event.delta);
             }))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
-                view.send_key(&event.keystroke.key, true);
+                let key = Self::key_event(&event.keystroke, event.is_held);
+                view.key(&key, true);
                 cx.stop_propagation();
             }))
             .on_key_up(cx.listener(|view, event: &KeyUpEvent, _, cx| {
-                view.send_key(&event.keystroke.key, false);
+                let key = Self::key_event(&event.keystroke, false);
+                view.key(&key, false);
                 cx.stop_propagation();
             }))
             .on_modifiers_changed(cx.listener(|view, event: &ModifiersChangedEvent, _, _| {
-                view.modifiers_changed(event.modifiers);
+                view.modifiers_changed(event);
             }))
     }
 }
