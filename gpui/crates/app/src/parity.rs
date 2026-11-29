@@ -510,6 +510,22 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
             });
             result.unwrap_or_else(|e| format!("error window {e}"))
         }
+        // IdleTimeout::configure's test interval for sessions armed from now on (0: minutes).
+        // The current session's status label text (SessionPane::statusDetail), even while hidden.
+        "session-status" => {
+            let shell = shell.read(cx);
+            match current_tab(shell) {
+                Some(tab) => format!("ok {}", tab.status(cx).unwrap_or_default()),
+                None => "error no-session".into(),
+            }
+        }
+        "idle-interval" if words.len() == 2 => match words[1].parse::<u64>() {
+            Ok(ms) => {
+                cmremote_remote_view::set_idle_interval(ms);
+                "ok".into()
+            }
+            Err(_) => "error interval".into(),
+        },
         "key" if words.len() == 2 => {
             let shell = shell.read(cx);
             let Some((scancode, keysym)) = cmremote_remote_protocols::keys::lookup(words[1]) else { return "error key".into() };

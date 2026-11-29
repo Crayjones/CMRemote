@@ -2,7 +2,7 @@
  "ssh_password": {
   "pass": true,
   "detail": "password login with no host-key prompt and nothing saved, as Qt; command output read back",
-  "seconds": 0.8
+  "seconds": 0.86
  },
  "ssh_key": {
   "pass": true,
@@ -12,57 +12,57 @@
  "ssh_resize": {
   "pass": true,
   "detail": "window resize 124x39 -> 189x67; the remote pty reports 67 189",
-  "seconds": 0.59
+  "seconds": 0.57
  },
  "ssh_wrong_password": {
   "pass": true,
   "detail": "wrong password ends the session as failed: ssh failed 124x37 6",
-  "seconds": 0.25
+  "seconds": 0.24
  },
  "ssh_unreachable": {
   "pass": true,
   "detail": "closed port fails cleanly: ssh failed 124x37 6",
-  "seconds": 0.23
+  "seconds": 0.25
  },
  "vnc": {
   "pass": true,
   "detail": "VncAuth login, 1280x800 desktop; right-click opened the desktop menu and Escape closed it",
-  "seconds": 4.06
+  "seconds": 3.78
  },
  "vnc_wrong_password": {
   "pass": true,
   "detail": "wrong password: vnc failed:The_VNC_server_rejected_the_password._(Authentication_failure) 0x0 0 0",
-  "seconds": 1.01
+  "seconds": 1.0
  },
  "vnc_cancel": {
   "pass": true,
   "detail": "Cancel in the VNC prompt ends the attempt and keeps the tab",
-  "seconds": 0.9
+  "seconds": 0.91
  },
  "notifications": {
   "pass": true,
   "detail": "Opening, state and Disconnecting notifications match the Qt app for a VNC login",
-  "seconds": 0.7
+  "seconds": 0.72
  },
  "rdp": {
   "pass": true,
   "detail": "NLA login, 897x530 desktop; typed keys and a click arrived in the remote app",
-  "seconds": 2.61
+  "seconds": 2.58
  },
  "rdp_wrong_password": {
   "pass": true,
   "detail": "wrong password: xrdp shows its login screen; the user session receives nothing",
-  "seconds": 4.38
+  "seconds": 4.42
  },
  "tabs": {
   "pass": true,
   "detail": "connecting an open profile shows its tab; disconnect closes tabs",
-  "seconds": 0.08
+  "seconds": 0.07
  },
  "tree_menu": {
   "pass": true,
   "detail": "context menu Connect opens the session; Disconnect enables with it and closes the tab",
-  "seconds": 0.24
+  "seconds": 0.26
  },
  "folder_connect": {
   "pass": true,
@@ -76,57 +76,62 @@
  },
  "vnc_saved": {
   "pass": true,
-  "detail": "the saved VNC password answers the handshake with no prompt: vnc connected 1280x800 6 1",
-  "seconds": 1.12
+  "detail": "the saved VNC password answers the handshake with no prompt: vnc connected 1280x800 3 1",
+  "seconds": 1.4
  },
  "rdp_saved": {
   "pass": true,
-  "detail": "the saved RDP password signs in with no prompt: rdp connected 897x530 10 1",
-  "seconds": 1.1
+  "detail": "the saved RDP password signs in with no prompt: rdp connected 897x530 11 1",
+  "seconds": 1.13
  },
  "review_passwords": {
   "pass": true,
   "detail": "a native file asks to review its passwords: Cancel connects nothing, Yes signs in with the saved password",
-  "seconds": 7.19
+  "seconds": 7.27
  },
  "server_cursors": {
   "pass": true,
   "detail": "vnc bitmap 16x24 shown 21x32@1,1; rdp bitmap 32x32 shown 64x64@0,0",
-  "seconds": 1.29
+  "seconds": 1.31
  },
  "rdp_clipboard": {
   "pass": true,
   "detail": "remote copy (newline, emoji) reaches the host clipboard; host text pastes remotely; a blurred session fetches nothing",
-  "seconds": 9.75
+  "seconds": 5.58
  },
  "vnc_clipboard": {
   "pass": true,
   "detail": "host text reaches the server as ISO 8859-1 cut text; a server copy reaches the host clipboard",
-  "seconds": 1.3
+  "seconds": 1.61
  },
  "session_menu": {
   "pass": true,
   "detail": "items and enablement as Qt; Share clipboard toggles; Disconnect keeps the tab; Reconnect reuses it; Rename tab renames it; Close tab closes it",
-  "seconds": 2.11
+  "seconds": 2.17
  },
  "rdp_keyboard": {
   "pass": true,
   "detail": "k, Shift+K, @ (Unicode) and Return arrive as the Qt app sends them: k Shift_L K at Return",
-  "seconds": 2.42
+  "seconds": 2.45
  },
  "session_fullscreen": {
   "pass": true,
   "detail": "the tab moves to its own window and back; the session draws there; the bar retracts, reveals, stays in reach and when pinned; closing the window closes the session; Connect in fullscreen opens there and Close connection ends it",
-  "seconds": 7.14
+  "seconds": 6.94
  },
  "vnc_smart_size": {
   "pass": true,
-  "detail": "SmartSize on: 1280x800 (the panel); off: 1280x800 (the server's own); on again: 1280x800",
-  "seconds": 0.71
+  "detail": "SmartSize on: 898x546 (the panel); off: 1280x800 (the server's own); on again: 898x546",
+  "seconds": 1.8
  },
  "rdp_capture": {
   "pass": true,
   "detail": "Capture mouse locks the pointer; absolute motion moved the remote pointer to 120,80 and the click landed there; Control+Option toggles; disconnect releases",
-  "seconds": 2.41
+  "seconds": 2.51
+ },
+ "rdp_idle": {
+  "pass": true,
+  "detail": "input kept it connected past the interval; idle, it disconnected with: Disconnected after 1 minute without input (Minutes to Idle). Use Reconnect or close this tab.",
+  "seconds": 7.44
  }
 }

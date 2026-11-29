@@ -58,6 +58,8 @@ def connection_file():
         ('17', 'vnc-saved', 'VNC', '35900', '', ' RedirectClipboard="true"'),
         # vnc-saved and rdp-saved share the clipboard (vnc_clipboard, rdp_clipboard).
         ('18', 'rdp-saved', 'RDP', '33389', 'rdpfixture', ' Resolution="FitToWindow" Colors="Colors32Bit" RedirectClipboard="true"'),
+        # Minutes to Idle (rdp_idle runs it on a test interval).
+        ('19', 'rdp-idle', 'RDP', '33389', 'rdpfixture', ' Resolution="FitToWindow" Colors="Colors32Bit" RDPMinutesToIdleTimeout="1"'),
     ]
     folder = ('<Node xmlns="" Id="00000000-0000-4000-8000-000000000020" Type="Container" Name="folder-fixture" Expanded="true" '
               'Protocol="SSH2" Port="32222" Hostname="127.0.0.1" Username="sshfixture" Domain="" Descr="" Icon="" Password="" InheritPassword="false">'
@@ -611,6 +613,30 @@ def rdp_capture(t):
     return f'Capture mouse locks the pointer; {state[1]} motion moved the remote pointer to {x},{y} and the click landed there; Control+Option toggles; disconnect releases'
 
 
+def rdp_idle(t):
+    # IdleTimeout (Minutes to Idle): armed once connected, restarted by local input; on
+    # expiry the session ends as "disconnected" with Qt's status text and notification.
+    # The driver shortens the profile's minute to 3 s (IdleTimeout::configure's test interval).
+    t.c.send('idle-interval 3000')
+    try:
+        t.connect('rdp-idle', SECRET)
+        t.until('desktop frames', lambda r: r.startswith('rdp connected') and int(r.split()[3]) > 0, 'session-state', timeout=40)
+        for _ in range(5):
+            t.c.send('key-event k k')
+            time.sleep(1)
+        assert t.ask('session-state').startswith('rdp connected'), 'local input must keep the session'
+        status = t.until('the idle disconnect', lambda r: 'Minutes to Idle' in r, 'session-status', timeout=10)
+        assert status == 'Disconnected after 1 minute without input (Minutes to Idle). Use Reconnect or close this tab.', status
+        notices = t.ask('notices').split('\x1f')
+        wanted = 'Warning|RDP rdpfixture@127.0.0.1:33389 (rdp-idle): disconnected — Embedded RDP connected'
+        assert wanted in notices, notices[-3:]
+        assert t.ask('sessions').startswith('1'), 'the tab stays for Reconnect'
+        return 'input kept it connected past the interval; idle, it disconnected with: ' + status
+    finally:
+        t.ask('idle-interval 0')
+        t.ask('disconnect')
+
+
 def rdp_keyboard(t):
     # GPUI key events through the window's dispatch to the desktop view's Qt key handling:
     # letters by Qt key code, Shift as its own key, a symbol with no key code as Unicode.
@@ -752,7 +778,7 @@ def review_passwords(t):
 TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
          rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords,
          server_cursors, rdp_clipboard, vnc_clipboard, session_menu, rdp_keyboard,
-         session_fullscreen, vnc_smart_size, rdp_capture]
+         session_fullscreen, vnc_smart_size, rdp_capture, rdp_idle]
 
 
 def main():

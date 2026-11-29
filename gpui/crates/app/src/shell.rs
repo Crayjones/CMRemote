@@ -1042,6 +1042,16 @@ impl Shell {
             }
             // SessionPane's capture hint shows while the mouse is captured.
             RemoteDesktopEvent::CaptureChanged(_) => cx.notify(),
+            // IdleTimeout::expired: SessionPane emits "disconnected" (the notification reads the
+            // status it had) and shuts the session down; the tab stays for Reconnect.
+            RemoteDesktopEvent::IdleExpired { detail, .. } => {
+                let detail = detail.clone();
+                let Some(tab) = self.sessions.iter_mut().find(|tab| tab.profile == profile) else { return };
+                tab.connected = false;
+                let id = tab.id;
+                self.with_clipboard(cx, |clipboards, host| clipboards.reset(host, id));
+                self.session_state(profile, "disconnected", &detail, cx);
+            }
             RemoteDesktopEvent::Session(_) => {}
         }
     }

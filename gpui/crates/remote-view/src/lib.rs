@@ -41,6 +41,13 @@ pub struct FrameStats {
     pub last_second_frames: u32,
 }
 
+/// IdleTimeout::configure's interval override for tests (0: the profile's minutes).
+static IDLE_INTERVAL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_idle_interval(ms: u64) {
+    IDLE_INTERVAL_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// RdpDesktopFit: DISP requests may be ignored while the server is still opening the
 /// desktop, so layout changes are debounced (200 ms) and retried every second, at most
 /// six times, until a frame confirms the requested size.
@@ -110,6 +117,11 @@ pub struct RemoteDesktopView {
     /// fractional remote pixels, and the Control+Option chord's keys and state.
     capture: Option<capture::Capture>,
     capture_allowed: bool,
+    /// IdleTimeout (RDP Minutes to Idle, 0 off): armed while connected, restarted by local
+    /// keyboard, text, pointer and wheel input.
+    idle_minutes: u16,
+    idle_last: Rc<Cell<Instant>>,
+    idle_task: Option<Task<()>>,
     relative_supported: bool,
     capture_fraction: (f64, f64),
     chord_down: Vec<i32>,
@@ -140,6 +152,9 @@ pub enum RemoteDesktopEvent {
     StateChanged(SessionState),
     /// DesktopView::pointerCaptureChanged.
     CaptureChanged(bool),
+    /// IdleTimeout::expired (RDP Minutes to Idle): the session has been shut down. `detail`
+    /// is the status text it had (SessionPane::statusDetail, read for the notification).
+    IdleExpired { minutes: u16, detail: String },
     /// Anything else the protocol reports (notices, clipboard, resize support, cursor).
     Session(SessionEvent),
 }
@@ -149,6 +164,10 @@ impl EventEmitter<RemoteDesktopEvent> for RemoteDesktopView {}
 impl RemoteDesktopView {
     pub fn connect(target: Target, options: ViewOptions, cx: &mut Context<Self>) -> Self {
         let vnc = matches!(target, Target::Vnc { .. });
+        let idle_minutes = match &target {
+            Target::Rdp { options, .. } => options.idle_minutes,
+            _ => 0,
+        };
         let fit = match &target {
             Target::Rdp { options, .. } if options.dynamic_resize() => Some(DesktopFit { enabled: true, ..Default::default() }),
             Target::Vnc { .. } => Some(DesktopFit { enabled: options.smart_size && !options.view_only, ..Default::default() }),
@@ -211,6 +230,9 @@ impl RemoteDesktopView {
             surface: Rc::new(Cell::new(None)),
             capture: None,
             capture_allowed: !vnc,
+            idle_minutes,
+            idle_last: Rc::new(Cell::new(Instant::now())),
+            idle_task: None,
             relative_supported: false,
             capture_fraction: (0., 0.),
             chord_down: Vec::new(),
@@ -246,8 +268,9 @@ impl RemoteDesktopView {
     /// SessionPane::shutdown: ends the session (Session's Drop stops the protocol thread and
     /// joins it); the tab stays for Reconnect.
     pub fn disconnect(&mut self) {
-        // SessionPane::shutdown: capture ends and is no longer allowed.
+        // SessionPane::shutdown: capture ends and is no longer allowed; the idle timer stops.
         self.capture = None;
+        self.idle_task = None;
         self.capture_allowed = false;
         self.session = None;
         self.reset_remote_cursor();
@@ -287,6 +310,49 @@ impl RemoteDesktopView {
         cx.notify();
     }
 
+    /// IdleTimeout::start: armed for the configured minutes (the parity driver's interval).
+    fn idle_start(&mut self, cx: &mut Context<Self>) {
+        if self.idle_minutes == 0 {
+            return;
+        }
+        let interval = match IDLE_INTERVAL_MS.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => Duration::from_secs(u64::from(self.idle_minutes) * 60),
+            ms => Duration::from_millis(ms),
+        };
+        self.idle_last.set(Instant::now());
+        let last = self.idle_last.clone();
+        self.idle_task = Some(cx.spawn(async move |this, cx| loop {
+            let due = last.get() + interval;
+            let now = Instant::now();
+            if now < due {
+                cx.background_executor().timer(due - now).await;
+                continue;
+            }
+            let _ = this.update(cx, |view, cx| view.idle_expired(cx));
+            break;
+        }));
+    }
+
+    /// IdleTimeout::activity.
+    fn idle_activity(&self) {
+        self.idle_last.set(Instant::now());
+    }
+
+    /// SessionPane's idle expiry: the session ends with "disconnected" and the status says why.
+    fn idle_expired(&mut self, cx: &mut Context<Self>) {
+        self.idle_task = None;
+        let minutes = self.idle_minutes;
+        // The status label's text while connected (hidden): RdpWorker's "connected" detail.
+        cx.emit(RemoteDesktopEvent::IdleExpired { minutes, detail: "Embedded RDP connected".into() });
+        self.disconnect();
+        self.status = format!(
+            "Disconnected after {minutes} minute{} without input (Minutes to Idle). Use Reconnect or close this tab.",
+            if minutes == 1 { "" } else { "s" }
+        )
+        .into();
+        cx.notify();
+    }
+
     /// Shows a status text in place of the desktop (SessionPane's status label).
     pub fn set_status(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.status = text.into();
@@ -306,6 +372,12 @@ impl RemoteDesktopView {
                 if matches!(state, SessionState::Disconnected(_) | SessionState::Failed(_)) {
                     self.reset_remote_cursor();
                     self.stop_capture(cx);
+                }
+                // RdpWorker::stateChanged: idle_->start() when connected, stop() otherwise.
+                if state == SessionState::Connected {
+                    self.idle_start(cx);
+                } else {
+                    self.idle_task = None;
                 }
                 if let Some(fit) = &mut self.fit {
                     let connected = state == SessionState::Connected;
@@ -508,8 +580,14 @@ impl RemoteDesktopView {
         let Some(session) = &self.session else { return };
         for output in outputs {
             match output {
-                input::Output::RdpKey { scancode, down, repeat } => session.rdp_key(scancode, down, repeat),
-                input::Output::RdpText(text) => session.text(&text),
+                input::Output::RdpKey { scancode, down, repeat } => {
+                    self.idle_activity();
+                    session.rdp_key(scancode, down, repeat)
+                }
+                input::Output::RdpText(text) => {
+                    self.idle_activity();
+                    session.text(&text)
+                }
                 input::Output::VncKey { keysym, down } => session.vnc_key(keysym, down),
             }
         }
@@ -648,6 +726,7 @@ impl RemoteDesktopView {
         let x = (self.last_pointer.0 as i64 + rx as i64).clamp(0, w as i64 - 1) as u16;
         let y = (self.last_pointer.1 as i64 + ry as i64).clamp(0, h as i64 - 1) as u16;
         self.last_pointer = (x, y);
+        self.idle_activity();
         session.rdp_mouse(0x0800, x, y);
     }
 
@@ -742,6 +821,7 @@ impl RemoteDesktopView {
                     if self.relative_supported {
                         session.rdp_rel_mouse(flags, 0, 0);
                     } else {
+                        self.idle_activity();
                         session.rdp_mouse(flags, self.last_pointer.0, self.last_pointer.1);
                     }
                 }
@@ -801,6 +881,7 @@ impl RemoteDesktopView {
                 }
             };
             self.last_pointer = (x, y);
+            self.idle_activity();
             session.rdp_mouse(flags, x, y);
         }
     }
@@ -815,6 +896,7 @@ impl RemoteDesktopView {
             // Zero deltas must not be sent: xrdp treats any non-negative wheel PDU as up.
             if delta != 0 {
                 let flags = 0x0200 | if delta < 0 { 0x0100 } else { 0 } | (delta as u16 & 0x00ff);
+                self.idle_activity();
                 session.rdp_mouse(flags, self.last_pointer.0, self.last_pointer.1);
             }
             return;
@@ -880,6 +962,7 @@ impl RemoteDesktopView {
             } else {
                 for (bit, flag) in [(1u8, 0x1000u16), (4, 0x2000), (2, 0x4000)] {
                     if self.buttons & bit != 0 {
+                        self.idle_activity();
                         session.rdp_mouse(flag, x, y);
                     }
                 }
