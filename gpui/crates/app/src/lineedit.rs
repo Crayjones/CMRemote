@@ -140,6 +140,13 @@ impl LineEdit {
         &self.text
     }
 
+    /// QLineEdit::selectAll (the cursor ends up at the end).
+    pub fn select_whole(&mut self, cx: &mut Context<Self>) {
+        self.selection = 0..self.text.len();
+        self.reversed = false;
+        cx.notify();
+    }
+
     /// Clears the text and overwrites the old buffer (QLineEdit::clear on secrets).
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         let mut old = std::mem::take(&mut self.text).into_bytes();

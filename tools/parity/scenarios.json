@@ -342,6 +342,44 @@
     "menu session"
    ],
    "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "dialog-rename-tab-light",
+   "description": "Rename tab (QInputDialog) for a VNC session tab (needs the VNC fixture)",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-cancel",
+    "sleep 0.5",
+    "menu session",
+    "sleep 0.3",
+    "menu-pick actionTabRename"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QInputDialog",
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "dialog-rename-tab-dark",
+   "description": "Rename tab (QInputDialog) for a VNC session tab (needs the VNC fixture)",
+   "theme": "dark",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-cancel",
+    "sleep 0.5",
+    "menu session",
+    "sleep 0.3",
+    "menu-pick actionTabRename"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QInputDialog",
+   "recreate": "cmremote-gpui-vnc"
   }
  ]
 }

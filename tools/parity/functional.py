@@ -316,7 +316,7 @@ def tabs(t):
     # An open profile shows its tab again, without a prompt.
     t.c.send('connect ssh-key-fixture')
     assert t.ask('dialog-accept').startswith('ERR'), 'connecting an open profile prompted again'
-    count = t.ask('sessions').split()
+    count = t.ask('sessions').split('|')[0].split()
     assert count[0] == '2' and count[1] == '0', f'expected 2 tabs with the first open again, got {count}'
     t.c.send('disconnect')
     t.c.send('disconnect')
@@ -467,10 +467,23 @@ def session_menu(t):
     pick('actionTabReconnect')
     t.until('reconnected in the same tab', connected, 'session-state', timeout=20)
     assert t.ask('sessions').startswith('1'), 'Reconnect must reuse the tab'
+    # Rename tab: a trimmed, non-empty name becomes the tab's title; an empty one is ignored.
+    menu()
+    pick('actionTabRename')
+    t.until('the Rename tab input', lambda r: 'QInputDialog|Rename tab' in r, 'windows', timeout=5)
+    t.c.send('rename-text   renamed tab  ')
+    t.c.send('dialog-accept')
+    t.until('the new title', lambda r: r.endswith('|renamed tab'), 'sessions', timeout=5)
+    menu()
+    pick('actionTabRename')
+    t.c.send('rename-text   ')
+    t.c.send('dialog-accept')
+    time.sleep(0.3)
+    assert t.ask('sessions').endswith('|renamed tab'), 'an empty name must keep the title'
     menu()
     pick('actionTabClose')
     t.until('the tab closed', lambda r: r.startswith('0'), 'sessions', timeout=5)
-    return 'items and enablement as Qt; Share clipboard toggles; Disconnect keeps the tab; Reconnect reuses it; Close tab closes it'
+    return 'items and enablement as Qt; Share clipboard toggles; Disconnect keeps the tab; Reconnect reuses it; Rename tab renames it; Close tab closes it'
 
 
 def rdp_keyboard(t):
@@ -533,9 +546,17 @@ def rdp_clipboard(t):
         deadline = time.time() + 20
         while time.time() < deadline and subprocess.run(['docker', 'exec', 'cmremote-gpui-rdp', 'test', '-f', '/tmp/rm-session-ready']).returncode:
             time.sleep(0.3)
-        # Remote copy (F6) → host clipboard, newline and emoji intact.
-        t.c.send('key f6')
-        t.until('the remote copy on the host clipboard', lambda r: r == 'server-session-clipboard\\nemoji: 😀', 'clipboard-get', timeout=15)
+        # Remote copy (F6) → host clipboard, newline and emoji intact. A copy made before the
+        # clipboard channel is up is not offered again, so F6 is pressed until one arrives.
+        wanted = 'server-session-clipboard\\nemoji: 😀'
+        for _ in range(5):
+            t.c.send('key f6')
+            try:
+                t.until('the remote copy on the host clipboard', lambda r: r == wanted, 'clipboard-get', timeout=4)
+                break
+            except AssertionError:
+                continue
+        assert t.ask('clipboard-get') == wanted, 'the remote copy never reached the host clipboard'
         # Host copy → remote paste (F8); the fixture answers by copying 'paste-verified'.
         t.c.send('clipboard-set host-session-clipboard\\nemoji: 😀')
         time.sleep(0.5)

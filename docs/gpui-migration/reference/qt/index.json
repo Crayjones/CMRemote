@@ -368,6 +368,74 @@
    }
   ]
  },
+ "dialog-rename-tab-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Rename tab (QInputDialog) for a VNC session tab (needs the VNC fixture)",
+  "grab": "QInputDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-rename-tab-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-cancel",
+   "sleep 0.5",
+   "menu session",
+   "sleep 0.3",
+   "menu-pick actionTabRename"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T20:38:43",
+  "windows": [
+   {
+    "h": 98.0,
+    "layer": 0,
+    "w": 200.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-rename-tab-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Rename tab (QInputDialog) for a VNC session tab (needs the VNC fixture)",
+  "grab": "QInputDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-rename-tab-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-cancel",
+   "sleep 0.5",
+   "menu session",
+   "sleep 0.3",
+   "menu-pick actionTabRename"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T20:38:26",
+  "windows": [
+   {
+    "h": 98.0,
+    "layer": 0,
+    "w": 200.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
  "dialog-review-passwords-dark": {
   "active": false,
   "app": "qt",

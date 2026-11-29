@@ -207,6 +207,7 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 "MainWindow" => Some(window),
                 "OptionsDialog" => crate::options::current(cx).map(|(handle, _)| handle),
                 "QMessageBox" => crate::message_box::current(cx).map(|(handle, _)| handle),
+                "QInputDialog" => crate::rename::current(cx).map(|(handle, _)| handle),
                 class @ ("QDialog" | "SshCredentialsDialog" | "VncCredentialsDialog") => {
                     prompts(shell, cx).into_iter().find(|(_, dialog)| dialog.read(cx).class() == class).map(|(handle, _)| handle)
                 }
@@ -262,6 +263,25 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
             }
         }
         // Presses Cancel on the open credentials prompt.
+        // The Rename tab input: set its text, accept or cancel it.
+        "rename-text" => match crate::rename::current(cx) {
+            Some((_, dialog)) => {
+                let edit = dialog.read(cx).edit().clone();
+                edit.update(cx, |edit, cx| edit.set_text(rest.to_string(), cx));
+                "ok".into()
+            }
+            None => "error no-dialog".into(),
+        },
+        "dialog-cancel" if crate::rename::current(cx).is_some() => {
+            let (_, dialog) = crate::rename::current(cx).unwrap();
+            dialog.update(cx, |dialog, cx| dialog.reject(cx));
+            "ok".into()
+        }
+        "dialog-accept" if crate::rename::current(cx).is_some() => {
+            let (_, dialog) = crate::rename::current(cx).unwrap();
+            dialog.update(cx, |dialog, cx| dialog.accept(cx));
+            "ok".into()
+        }
         "dialog-cancel" => match prompts(shell, cx).into_iter().next() {
             Some((_, dialog)) => {
                 dialog.update(cx, |dialog, cx| dialog.reject(cx));
@@ -294,7 +314,9 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
         }),
         "sessions" => {
             let shell = shell.read(cx);
-            format!("ok {} {}", shell.sessions.len(), shell.active_session.map(|i| i.to_string()).unwrap_or("-".into()))
+            // "<count> <active>" then each tab's title.
+            let titles: Vec<&str> = shell.sessions.iter().map(|tab| tab.caption.as_str()).collect();
+            format!("ok {} {}|{}", shell.sessions.len(), shell.active_session.map(|i| i.to_string()).unwrap_or("-".into()), titles.join("|"))
         }
         "session-state" => {
             let shell = shell.read(cx);
@@ -497,6 +519,11 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 if let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) {
                     let dialog = dialog.read(cx);
                     out.push(format!("{}|{}|{}", dialog.class(), dialog.title(), frame(bounds)));
+                }
+            }
+            if let Some((handle, _)) = crate::rename::current(cx) {
+                if let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) {
+                    out.push(format!("QInputDialog|Rename tab|{}", frame(bounds)));
                 }
             }
             if let Some((handle, message)) = crate::message_box::current(cx) {

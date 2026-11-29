@@ -12,6 +12,7 @@ mod options;
 mod parity;
 mod prototype;
 mod qtext;
+mod rename;
 mod sessions;
 mod shell;
 

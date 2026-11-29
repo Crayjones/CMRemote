@@ -68,6 +68,7 @@ pub struct Shell {
     /// The open "Review imported passwords" box's answer.
     review_events: Option<Subscription>,
     credential_events: Option<Subscription>,
+    rename_events: Option<Subscription>,
     /// The main window's bounds at the last render, where prompts open as sheets.
     window_bounds: Bounds<Pixels>,
     /// The host clipboard endpoint and every session's SessionClipboard.
@@ -248,6 +249,7 @@ impl Shell {
             review_events: None,
             vnc_prompts: Vec::new(),
             credential_events: None,
+            rename_events: None,
             window_bounds: Bounds::default(),
             clipboards: Default::default(),
             host_clipboard: if parity { HostClipboard::Memory(Default::default()) } else { HostClipboard::System },
@@ -437,6 +439,26 @@ impl Shell {
         cx.notify();
     }
 
+    /// MainWindow::renamePane: a window-modal "Rename tab" input; a non-empty name
+    /// (trimmed) becomes the tab's title.
+    fn rename_pane(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(title) = self.sessions.iter().find(|tab| tab.id == id).map(|tab| tab.caption.clone()) else { return };
+        let Some(dialog) = crate::rename::open(self.window_bounds, &title, self.parity, cx) else { return };
+        self.modal = true;
+        self.rename_events = Some(cx.subscribe(&dialog, move |this, _, event: &crate::rename::Finished, cx| {
+            crate::rename::close(cx);
+            this.rename_events = None;
+            this.modal = false;
+            if let Some(value) = event.0.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                if let Some(tab) = this.sessions.iter_mut().find(|tab| tab.id == id) {
+                    tab.caption = value.to_string();
+                }
+            }
+            cx.notify();
+        }));
+        cx.notify();
+    }
+
     /// MainWindow::reconnectPane: disconnects, then requests the session again in the same tab.
     fn reconnect_pane(&mut self, id: u64, prompt_only: bool, cx: &mut Context<Self>) -> Result<(), String> {
         let Some(profile) = self.sessions.iter().find(|tab| tab.id == id).map(|tab| tab.profile.clone()) else { return Ok(()) };
@@ -468,6 +490,7 @@ impl Shell {
                     self.disconnect_pane(other, cx);
                 }
             }
+            "actionTabRename" => self.rename_pane(id, cx),
             "actionTabMinimize" => {
                 if let Some(handle) = self.window_handle {
                     let _ = handle.update(cx, |_, window, _| window.minimize_window());

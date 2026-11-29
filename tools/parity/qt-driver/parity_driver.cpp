@@ -219,6 +219,17 @@ int main(int argc, char** argv) {
                 if (auto* list = top->findChild<QListWidget*>(words[1])) { list->setCurrentRow(words[2].toInt()); return "ok"; }
             return "error no-list " + words[1];
         }
+        if (command == "menu-pick" && words.size() == 2) {
+            // Triggers the open popup's action with that object name, as a click does.
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget()); if (!menu) return "error no-menu";
+            for (auto* action : menu->actions())
+                if (action->objectName() == words[1]) {
+                    if (!action->isEnabled()) return "error disabled";
+                    // The popup deletes itself (and its actions) once hidden: trigger, then close.
+                    QTimer::singleShot(0, menu, [menu, action] { action->trigger(); menu->close(); }); return "ok";
+                }
+            return "error no-item " + words[1];
+        }
         if (command == "menu-dump") {
             auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget()); if (!menu) return "error no-menu";
             const auto g = menu->geometry();
