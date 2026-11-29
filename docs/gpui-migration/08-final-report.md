@@ -74,7 +74,7 @@ Missing work that matters most:
 - credential prompts (RDP and SSH since ported; VNC's handshake prompt remains) and saved-password
   decryption;
 - clipboard (text since ported; files remain);
-- RDP dynamic resize, server cursors, H.264 and the security, gateway and redirection settings;
+- RDP dynamic resize, server cursors, H.264 and the security, gateway and redirection settings (since ported, with the in-session gateway prompt);
 - VeNCrypt (since ported: certificate review and pinning; importing authorities remains);
 - terminal scrollback, selection and appearance;
 - fullscreen (since ported);

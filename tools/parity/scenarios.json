@@ -386,6 +386,28 @@
    "grab": "VncCertificateDialog"
   },
   {
+   "name": "dialog-credentials-rdp-gateway-light",
+   "description": "RDP session credentials for an RD Gateway, asked during the connection (RdpWorker::credentialsRequired): no clipboard option, so the dialog takes its minimum width",
+   "theme": "light",
+   "steps": [
+    "credential-request gateway-user RDP gateway 127.0.0.1:34443"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
+   "name": "dialog-credentials-rdp-gateway-dark",
+   "description": "RDP session credentials for an RD Gateway, asked during the connection (RdpWorker::credentialsRequired): no clipboard option, so the dialog takes its minimum width",
+   "theme": "dark",
+   "steps": [
+    "credential-request gateway-user RDP gateway 127.0.0.1:34443"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
    "name": "menu-session-vnc-light",
    "description": "Session tab context menu of a VNC session whose password prompt was cancelled (needs the VNC fixture)",
    "theme": "light",

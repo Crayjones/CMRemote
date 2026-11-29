@@ -4,9 +4,7 @@
  * publishes once per frame, desktop resize), RdpCursor.cpp (server cursors) and the
  * DISP channel for dynamic resize, and the clipboard channel's text transfer
  * (ClipboardTransfer.cpp's ClipboardProtocol). Damage is delivered as one bounding
- * rectangle per publish. Not ported yet: clipboard file transfer (ClipboardFiles.cpp)
- * and gateway credential prompts (FreeRDP's AuthenticateEx is refused, as when the
- * prompt is canceled). */
+ * rectangle per publish. Not ported yet: clipboard file transfer (ClipboardFiles.cpp). */
 #include "remote_shim.h"
 
 #include <pthread.h>
@@ -369,6 +367,10 @@ struct cmr_rdp {
     pthread_mutex_t clipboard_lock;
     CliprdrClientContext* clipboard;
     clip_protocol clip;
+    /* RdpWorker::credentials (under lock): the protocol thread waits for the answer. */
+    pthread_cond_t auth_changed;
+    int auth_waiting, auth_answered;
+    char *auth_username, *auth_domain, *auth_password;
 };
 
 typedef struct { rdpContext base; gfx_pipeline* pipeline; cmr_rdp* session; } rdp_context;
@@ -904,11 +906,47 @@ static DWORD verify_changed(freerdp* i, const char* host, UINT16 port, const cha
     return verify(i, host, port, common_name, subject, issuer, fingerprint, flags);
 }
 
+static void wipe_text(char* text) {
+    if (!text) return;
+    volatile char* p = text;
+    while (*p) *p++ = 0;
+    free(text);
+}
+
+static int replace_field(char** field, const char* value) {
+    free(*field); *field = NULL;
+    if (!value || !*value) return 1;
+    *field = _strdup(value);
+    return *field != NULL;
+}
+
 /* FreeRDP asks only when a username or password is missing (gateway with separate
- * credentials). The gateway prompt is not ported: refuse, as a canceled prompt does. */
+ * credentials, or an empty password); the answer is session-only and never saved. */
 static BOOL authenticate(freerdp* i, char** username, char** password, char** domain, rdp_auth_reason reason) {
-    (void)i; (void)username; (void)password; (void)domain; (void)reason;
-    return FALSE;
+    cmr_rdp* s = session_of(i->context);
+    const int gateway = reason == GW_AUTH_HTTP || reason == GW_AUTH_RDG || reason == GW_AUTH_RPC;
+    if (!gateway && reason != AUTH_NLA && reason != AUTH_TLS && reason != AUTH_RDP) return FALSE;
+    const char* host = gateway ? s->config.gateway_host : s->config.host;
+    const unsigned port = gateway ? s->config.gateway_port : s->config.port;
+    const int ipv6 = host && strchr(host, ':');
+    char message[2048];
+    snprintf(message, sizeof message, "%d\x1f%s%s%s:%u\x1f%s\x1f%s", gateway, ipv6 ? "[" : "", host ? host : "", ipv6 ? "]" : "", port,
+             *username ? *username : "", *domain ? *domain : "");
+    pthread_mutex_lock(&s->lock);
+    s->auth_waiting = 1; s->auth_answered = 0;
+    pthread_mutex_unlock(&s->lock);
+    report(s, CMR_RDP_CREDENTIALS, message);
+    pthread_mutex_lock(&s->lock);
+    while (!s->auth_answered && !s->stopping) pthread_cond_wait(&s->auth_changed, &s->lock);
+    s->auth_waiting = 0;
+    char *user = s->auth_username, *dom = s->auth_domain, *secret = s->auth_password;
+    const int answered = s->auth_answered && !s->stopping && secret;
+    s->auth_username = s->auth_domain = s->auth_password = NULL;
+    pthread_mutex_unlock(&s->lock);
+    BOOL ok = FALSE;
+    if (answered) ok = replace_field(username, user) && replace_field(domain, dom) && replace_field(password, secret);
+    free(user); free(dom); wipe_text(secret);
+    return ok;
 }
 
 /* ---- API ----------------------------------------------------------------------------- */
@@ -942,6 +980,7 @@ cmr_rdp* cmr_rdp_new(const cmr_rdp_config* config, cmr_sink sink) {
     s->config.password = NULL;
     s->gfx = calloc(1, sizeof *s->gfx);
     pthread_mutex_init(&s->lock, NULL);
+    pthread_cond_init(&s->auth_changed, NULL);
     pthread_mutex_init(&s->channels, NULL);
     pthread_mutexattr_t recursive;
     pthread_mutexattr_init(&recursive);
@@ -1123,7 +1162,6 @@ int cmr_rdp_run(cmr_rdp* s) {
     freerdp_context_free(instance);
     freerdp_free(instance);
     (void)failed;
-    if (!connected && !s->stopping) return 0;
     if (s->stopping) snprintf(text, sizeof text, "RDP stopped");
     else if (ended) snprintf(text, sizeof text, "RDP session ended by the server (%s)", or_empty(freerdp_get_last_error_name(ended)));
     else if (protocol_failure) snprintf(text, sizeof text, "RDP session closed: the client could not process data from the server (protocol error)");
@@ -1136,8 +1174,24 @@ void cmr_rdp_stop(cmr_rdp* s) {
     s->stopping = 1;
     pthread_mutex_lock(&s->lock);
     if (s->instance && s->instance->context) freerdp_abort_connect_context(s->instance->context);
+    pthread_cond_broadcast(&s->auth_changed);
     pthread_mutex_unlock(&s->lock);
     SetEvent(s->wake);
+}
+
+int cmr_rdp_credentials(cmr_rdp* s, const char* username, const char* domain, const char* password) {
+    pthread_mutex_lock(&s->lock);
+    const int waiting = s->auth_waiting && !s->auth_answered;
+    if (waiting) {
+        free(s->auth_username); free(s->auth_domain); wipe_text(s->auth_password);
+        s->auth_username = strdup(username ? username : "");
+        s->auth_domain = strdup(domain ? domain : "");
+        s->auth_password = password ? strdup(password) : NULL;
+        s->auth_answered = 1;
+        pthread_cond_broadcast(&s->auth_changed);
+    }
+    pthread_mutex_unlock(&s->lock);
+    return waiting;
 }
 
 int cmr_rdp_mouse(cmr_rdp* s, uint16_t flags, uint16_t x, uint16_t y) {
@@ -1195,6 +1249,8 @@ void cmr_rdp_free(cmr_rdp* s) {
     for (int i = 0; i < 16; ++i) free(s->strings[i]);
     free(s->gfx);
     if (s->wake) CloseHandle(s->wake);
+    free(s->auth_username); free(s->auth_domain); wipe_text(s->auth_password);
+    pthread_cond_destroy(&s->auth_changed);
     pthread_mutex_destroy(&s->lock);
     pthread_mutex_destroy(&s->channels);
     free(s);

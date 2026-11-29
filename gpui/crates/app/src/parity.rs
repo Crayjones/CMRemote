@@ -292,6 +292,12 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 None => format!("error no-window {}", words[1]),
             }
         }
+        // Replaces the open credentials prompt's username (empty without TEXT).
+        "dialog-username" => {
+            let Some((_, dialog)) = prompts(shell, cx).into_iter().next() else { return "error no-dialog".into() };
+            dialog.update(cx, |dialog, cx| dialog.set_username(rest, cx));
+            "ok".into()
+        }
         // Types a password read from a file into the open credentials prompt, then
         // presses OK (the Qt driver's command of the same name).
         "dialog-password" if words.len() == 2 => {
@@ -465,6 +471,14 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
         // A click at desktop coordinates: button 1 left, 3 right.
         // VncCertificateDialog for a fixed certificate (the fixture's changes at each start),
         // with the reason the verifier gives for it; the answer is discarded.
+        // The in-session RDP prompt (RdpWorker::credentialsRequired); the answer is discarded.
+        "credential-request" if words.len() >= 3 => {
+            let endpoint = rest.splitn(2, ' ').nth(1).unwrap_or_default().to_string();
+            let request = crate::credentials::Request::Rdp { endpoint, username: words[1].to_string(), domain: String::new(), clipboard_option: false };
+            let bounds = shell.read(cx).window_bounds;
+            let parity = shell.read(cx).parity;
+            if crate::credentials::open(bounds, request, parity, cx).is_some() { "ok".into() } else { "error open".into() }
+        }
         "certificate-review" if words.len() == 4 || words.len() == 5 => {
             use cmremote_remote_protocols::{verify_certificate, Certificate, CertificateReview};
             let read = |path: &str| std::fs::read(path).ok().and_then(|der| Certificate::describe(&der));

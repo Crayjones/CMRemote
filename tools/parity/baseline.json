@@ -4,6 +4,16 @@
   "near": 0.999275,
   "ssim": 0.999768
  },
+ "dialog-credentials-rdp-gateway-dark": {
+  "exact": 0.977547,
+  "near": 0.998962,
+  "ssim": 0.999641
+ },
+ "dialog-credentials-rdp-gateway-light": {
+  "exact": 0.983255,
+  "near": 0.999092,
+  "ssim": 0.999692
+ },
  "dialog-credentials-rdp-light": {
   "exact": 0.985957,
   "near": 0.999399,

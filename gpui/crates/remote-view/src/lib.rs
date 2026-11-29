@@ -180,6 +180,9 @@ impl RemoteDesktopView {
             move || { let _ = frame_tx.unbounded_send(()); },
             move |event| { let _ = event_tx.unbounded_send(event); },
         );
+        // VncWorker's state is polled (only the latest phase is seen); RdpWorker queues each
+        // stateChanged signal ("failed" then "disconnected" both reach SessionPane).
+        let polled = session.as_ref().is_ok_and(|session| session.is_vnc());
         let (session, status) = match session {
             Ok(session) => {
                 let status = session.state().detail().to_string().into();
@@ -202,7 +205,7 @@ impl RemoteDesktopView {
                             }
                             let last_state = batch.iter().rposition(|e| matches!(e, SessionEvent::State(_)));
                             let batch = batch.into_iter().enumerate()
-                                .filter(|(i, e)| !matches!(e, SessionEvent::State(_)) || Some(*i) == last_state)
+                                .filter(|(i, e)| !polled || !matches!(e, SessionEvent::State(_)) || Some(*i) == last_state)
                                 .map(|(_, e)| e)
                                 .collect::<Vec<_>>();
                             if this.update(cx, |view, cx| for event in batch { view.session_event(event, cx) }).is_err() { break }

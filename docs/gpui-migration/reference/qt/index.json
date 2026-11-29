@@ -27,6 +27,62 @@
    }
   ]
  },
+ "dialog-credentials-rdp-gateway-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "RDP session credentials for an RD Gateway, asked during the connection (RdpWorker::credentialsRequired): no clipboard option, so the dialog takes its minimum width",
+  "grab": "QDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-rdp-gateway-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "credential-request gateway-user RDP gateway 127.0.0.1:34443"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T22:00:33",
+  "windows": [
+   {
+    "h": 212.0,
+    "layer": 0,
+    "w": 200.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-credentials-rdp-gateway-light": {
+  "active": false,
+  "app": "qt",
+  "description": "RDP session credentials for an RD Gateway, asked during the connection (RdpWorker::credentialsRequired): no clipboard option, so the dialog takes its minimum width",
+  "grab": "QDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-rdp-gateway-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "credential-request gateway-user RDP gateway 127.0.0.1:34443"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T22:00:29",
+  "windows": [
+   {
+    "h": 212.0,
+    "layer": 0,
+    "w": 200.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
  "dialog-credentials-rdp-light": {
   "active": false,
   "app": "qt",

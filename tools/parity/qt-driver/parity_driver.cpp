@@ -35,10 +35,12 @@
 //                                  "name|text|shortcut|flags|x,y,w,h" (flags: e enabled, s separator, m submenu, i icon)
 //   connect TEXT                   select that tree item and trigger actionTreeConnect
 //   dialog-password PATH           fill the visible credentials dialog's password from a file, press OK
+//   dialog-username [TEXT]         replace the visible credentials dialog's username (empty without TEXT)
 //   dialog-accept                  press OK on the visible credentials dialog as it is
 //   dialog-cancel                  press Cancel on the visible credentials dialog
 //   notices                        the notification list, oldest first: "LEVEL|TEXT" joined by U+001F
 //   text-width TEXT                the font's advance, QFontMetrics::size width and a QPushButton's size hint width
+//   credential-request USERNAME ENDPOINT...   show the in-session RDP credentials prompt (no clipboard option)
 //   certificate-review DER HOST PORT [PREVIOUS]   show VncCertificateDialog for that certificate
 //   icon-sources warning|critical|question DIR   save the icon's available sizes as DIR/SIZE.png
 //   icon-pixmap warning|critical|question SIZE PATH   save style()->standardIcon(SP_MessageBox…).pixmap(SIZE) at 2x as PNG
@@ -64,6 +66,7 @@
 #include "Views.h"
 #include "UpdateCheck.h"
 #include "VncCertificateDialog.h"
+#include "Credentials.h"
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
@@ -297,6 +300,14 @@ int main(int argc, char** argv) {
             auto* action = window.findChild<QAction*>("actionTreeConnect"); if (!action) return "error no-action";
             QTimer::singleShot(0, action, &QAction::trigger); return "ok";
         }
+        if (command == "dialog-username") {
+            for (auto* top : QApplication::topLevelWidgets()) {
+                auto* dialog = qobject_cast<QDialog*>(top); if (!dialog || !dialog->isVisible()) continue;
+                auto* edit = dialog->findChild<QLineEdit*>("usernameEdit"); if (!edit) continue;
+                edit->setText(line.section(' ', 1)); return "ok";
+            }
+            return "error no-dialog";
+        }
         if (command == "dialog-password" && words.size() == 2) {
             for (auto* top : QApplication::topLevelWidgets()) {
                 auto* dialog = qobject_cast<QDialog*>(top); if (!dialog || !dialog->isVisible()) continue;
@@ -326,6 +337,13 @@ int main(int argc, char** argv) {
                     return button->icon().pixmap(QSize(side, side), 2.0).save(words[3], "PNG") ? "ok" : "error save";
                 }
             return "error no-button " + words[1];
+        }
+        if (command == "credential-request" && words.size() >= 3) {
+            // SessionPane's in-session RDP prompt (RdpWorker::credentialsRequired); the answer is discarded.
+            PromptCredentialProvider provider;
+            auto* dialog = provider.request(&window, {line.section(' ', 2), words[1], true, QString(), false}, [](std::optional<TransientCredentials>) {});
+            if (dialog) dialog->setObjectName("rdpGatewayCredentials");
+            return dialog ? "ok" : "error open";
         }
         if (command == "certificate-review" && (words.size() == 4 || words.size() == 5)) {
             // VncCertificateDialog for a fixed certificate (the fixture's changes at each start),

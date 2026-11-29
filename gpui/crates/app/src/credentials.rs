@@ -23,7 +23,10 @@ use gpui_kit::*;
 /// and their SSH method can't be changed (`methodEditable`).
 #[derive(Clone, Debug)]
 pub enum Request {
-    Rdp { endpoint: String, username: String, domain: String },
+    /// `clipboard_option`: CredentialRequest::clipboardOption, the check box shown before
+    /// connecting; FreeRDP's in-session request (a gateway's or server's missing credentials)
+    /// has none.
+    Rdp { endpoint: String, username: String, domain: String, clipboard_option: bool },
     Ssh { endpoint: String, username: String, private_key: bool, key_path: String },
     /// VncCredentialsRequest: VeNCrypt Plain types also ask for a username; with a saved
     /// password, an empty field uses it.
@@ -190,6 +193,12 @@ impl CredentialsDialog {
         cx.notify();
     }
 
+    /// The parity driver's `dialog-username`: what typing into the username field does.
+    pub fn set_username(&mut self, username: &str, cx: &mut Context<Self>) {
+        let username = username.to_string();
+        self.username.update(cx, |edit, cx| edit.set_text(username, cx));
+    }
+
     /// The parity driver's `dialog-password`: what typing into the password field does.
     pub fn set_secret(&mut self, secret: &str, cx: &mut Context<Self>) {
         let secret = secret.to_string();
@@ -198,7 +207,11 @@ impl CredentialsDialog {
 
     pub fn size(&self, cx: &mut App) -> (f32, f32) {
         match &self.request {
-            Request::Rdp { .. } => (306., 223.),
+            Request::Rdp { clipboard_option: true, .. } => (306., 223.),
+            Request::Rdp { endpoint, .. } => {
+                let layout = rdp_session_layout(endpoint, cx);
+                (layout.width, layout.height)
+            }
             Request::Ssh { private_key: false, .. } => (334., 234.),
             Request::Ssh { private_key: true, .. } => (334., 264.),
             Request::Vnc { username, .. } => {
@@ -305,12 +318,30 @@ impl CredentialsDialog {
         div()
             .size_full()
             .child(label(11., 11., 284., 16., endpoint, p, true))
-            .child(label(11., 33., 284., 32., "Password is used for this session only. It is not saved.", p, true))
+            .child(label(11., 33., 284., 32., HINT, p, true))
             .child(at(11., 71., 284., 24.).child(self.username.clone()))
             .children(self.domain.clone().map(|domain| at(11., 101., 284., 24.).child(domain)))
             .child(at(11., 131., 284., 24.).child(self.secret.clone()))
             .child(self.check(11., 161., 284., "Allow text clipboard sharing for this session", p, dark, cx))
             .child(self.buttons(129., 215., 188., p, cx))
+    }
+
+    /// Without the clipboard check box the dialog takes its minimum width, the line edits'
+    /// size hint (178 + 2 × 11, measured), and both labels wrap in it.
+    fn rdp_session(&self, endpoint: &str, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let layout = rdp_session_layout(endpoint, cx);
+        let w = layout.width - 22.;
+        let field = |y: f32, edit: &Entity<LineEdit>| at(11., y, w, 24.).child(edit.clone());
+        let hint_y = 11. + layout.endpoint_h + 6.;
+        let fields_y = hint_y + layout.hint_h + 6.;
+        div()
+            .size_full()
+            .child(label(11., 11., w, layout.endpoint_h, endpoint, p, true))
+            .child(label(11., hint_y, w, layout.hint_h, HINT, p, true))
+            .child(field(fields_y, &self.username))
+            .children(self.domain.as_ref().map(|domain| field(fields_y + 30., domain)))
+            .child(field(fields_y + 60., &self.secret))
+            .child(self.buttons(11. + w - 166., 11. + w - 80., fields_y + 90., p, cx))
     }
 
     fn ssh(&self, endpoint: &str, private_key: bool, p: &Palette, scale: f32, cx: &mut Context<Self>) -> Div {
@@ -358,12 +389,38 @@ impl Render for CredentialsDialog {
         let dark = cx.global::<CmTheme>().dark;
         let scale = window.scale_factor();
         let body = match self.request.clone() {
-            Request::Rdp { endpoint, .. } => self.rdp(&endpoint, &p, dark, cx),
+            Request::Rdp { endpoint, clipboard_option: true, .. } => self.rdp(&endpoint, &p, dark, cx),
+            Request::Rdp { endpoint, .. } => self.rdp_session(&endpoint, &p, cx),
             Request::Ssh { endpoint, private_key, .. } => self.ssh(&endpoint, private_key, &p, scale, cx),
             Request::Vnc { username, .. } => self.vnc(username, &p, cx),
         };
         div().id("credentials").relative().size_full().bg(p.window).font_family(font::FAMILY).text_size(px(font::SIZE)).child(body)
     }
+}
+
+const HINT: &str = "Password is used for this session only. It is not saved.";
+
+struct RdpSessionLayout {
+    width: f32,
+    endpoint_h: f32,
+    hint_h: f32,
+    height: f32,
+}
+
+/// The in-session RDP prompt's QVBoxLayout: the labels' heights for their wrapped lines,
+/// 6 px apart, then the three fields and the button box 30 px apart (measured: 200 × 212 for
+/// "RDP gateway 127.0.0.1:34443" on two lines). A word wider than the fields widens it.
+fn rdp_session_layout(endpoint: &str, cx: &mut App) -> RdpSessionLayout {
+    use crate::qtext::{wrap, Weight, LINE_SPACING};
+    let Some(fonts) = crate::qtext::fonts(cx) else {
+        return RdpSessionLayout { width: 200., endpoint_h: 16., hint_h: 32., height: 196. };
+    };
+    let longest = endpoint.split(' ').map(|word| fonts.width(word, Weight::Regular, font::SIZE)).fold(0., f32::max).ceil();
+    let inner = longest.max(178.);
+    let mut lines = |text: &str| wrap(fonts, text, Weight::Regular, font::SIZE, inner).len().max(1) as f32 * LINE_SPACING;
+    let (endpoint_h, hint_h) = (lines(endpoint), lines(HINT));
+    let height = 11. + endpoint_h + 6. + hint_h + 6. + 90. + 24. + 11.;
+    RdpSessionLayout { width: inner + 22., endpoint_h, hint_h, height }
 }
 
 struct VncLayout {

@@ -21,7 +21,11 @@ enum { CMR_CONNECTING = 0, CMR_CONNECTED = 1, CMR_DISCONNECTED = 2, CMR_FAILED =
        CMR_CREDENTIALS_REQUIRED = 5,
        /* VNC: the server certificate could not be verified; cmr_vnc_review describes it
         * and cmr_vnc_trust_certificate answers (VncWorker::Phase::CertificateReview). */
-       CMR_CERTIFICATE_REVIEW = 6 };
+       CMR_CERTIFICATE_REVIEW = 6,
+       /* RDP: FreeRDP asks for a missing username or password (RdpWorker::credentialsRequired,
+        * not a state change). The message is "gateway\x1fendpoint\x1fusername\x1fdomain"
+        * ("1" or "0" for gateway); answer with cmr_rdp_credentials. */
+       CMR_RDP_CREDENTIALS = 7 };
 /* cmr_vnc_credentials results besides 1 (delivered) and 0 (not waiting). */
 enum { CMR_CREDENTIALS_INVALID_PASSWORD = -1, CMR_CREDENTIALS_PASSWORD_NEEDED = -2, CMR_CREDENTIALS_USERNAME_NEEDED = -3 };
 
@@ -86,6 +90,10 @@ typedef struct cmr_rdp_config {
 cmr_rdp* cmr_rdp_new(const cmr_rdp_config* config, cmr_sink sink);
 int cmr_rdp_run(cmr_rdp* session);
 void cmr_rdp_stop(cmr_rdp* session);
+/* RdpWorker::provideCredentials: the answer to CMR_RDP_CREDENTIALS, used for this session
+ * only. A NULL password cancels (the connection then fails as FreeRDP reports it). Returns 0
+ * when nothing is waiting. */
+int cmr_rdp_credentials(cmr_rdp* session, const char* username, const char* domain, const char* password);
 /* FreeRDP PTR_FLAGS_* and desktop coordinates. 0 if the queue is full. */
 int cmr_rdp_mouse(cmr_rdp* session, uint16_t flags, uint16_t x, uint16_t y);
 /* Relative motion (PTR_FLAGS_MOVE) or a button (PTR_FLAGS_BUTTON*), sent only when the

@@ -101,6 +101,7 @@ mod ffi {
         pub fn cmr_rdp_new(config: *const RdpConfig, sink: Sink) -> *mut Rdp;
         pub fn cmr_rdp_run(s: *mut Rdp) -> c_int;
         pub fn cmr_rdp_stop(s: *mut Rdp);
+        pub fn cmr_rdp_credentials(s: *mut Rdp, username: *const c_char, domain: *const c_char, password: *const c_char) -> c_int;
         pub fn cmr_rdp_mouse(s: *mut Rdp, flags: u16, x: u16, y: u16) -> c_int;
         pub fn cmr_rdp_rel_mouse(s: *mut Rdp, flags: u16, dx: i16, dy: i16) -> c_int;
         pub fn cmr_rdp_key(s: *mut Rdp, down: c_int, scancode: u16, repeat: c_int) -> c_int;
@@ -216,6 +217,20 @@ pub enum SessionEvent {
     RelativePointer(bool),
     /// RDP: the server moved the pointer, in desktop pixels (RdpWorker::remotePointerMoved).
     PointerPosition(u32, u32),
+    /// RDP: FreeRDP asks for a missing username or password (RdpWorker::credentialsRequired);
+    /// answer with [`Session::rdp_credentials`]. The connection waits until then.
+    RdpCredentials(RdpCredentialRequest),
+}
+
+/// What RdpWorker::credentialsRequired asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RdpCredentialRequest {
+    /// The RD Gateway (else the server).
+    pub gateway: bool,
+    /// host:port, IPv6 hosts in brackets.
+    pub endpoint: String,
+    pub username: String,
+    pub domain: String,
 }
 
 /// Why [`Session::credentials`] did not deliver an answer (VncWorker::credentials's texts).
@@ -343,6 +358,13 @@ fn c_text(text: *const c_char) -> String {
 unsafe extern "C" fn state_callback(user: *mut c_void, state: c_int, message: *const c_char) {
     let shared = unsafe { &*(user as *const Shared) };
     let message = c_text(message);
+    if state == 7 {
+        let mut parts = message.split('\u{1f}').map(str::to_string);
+        let mut next = || parts.next().unwrap_or_default();
+        let request = RdpCredentialRequest { gateway: next() == "1", endpoint: next(), username: next(), domain: next() };
+        (shared.on_event)(SessionEvent::RdpCredentials(request));
+        return;
+    }
     let state = match state {
         0 => SessionState::Connecting(message),
         1 => SessionState::Connected,
@@ -749,6 +771,25 @@ impl Session {
             -3 => Err(CredentialsError::UsernameNeeded),
             _ => Err(CredentialsError::NotWaiting),
         }
+    }
+
+    /// RdpWorker::provideCredentials: the answer to [`SessionEvent::RdpCredentials`], for this
+    /// session only. None cancels. False when nothing is waiting.
+    pub fn rdp_credentials(&self, answer: Option<(&str, &str, &str)>) -> bool {
+        let Handle::Rdp(raw) = *self.handle else { return false };
+        let text = |value: &str| CString::new(value.replace('\0', "")).unwrap_or_default();
+        let result = match answer {
+            Some((username, domain, password)) => {
+                let (username, domain, password) = (text(username), text(domain), text(password));
+                let result = unsafe { ffi::cmr_rdp_credentials(raw, username.as_ptr(), domain.as_ptr(), password.as_ptr()) };
+                // CString has no zeroing drop; overwrite the copy we made.
+                let mut bytes = password.into_bytes();
+                bytes.iter_mut().for_each(|b| *b = 0);
+                result
+            }
+            None => unsafe { ffi::cmr_rdp_credentials(raw, std::ptr::null(), std::ptr::null(), std::ptr::null()) },
+        };
+        result != 0
     }
 
     /// The workers' configureClipboard. VNC keeps it here; RDP queues it for the

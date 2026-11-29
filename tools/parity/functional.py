@@ -42,6 +42,7 @@ SECRET = ROOT / 'build/parity/fixture-secret'
 KEY = ROOT / 'build/parity/ssh/id_ed25519'
 WRONG = OUT / 'wrong-secret'
 SOCKET = '/tmp/cmremote-functional-gpui.sock'
+GATEWAY_PORT = 34443
 
 
 def connection_file():
@@ -62,6 +63,10 @@ def connection_file():
         ('19', 'rdp-idle', 'RDP', '33389', 'rdpfixture', ' Resolution="FitToWindow" Colors="Colors32Bit" RDPMinutesToIdleTimeout="1"'),
         # VeNCrypt X509Vnc: a certificate from the fixture's private CA (vnc_certificate).
         ('23', 'vnc-x509', 'VNC', '35905', '', ''),
+        # An RD Gateway with separate credentials and no saved gateway password (rdp_gateway).
+        ('24', 'rdp-gateway', 'RDP', '33389', 'rdpfixture', ' Resolution="FitToWindow" Colors="Colors32Bit" RDGatewayUsageMethod="Always" '
+         f'RDGatewayHostname="127.0.0.1" RmGatewayPort="{GATEWAY_PORT}" RDGatewayUsername="gateway-user" RDGatewayDomain="" '
+         'RDGatewayUseConnectionCredentials="No"'),
     ]
     folder = ('<Node xmlns="" Id="00000000-0000-4000-8000-000000000020" Type="Container" Name="folder-fixture" Expanded="true" '
               'Protocol="SSH2" Port="32222" Hostname="127.0.0.1" Username="sshfixture" Domain="" Descr="" Icon="" Password="" InheritPassword="false">'
@@ -789,6 +794,47 @@ def vnc_certificate(t):
            'Always trust pins it (vnc-certificates.json, 0600) and the next connection skips the review'
 
 
+def rdp_gateway(t):
+    # RdpWorker::credentialsRequired: FreeRDP asks for the gateway's missing credentials after
+    # the TLS handshake with it (a local TLS server stands in for the RD Gateway). The prompt
+    # is the credentials dialog without the clipboard option ("RDP gateway 127.0.0.1:PORT",
+    # 200 x 212). Cancel fails the connection, then the worker reports "disconnected" as Qt's
+    # does; an answer lets FreeRDP continue to the gateway's HTTP exchange.
+    gateway = OUT / 'gateway'
+    gateway.mkdir(parents=True, exist_ok=True)
+    key, certificate = gateway / 'key.pem', gateway / 'cert.pem'
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-days', '1',
+                    '-keyout', str(key), '-out', str(certificate)], check=True, capture_output=True)
+    server = subprocess.Popen(['openssl', 's_server', '-quiet', '-www', '-accept', f'127.0.0.1:{GATEWAY_PORT}', '-cert', str(certificate), '-key', str(key)],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    prompt = lambda r: any(w.startswith('QDialog|RDP session credentials|') and w.endswith(',200,212') for w in r.split(';'))
+    try:
+        time.sleep(0.5)
+        t.connect('rdp-gateway', SECRET)
+        t.until('the gateway prompt', prompt, 'windows', timeout=20)
+        assert t.ask('session-status') == 'RDP — connecting', t.ask('session-status')
+        t.c.send('dialog-cancel')
+        t.until('disconnected after the failure', lambda r: r == 'RDP disconnected', 'session-status', timeout=10)
+        notices = [n for n in t.ask('notices').split('\x1f') if '(rdp-gateway)' in n][-2:]
+        wanted = ['Error|RDP rdpfixture@127.0.0.1:33389 (rdp-gateway): failed — RDP connection failed: The connection was canceled. (ERRCONNECT_CONNECT_CANCELLED)',
+                  'Warning|RDP rdpfixture@127.0.0.1:33389 (rdp-gateway): disconnected — RDP disconnected']
+        assert notices == wanted, notices
+        t.c.send('disconnect')
+        t.until('closed', lambda r: r.startswith('0'), 'sessions', timeout=10)
+        t.connect('rdp-gateway', SECRET)
+        t.until('the gateway prompt again', prompt, 'windows', timeout=20)
+        t.c.send(f'dialog-password {SECRET}')
+        t.until('the prompt closed', lambda r: not prompt(r), 'windows', timeout=5)
+        time.sleep(2)
+        state = t.ask('session-state')
+        assert state.startswith('rdp connecting'), f'the answer must let FreeRDP continue: {state}'
+        return 'the gateway prompt (no clipboard option) appears after the gateway\'s TLS handshake; Cancel fails then disconnects with Qt\'s texts; an answer continues'
+    finally:
+        t.ask('disconnect')
+        server.terminate()
+        server.wait(timeout=5)
+
+
 def relaunch(t, xml):
     """Restarts the app on another connection file."""
     try:
@@ -830,7 +876,7 @@ def review_passwords(t):
 TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
          rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords,
          server_cursors, rdp_clipboard, vnc_clipboard, session_menu, rdp_keyboard,
-         session_fullscreen, vnc_smart_size, rdp_capture, rdp_idle, vnc_certificate]
+         session_fullscreen, vnc_smart_size, rdp_capture, rdp_idle, vnc_certificate, rdp_gateway]
 
 
 def main():

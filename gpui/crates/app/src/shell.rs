@@ -70,12 +70,15 @@ pub struct Shell {
     /// The VNC certificate review open for a session (SessionPane::vncPassword_ holding a
     /// VncCertificateDialog): its profile and the dialog's subscription.
     certificate_review: Option<(String, Subscription)>,
+    /// FreeRDP's in-session credentials request (RdpWorker::credentialsRequired) being asked:
+    /// the session's profile and the prompt's subscription.
+    rdp_prompt: Option<(String, Subscription)>,
     /// MainWindow::vncTrust_: vnc-certificates.json next to the preferences.
     vnc_trust: crate::vnc_trust::VncTrustStore,
     credential_events: Option<Subscription>,
     rename_events: Option<Subscription>,
     /// The main window's bounds at the last render, where prompts open as sheets.
-    window_bounds: Bounds<Pixels>,
+    pub window_bounds: Bounds<Pixels>,
     /// The host clipboard endpoint and every session's SessionClipboard.
     clipboards: crate::clipboard::Clipboards,
     /// Parity runs use a private clipboard and never touch the user's.
@@ -267,6 +270,7 @@ impl Shell {
             folder_connect_folder: None,
             review_events: None,
             certificate_review: None,
+            rdp_prompt: None,
             vnc_trust: crate::vnc_trust::VncTrustStore::new(Some(data.join("vnc-certificates.json"))),
             vnc_prompts: Vec::new(),
             credential_events: None,
@@ -458,6 +462,7 @@ impl Shell {
         }
         self.close_vnc_prompt(&profile, cx);
         self.close_certificate_review(&profile, cx);
+        self.close_rdp_prompt(&profile, cx);
         self.with_clipboard(cx, |clipboards, host| clipboards.reset(host, id));
         if let Some(tab) = self.sessions.iter().find(|tab| tab.id == id) {
             tab.close(cx);
@@ -739,7 +744,12 @@ impl Shell {
         // RdpTarget::endpoint: host:port, IPv6 hosts in brackets.
         let endpoint = format!("{}:{port}", if connect.host.contains(':') { format!("[{}]", connect.host) } else { connect.host.clone() });
         let request = match protocol.as_str() {
-            "rdp" => crate::credentials::Request::Rdp { endpoint, username: connect.username.clone(), domain: connect.domain.clone() },
+            "rdp" => crate::credentials::Request::Rdp {
+                endpoint,
+                username: connect.username.clone(),
+                domain: connect.domain.clone(),
+                clipboard_option: true,
+            },
             "ssh" => crate::credentials::Request::Ssh { endpoint, username: connect.username.clone(), private_key, key_path },
             // VNC connects first and asks only if the server wants a password
             // (MainWindow::promptCredentials → vncPromptAuthentication).
@@ -1037,6 +1047,9 @@ impl Shell {
                     _ => {
                         self.close_vnc_prompt(profile, cx);
                         self.close_certificate_review(profile, cx);
+                        if matches!(state, SessionState::Failed(_) | SessionState::Disconnected(_)) {
+                            self.close_rdp_prompt(profile, cx);
+                        }
                     }
                 }
                 self.session_clipboard_state(profile, state, cx);
@@ -1074,6 +1087,7 @@ impl Shell {
                 self.with_clipboard(cx, |clipboards, host| clipboards.reset(host, id));
                 self.session_state(profile, "disconnected", &detail, cx);
             }
+            RemoteDesktopEvent::Session(SessionEvent::RdpCredentials(request)) => self.open_rdp_prompt(profile, view, request.clone(), cx),
             RemoteDesktopEvent::Session(_) => {}
         }
     }
@@ -1324,6 +1338,57 @@ impl Shell {
         crate::message_box::open(self.window_bounds, build, self.parity, cx)
     }
 
+    /// SessionPane's credentialsRequired handler: the credentials prompt for the gateway or
+    /// server ("RDP gateway host:port"), without the clipboard option; the answer is for this
+    /// session only. Cancel answers nothing, and FreeRDP fails the connection.
+    fn open_rdp_prompt(
+        &mut self,
+        profile: &str,
+        view: Entity<cmremote_remote_view::RemoteDesktopView>,
+        request: cmremote_remote_protocols::RdpCredentialRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let answer = |view: &Entity<cmremote_remote_view::RemoteDesktopView>, credentials: Option<(&str, &str, &str)>, cx: &mut App| {
+            if let Some(session) = view.read(cx).session() {
+                session.rdp_credentials(credentials);
+            }
+        };
+        if !self.sessions.iter().any(|tab| tab.profile == profile) {
+            answer(&view, None, cx);
+            return;
+        }
+        let prompt = crate::credentials::Request::Rdp {
+            endpoint: format!("{}{}", if request.gateway { "RDP gateway " } else { "RDP server " }, request.endpoint),
+            username: request.username,
+            domain: request.domain,
+            clipboard_option: false,
+        };
+        let Some(dialog) = crate::credentials::open(self.window_bounds, prompt, self.parity, cx) else {
+            answer(&view, None, cx);
+            return;
+        };
+        self.modal = true;
+        let owner = profile.to_string();
+        let events = cx.subscribe(&dialog, move |this, _, event, cx| {
+            use crate::credentials::{Answer, Event};
+            this.close_rdp_prompt(&owner, cx);
+            match event {
+                Event::Accepted(Answer::Rdp { username, domain, password, .. }) => answer(&view, Some((username, domain, password)), cx),
+                _ => answer(&view, None, cx),
+            }
+        });
+        self.rdp_prompt = Some((profile.to_string(), events));
+    }
+
+    fn close_rdp_prompt(&mut self, profile: &str, cx: &mut Context<Self>) {
+        if self.rdp_prompt.as_ref().is_some_and(|(owner, _)| owner == profile) {
+            self.rdp_prompt = None;
+            self.modal = false;
+            crate::credentials::close(cx);
+            cx.notify();
+        }
+    }
+
     fn close_certificate_review(&mut self, profile: &str, cx: &mut Context<Self>) {
         if self.certificate_review.as_ref().is_some_and(|(owner, _)| owner == profile) {
             self.certificate_review = None;
@@ -1417,6 +1482,7 @@ impl Shell {
             }
             self.close_vnc_prompt(&tab.profile.clone(), cx);
             self.close_certificate_review(&tab.profile.clone(), cx);
+            self.close_rdp_prompt(&tab.profile.clone(), cx);
             tab.close(cx);
             let panel = self.panel_tabs();
             self.active_session = panel.iter().copied().find(|&i| i >= index).or_else(|| panel.last().copied());
