@@ -329,6 +329,50 @@
    "grab": "QMessageBox"
   },
   {
+   "name": "dialog-vnc-certificate-light",
+   "description": "Unverified VNC server certificate: a VeNCrypt X509 certificate neither the system nor an imported authority verifies (VncCertificateDialog, Question); a fixed certificate, since the fixture makes a new one at each start",
+   "theme": "light",
+   "steps": [
+    "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "VncCertificateDialog"
+  },
+  {
+   "name": "dialog-vnc-certificate-dark",
+   "description": "Unverified VNC server certificate: a VeNCrypt X509 certificate neither the system nor an imported authority verifies (VncCertificateDialog, Question); a fixed certificate, since the fixture makes a new one at each start",
+   "theme": "dark",
+   "steps": [
+    "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "VncCertificateDialog"
+  },
+  {
+   "name": "dialog-vnc-certificate-changed-light",
+   "description": "VNC server certificate changed: a VeNCrypt X509 server presenting another certificate than the pinned one (VncCertificateDialog, Warning); a fixed certificate, since the fixture makes a new one at each start",
+   "theme": "light",
+   "steps": [
+    "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905 {root}/tools/parity/fixtures/vnc-review-previous.der"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "VncCertificateDialog"
+  },
+  {
+   "name": "dialog-vnc-certificate-changed-dark",
+   "description": "VNC server certificate changed: a VeNCrypt X509 server presenting another certificate than the pinned one (VncCertificateDialog, Warning); a fixed certificate, since the fixture makes a new one at each start",
+   "theme": "dark",
+   "steps": [
+    "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905 {root}/tools/parity/fixtures/vnc-review-previous.der"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "VncCertificateDialog"
+  },
+  {
    "name": "menu-session-vnc-light",
    "description": "Session tab context menu of a VNC session whose password prompt was cancelled (needs the VNC fixture)",
    "theme": "light",

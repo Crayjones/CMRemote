@@ -18,7 +18,10 @@ enum { CMR_CONNECTING = 0, CMR_CONNECTED = 1, CMR_DISCONNECTED = 2, CMR_FAILED =
         * for cmr_vnc_credentials() or cmr_vnc_cancel_credentials() (VncWorker::PasswordRequired). */
        CMR_PASSWORD_REQUIRED = 4,
        /* VNC VeNCrypt Plain types: username and password (VncWorker::Prompt::UsernamePassword). */
-       CMR_CREDENTIALS_REQUIRED = 5 };
+       CMR_CREDENTIALS_REQUIRED = 5,
+       /* VNC: the server certificate could not be verified; cmr_vnc_review describes it
+        * and cmr_vnc_trust_certificate answers (VncWorker::Phase::CertificateReview). */
+       CMR_CERTIFICATE_REVIEW = 6 };
 /* cmr_vnc_credentials results besides 1 (delivered) and 0 (not waiting). */
 enum { CMR_CREDENTIALS_INVALID_PASSWORD = -1, CMR_CREDENTIALS_PASSWORD_NEEDED = -2, CMR_CREDENTIALS_USERNAME_NEEDED = -3 };
 
@@ -101,6 +104,26 @@ int cmr_rdp_clipboard_control(cmr_rdp* session, int enabled, int focused, cmr_cl
 int cmr_rdp_clipboard_text(cmr_rdp* session, const uint8_t* utf16, int length, cmr_clipboard_stamp stamp);
 void cmr_rdp_free(cmr_rdp* session);
 
+/* vnc_certificates.c (app/VncCertificates.cpp). */
+typedef struct cmr_der { const uint8_t* bytes; int length; } cmr_der;
+typedef struct cmr_certificate {
+    char* subject;            /* RFC 2253 */
+    char* issuer;
+    long long not_before;     /* Unix seconds, -1 unknown */
+    long long not_after;
+    uint8_t sha256[32];
+    int authority;            /* basicConstraints CA:TRUE */
+} cmr_certificate;
+/* 1 and `out` filled (free with cmr_certificate_free), or 0 for anything but one DER certificate. */
+int cmr_x509_describe(const uint8_t* der, int length, cmr_certificate* out);
+void cmr_certificate_free(cmr_certificate* certificate);
+typedef void (*cmr_der_visitor)(void* user, const uint8_t* der, int length);
+/* Every certificate in PEM text, or one DER certificate; returns how many were visited. */
+int cmr_x509_read(const uint8_t* bytes, int length, cmr_der_visitor visit, void* user);
+/* verifyVncCertificate: 1 trusted; else 0 and `reason`. Blocking. */
+int cmr_x509_verify(const char* host, const cmr_der* leaf, const cmr_der* chain, int chain_count,
+                    const cmr_der* authorities, int authority_count, char* reason, int size);
+
 typedef struct cmr_vnc cmr_vnc;
 /* vnc_shim.c, a port of app/VncWorker.cpp. `password` may be empty: the server's challenge
  * then reports CMR_PASSWORD_REQUIRED (or CMR_CREDENTIALS_REQUIRED) and waits. */
@@ -123,6 +146,19 @@ int cmr_vnc_cancel_credentials(cmr_vnc* session);
  * username and whether a saved password exists. */
 int cmr_vnc_prompt(cmr_vnc* session, char* username, int size, int* saved_password);
 int cmr_vnc_resizable(cmr_vnc* session);
+/* VncWorker::Options before cmr_vnc_run: imported authorities and the certificate the user
+ * chose to always trust for this host and port (NULL for none); copied. */
+int cmr_vnc_set_trust(cmr_vnc* session, const cmr_der* authorities, int count, const cmr_der* pinned);
+/* The certificate under review (CMR_CERTIFICATE_REVIEW): copies of its DER, the pinned one it
+ * replaces (if any) and why it could not be verified. 0 when no review is open. */
+typedef struct cmr_vnc_review_info { uint8_t* leaf; int leaf_length; uint8_t* previous; int previous_length; char* reason; } cmr_vnc_review_info;
+int cmr_vnc_review(cmr_vnc* session, cmr_vnc_review_info* out);
+void cmr_vnc_review_free(cmr_vnc_review_info* review);
+enum { CMR_TRUST_REJECT = 0, CMR_TRUST_ONCE = 1, CMR_TRUST_ALWAYS = 2 };
+int cmr_vnc_trust_certificate(cmr_vnc* session, int trust);
+/* How the server was verified once connected ("certificate verified", "trusted certificate",
+ * "certificate trusted now", "certificate accepted for this session" or empty). */
+int cmr_vnc_identity(cmr_vnc* session, char* out, int size);
 void cmr_vnc_free(cmr_vnc* session);
 
 #ifdef __cplusplus

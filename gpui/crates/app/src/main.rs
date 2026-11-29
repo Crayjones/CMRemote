@@ -16,6 +16,7 @@ mod qtext;
 mod rename;
 mod sessions;
 mod shell;
+mod vnc_trust;
 
 use cmremote_theme::{metrics, CmTheme};
 use gpui_kit::*;

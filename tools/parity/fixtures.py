@@ -27,6 +27,11 @@ FIXTURES = {
     'cmremote-gpui-vnc': ('vnc-fixture', 35900, 5900, 'RM_VNC_TEST_PASSWORD'),
     'cmremote-gpui-ssh': ('ssh-fixture', 32222, 22, 'RM_SSH_TEST_PASSWORD'),
 }
+# Further published ports (host, container): the VNC fixture's VeNCrypt X509Vnc and
+# X509Plain displays (a server certificate from the fixture's private CA).
+EXTRA_PORTS = {
+    'cmremote-gpui-vnc': [(35905, 5905), (35903, 5903)],
+}
 
 
 def run(*args, env=None):
@@ -55,8 +60,9 @@ def recreate(name, env=None):
     target, host_port, port, variable = FIXTURES[name]
     subprocess.run(['docker', 'rm', '-f', name], cwd=ROOT, capture_output=True)
     extra = ['-e', 'RM_SSH_AUTHORIZED_KEY'] if target == 'ssh-fixture' else []
+    ports = [arg for host, inner in EXTRA_PORTS.get(name, []) for arg in ('-p', f'127.0.0.1:{host}:{inner}')]
     run('docker', 'run', '-d', '--name', name, '-e', variable, *extra,
-        '-p', f'127.0.0.1:{host_port}:{port}', f'{name}-fixture', env=env or environment())
+        '-p', f'127.0.0.1:{host_port}:{port}', *ports, f'{name}-fixture', env=env or environment())
 
 
 def fresh(name, timeout=20):
@@ -65,18 +71,21 @@ def fresh(name, timeout=20):
     import socket
     import time
     recreate(name)
-    host_port = FIXTURES[name][1]
+    # Every published port, including the further displays (each Xvnc starts on its own).
+    waiting = [FIXTURES[name][1]] + [host for host, _ in EXTRA_PORTS.get(name, [])]
     deadline = time.time() + timeout
-    while time.time() < deadline:
+    while waiting and time.time() < deadline:
         try:
-            with socket.create_connection(('127.0.0.1', int(host_port)), timeout=1) as probe:
+            with socket.create_connection(('127.0.0.1', int(waiting[0])), timeout=1) as probe:
                 probe.settimeout(2)
                 if probe.recv(4):
-                    return
+                    waiting.pop(0)
+                    continue
         except OSError:
             pass
         time.sleep(0.3)
-    raise RuntimeError(f'{name} did not come back')
+    if waiting:
+        raise RuntimeError(f'{name} did not come back')
 
 
 def up():

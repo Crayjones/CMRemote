@@ -75,7 +75,7 @@ Missing work that matters most:
   decryption;
 - clipboard (text since ported; files remain);
 - RDP dynamic resize, server cursors, H.264 and the security, gateway and redirection settings;
-- VeNCrypt;
+- VeNCrypt (since ported: certificate review and pinning; importing authorities remains);
 - terminal scrollback, selection and appearance;
 - fullscreen (since ported);
 - session tab menus;

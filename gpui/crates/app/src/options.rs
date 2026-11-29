@@ -165,11 +165,16 @@ pub(crate) fn line(text: impl Into<SharedString>, color: Rgba, align: Align) -> 
 
 /// An 80 × 24 QPushButton (QDialogButtonBox's size), drawn by Fusion.
 pub(crate) fn push_button(id: &'static str, x: f32, y: f32, text: &str, default: bool, enabled: bool, p: &Palette) -> Stateful<Div> {
+    push_button_sized(id, x, y, 80., text, default, enabled, p)
+}
+
+/// `push_button` at its size hint's width (wider than 80 for longer texts).
+pub(crate) fn push_button_sized(id: &'static str, x: f32, y: f32, w: f32, text: &str, default: bool, enabled: bool, p: &Palette) -> Stateful<Div> {
     let color = if enabled { p.button_text } else { p.disabled_text };
-    at(x, y, 80., 24.)
+    at(x, y, w, 24.)
         .id(id)
-        .child(fusion::push_button_panel(p, 80., 24., default, enabled))
-        .child(at(0., 0., 80., 24.).child(line(text.to_string(), color, Align::Center).size_full()))
+        .child(fusion::push_button_panel(p, w, 24., default, enabled))
+        .child(at(0., 0., w, 24.).child(line(text.to_string(), color, Align::Center).size_full()))
 }
 
 /// `push_button` whose text has a mnemonic ("&Yes"): Fusion underlines that character.

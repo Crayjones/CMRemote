@@ -492,6 +492,118 @@
    }
   ]
  },
+ "dialog-vnc-certificate-changed-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "VNC server certificate changed: a VeNCrypt X509 server presenting another certificate than the pinned one (VncCertificateDialog, Warning); a fixed certificate, since the fixture makes a new one at each start",
+  "grab": "VncCertificateDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-vnc-certificate-changed-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905 {root}/tools/parity/fixtures/vnc-review-previous.der"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T21:44:53",
+  "windows": [
+   {
+    "h": 299.0,
+    "layer": 0,
+    "w": 745.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-vnc-certificate-changed-light": {
+  "active": false,
+  "app": "qt",
+  "description": "VNC server certificate changed: a VeNCrypt X509 server presenting another certificate than the pinned one (VncCertificateDialog, Warning); a fixed certificate, since the fixture makes a new one at each start",
+  "grab": "VncCertificateDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-vnc-certificate-changed-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905 {root}/tools/parity/fixtures/vnc-review-previous.der"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T21:44:49",
+  "windows": [
+   {
+    "h": 299.0,
+    "layer": 0,
+    "w": 745.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-vnc-certificate-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Unverified VNC server certificate: a VeNCrypt X509 certificate neither the system nor an imported authority verifies (VncCertificateDialog, Question); a fixed certificate, since the fixture makes a new one at each start",
+  "grab": "VncCertificateDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-vnc-certificate-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T21:44:45",
+  "windows": [
+   {
+    "h": 235.0,
+    "layer": 0,
+    "w": 745.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-vnc-certificate-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Unverified VNC server certificate: a VeNCrypt X509 certificate neither the system nor an imported authority verifies (VncCertificateDialog, Question); a fixed certificate, since the fixture makes a new one at each start",
+  "grab": "VncCertificateDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-vnc-certificate-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T21:44:40",
+  "windows": [
+   {
+    "h": 235.0,
+    "layer": 0,
+    "w": 745.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
  "fullscreen-session-vnc-dark": {
   "active": false,
   "app": "qt",

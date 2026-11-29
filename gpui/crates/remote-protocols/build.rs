@@ -13,9 +13,11 @@ fn main() {
     println!("cargo:rerun-if-changed=shim/rdp_shim.c");
     println!("cargo:rerun-if-changed=shim/remote_shim.h");
     println!("cargo:rerun-if-changed=shim/vnc_shim.c");
+    println!("cargo:rerun-if-changed=shim/vnc_certificates.c");
     cc::Build::new()
         .file("shim/rdp_shim.c")
         .file("shim/vnc_shim.c")
+        .file("shim/vnc_certificates.c")
         .include(include.join("freerdp3"))
         .include(include.join("winpr3"))
         .include(&include)
@@ -29,6 +31,11 @@ fn main() {
         println!("cargo:rustc-link-lib=dylib={library}");
     }
     println!("cargo:rustc-link-lib=static=vncclient");
+    // vnc_certificates.c: the Keychain's trust settings (VncCertificates' verifyKeychain).
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-lib=framework=Security");
+        println!("cargo:rustc-link-lib=framework=CoreFoundation");
+    }
     // The SDK's dylibs use @rpath install names. Binaries add the rpath from
     // DEP_CMREMOTE_REMOTE_SHIM_LIB (link args do not propagate from a library).
     println!("cargo:lib={}", lib.display());

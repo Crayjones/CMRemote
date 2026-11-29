@@ -65,7 +65,8 @@ static const char* logged_line(const char* prefix) {
 static const char* last_log_line(void) { return recent_count ? recent_log[(recent_head + recent_count - 1) % LOG_LINES] : NULL; }
 
 static pthread_once_t hooks_once = PTHREAD_ONCE_INIT;
-static void install_hooks(void) { rfbClientLog = log_line; rfbClientErr = log_line; }
+static int verify_server_certificate(int ok, X509_STORE_CTX* context);
+static void install_hooks(void) { rfbClientLog = log_line; rfbClientErr = log_line; rfbClientTlsVerify = verify_server_certificate; }
 
 /* ---- session state ------------------------------------------------------ */
 
@@ -106,6 +107,18 @@ struct cmr_vnc {
     atomic_int resizable;
     /* Transport thread only. */
     int credentials_used, plain_requested, graphics_failed;
+    /* Certificates (VncWorker::Options and the review). */
+    cmr_der* authorities;
+    int authority_count;
+    uint8_t* pinned;
+    int pinned_length;
+    uint8_t* review_leaf;
+    int review_leaf_length;
+    char review_reason[512];
+    int reviewing, certificate_answered, certificate_answer;
+    int certificate_accepted;   /* -1 undecided, 0 or 1: decided once per connection */
+    int certificate_rejected;
+    char identity[64];
     int damage_x0, damage_y0, damage_x1, damage_y1;
     char exposed[INET6_ADDRSTRLEN];
 };
@@ -215,6 +228,152 @@ static char* credentials(struct cmr_vnc* s, int kind, char** username) {
     return answer;
 }
 
+/* ---- certificates (VncWorker's verifyServerCertificate) --------------------- */
+
+static int der_of(X509* certificate, uint8_t** out) {
+    *out = NULL;
+    unsigned char* der = NULL;
+    int size = certificate ? i2d_X509(certificate, &der) : 0;
+    if (size <= 0) return 0;
+    *out = malloc((size_t)size);
+    if (*out) memcpy(*out, der, (size_t)size);
+    OPENSSL_free(der);
+    return *out ? size : 0;
+}
+
+/* Transport thread, inside the TLS handshake: wait (unbounded, cancellable) for the user.
+ * Returns the answer, or -1 when the attempt was cancelled. */
+static int review_certificate(struct cmr_vnc* s, const uint8_t* leaf, int length, const char* reason) {
+    pthread_mutex_lock(&s->lock);
+    free(s->review_leaf);
+    s->review_leaf = malloc((size_t)length);
+    if (s->review_leaf) memcpy(s->review_leaf, leaf, (size_t)length);
+    s->review_leaf_length = s->review_leaf ? length : 0;
+    snprintf(s->review_reason, sizeof s->review_reason, "%s", reason ? reason : "");
+    s->reviewing = 1; s->certificate_answered = 0;
+    s->deadline_ms = 0; /* time in the prompt is not bounded */
+    pthread_cond_broadcast(&s->changed);
+    pthread_mutex_unlock(&s->lock);
+    report(s, CMR_CERTIFICATE_REVIEW, "VNC — review the server certificate");
+    pthread_mutex_lock(&s->lock);
+    while (!atomic_load(&s->cancelled) && !s->certificate_answered) pthread_cond_wait(&s->changed, &s->lock);
+    s->reviewing = 0;
+    int answer = atomic_load(&s->cancelled) ? -1 : s->certificate_answer;
+    if (answer >= 0) s->deadline_ms = now_ms() + STAGE_TIMEOUT_MS;
+    pthread_cond_broadcast(&s->changed);
+    pthread_mutex_unlock(&s->lock);
+    if (answer >= 0) report(s, CMR_CONNECTING, "VNC — authenticating");
+    return answer;
+}
+
+/* OpenSSL's verify callback for the X509 types, for every certificate in the chain; the
+ * first failure decides for the whole connection: platform trust store or imported
+ * authority, then a pinned certificate, then the user. */
+static int verify_server_certificate(int ok, X509_STORE_CTX* context) {
+    SSL* ssl = X509_STORE_CTX_get_ex_data(context, SSL_get_ex_data_X509_STORE_CTX_idx());
+    rfbClient* client = ssl ? SSL_CTX_get_app_data(SSL_get_SSL_CTX(ssl)) : NULL;
+    struct cmr_vnc* s = client ? state_of(client) : NULL;
+    if (!s) return ok;
+    if (s->certificate_accepted >= 0) return s->certificate_accepted;
+    if (ok) return 1;
+    uint8_t* leaf = NULL;
+    int leaf_length = der_of(X509_STORE_CTX_get0_cert(context), &leaf);
+    cmr_certificate described;
+    if (!leaf_length || !cmr_x509_describe(leaf, leaf_length, &described)) { free(leaf); s->certificate_accepted = 0; return 0; }
+    cmr_der chain[16];
+    uint8_t* owned[16];
+    int chain_count = 0;
+    STACK_OF(X509)* sent = X509_STORE_CTX_get0_untrusted(context);
+    for (int i = 0; sent && i < sk_X509_num(sent) && chain_count < 16; i++) {
+        uint8_t* der = NULL;
+        int length = der_of(sk_X509_value(sent, i), &der);
+        if (!length || (length == leaf_length && !memcmp(der, leaf, (size_t)length))) { free(der); continue; }
+        owned[chain_count] = der;
+        chain[chain_count++] = (cmr_der){der, length};
+    }
+    char reason[512] = "";
+    cmr_der leaf_der = {leaf, leaf_length};
+    int accepted;
+    if (cmr_x509_verify(s->host, &leaf_der, chain, chain_count, s->authorities, s->authority_count, reason, sizeof reason)) {
+        snprintf(s->identity, sizeof s->identity, "certificate verified");
+        accepted = 1;
+    } else if (s->pinned && s->pinned_length == leaf_length && !memcmp(s->pinned, leaf, (size_t)leaf_length)) {
+        snprintf(s->identity, sizeof s->identity, "trusted certificate");
+        accepted = 1;
+    } else {
+        int answer = review_certificate(s, leaf, leaf_length, reason);
+        accepted = answer == CMR_TRUST_ONCE || answer == CMR_TRUST_ALWAYS;
+        s->certificate_rejected = answer >= 0 && !accepted;
+        snprintf(s->identity, sizeof s->identity, "%s", answer == CMR_TRUST_ALWAYS ? "certificate trusted now" : "certificate accepted for this session");
+    }
+    s->certificate_accepted = accepted;
+    for (int i = 0; i < chain_count; i++) free(owned[i]);
+    cmr_certificate_free(&described);
+    free(leaf);
+    return accepted;
+}
+
+int cmr_vnc_set_trust(cmr_vnc* s, const cmr_der* authorities, int count, const cmr_der* pinned) {
+    if (count > 0) {
+        s->authorities = calloc((size_t)count, sizeof *s->authorities);
+        if (!s->authorities) return 0;
+        for (int i = 0; i < count; i++) {
+            uint8_t* copy = malloc((size_t)authorities[i].length);
+            if (!copy) continue;
+            memcpy(copy, authorities[i].bytes, (size_t)authorities[i].length);
+            s->authorities[s->authority_count++] = (cmr_der){copy, authorities[i].length};
+        }
+    }
+    if (pinned && pinned->length > 0) {
+        s->pinned = malloc((size_t)pinned->length);
+        if (s->pinned) { memcpy(s->pinned, pinned->bytes, (size_t)pinned->length); s->pinned_length = pinned->length; }
+    }
+    return 1;
+}
+
+int cmr_vnc_review(cmr_vnc* s, cmr_vnc_review_info* out) {
+    memset(out, 0, sizeof *out);
+    pthread_mutex_lock(&s->lock);
+    int open = s->reviewing && s->review_leaf;
+    if (open) {
+        out->leaf = malloc((size_t)s->review_leaf_length);
+        if (out->leaf) { memcpy(out->leaf, s->review_leaf, (size_t)s->review_leaf_length); out->leaf_length = s->review_leaf_length; }
+        if (s->pinned) {
+            out->previous = malloc((size_t)s->pinned_length);
+            if (out->previous) { memcpy(out->previous, s->pinned, (size_t)s->pinned_length); out->previous_length = s->pinned_length; }
+        }
+        out->reason = strdup(s->review_reason);
+    }
+    pthread_mutex_unlock(&s->lock);
+    return open && out->leaf;
+}
+
+void cmr_vnc_review_free(cmr_vnc_review_info* review) {
+    free(review->leaf);
+    free(review->previous);
+    free(review->reason);
+    memset(review, 0, sizeof *review);
+}
+
+int cmr_vnc_trust_certificate(cmr_vnc* s, int trust) {
+    pthread_mutex_lock(&s->lock);
+    int open = s->reviewing && !s->certificate_answered;
+    if (open) {
+        s->certificate_answer = trust;
+        s->certificate_answered = 1;
+        pthread_cond_broadcast(&s->changed);
+    }
+    pthread_mutex_unlock(&s->lock);
+    return open;
+}
+
+int cmr_vnc_identity(cmr_vnc* s, char* out, int size) {
+    pthread_mutex_lock(&s->lock);
+    snprintf(out, (size_t)size, "%s", s->identity);
+    pthread_mutex_unlock(&s->lock);
+    return 1;
+}
+
 /* ---- LibVNCClient callbacks --------------------------------------------- */
 
 static rfbBool malloc_framebuffer(rfbClient* client) {
@@ -306,6 +465,7 @@ static rfbCredential* get_credential(rfbClient* client, int type) {
 
 static void handshake_failure(struct cmr_vnc* s, char* out, size_t size) {
     const char* line;
+    if (s->certificate_rejected) { snprintf(out, size, "The VNC server certificate was not trusted, so the connection was canceled."); return; }
     if ((line = logged_line("Could not verify server certificate: "))) {
         char detail[512];
         snprintf(detail, sizeof detail, "%s", line + 37);
@@ -442,6 +602,7 @@ cmr_vnc* cmr_vnc_new(const char* host, int port, const char* username, const cha
     s->username = strdup(username ? username : "");
     s->socket = -1;
     s->wake[0] = s->wake[1] = -1;
+    s->certificate_accepted = -1;
     pthread_mutex_init(&s->lock, NULL);
     pthread_cond_init(&s->changed, NULL);
     if (pipe(s->wake) != 0 || !non_blocking(s->wake[0]) || !non_blocking(s->wake[1])) {
@@ -714,6 +875,10 @@ int cmr_vnc_resizable(cmr_vnc* s) { return atomic_load(&s->resizable); }
 
 void cmr_vnc_free(cmr_vnc* s) {
     if (!s) return;
+    for (int i = 0; i < s->authority_count; i++) free((void*)s->authorities[i].bytes);
+    free(s->authorities);
+    free(s->pinned);
+    free(s->review_leaf);
     for (int i = 0; i < s->count; i++) free(s->commands[(s->head + i) % COMMAND_CAPACITY].text);
     wipe(s->password);
     wipe(s->answer);

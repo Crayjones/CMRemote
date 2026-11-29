@@ -38,7 +38,10 @@
 //   dialog-accept                  press OK on the visible credentials dialog as it is
 //   dialog-cancel                  press Cancel on the visible credentials dialog
 //   notices                        the notification list, oldest first: "LEVEL|TEXT" joined by U+001F
-//   icon-pixmap warning|critical SIZE PATH   save style()->standardIcon(SP_MessageBox…).pixmap(SIZE) at 2x as PNG
+//   text-width TEXT                the font's advance, QFontMetrics::size width and a QPushButton's size hint width
+//   certificate-review DER HOST PORT [PREVIOUS]   show VncCertificateDialog for that certificate
+//   icon-sources warning|critical|question DIR   save the icon's available sizes as DIR/SIZE.png
+//   icon-pixmap warning|critical|question SIZE PATH   save style()->standardIcon(SP_MessageBox…).pixmap(SIZE) at 2x as PNG
 //   icon-of OBJECTNAME SIZE PATH   save that button's icon (any top-level) .pixmap(SIZE) at 2x as PNG
 //   message-button TEXT            press the button showing TEXT (mnemonic '&' ignored) on the visible QMessageBox
 //   click OBJECTNAME               click the visible QPushButton with that objectName (e.g. sshTrustSave)
@@ -60,6 +63,7 @@
 #include "TerminalScreen.h"
 #include "Views.h"
 #include "UpdateCheck.h"
+#include "VncCertificateDialog.h"
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
@@ -73,6 +77,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QFile>
+#include <QFontMetrics>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMenu>
@@ -322,8 +327,42 @@ int main(int argc, char** argv) {
                 }
             return "error no-button " + words[1];
         }
+        if (command == "certificate-review" && (words.size() == 4 || words.size() == 5)) {
+            // VncCertificateDialog for a fixed certificate (the fixture's changes at each start),
+            // with the reason the verifier gives for it; the answer is discarded.
+            auto read = [](const QString& path) { QFile file(path); return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray(); };
+            const auto leaf = describeVncCertificate(read(words[1]));
+            if (!leaf) return "error certificate";
+            VncCertificateReview review{words[2], quint16(words[3].toUInt()), *leaf, verifyVncCertificate(words[2], leaf->der, {}, {}).reason, std::nullopt};
+            if (words.size() == 5) {
+                review.previous = describeVncCertificate(read(words[4]));
+                if (!review.previous) return "error previous";
+            }
+            auto* dialog = new VncCertificateDialog(review, [](VncWorker::CertificateTrust) {}, &window);
+            dialog->show();
+            return "ok";
+        }
+        if (command == "text-width" && words.size() >= 2) {
+            // The application font's advance, QFontMetrics::size (as QPushButton::sizeHint) and a
+            // push button's size hint for TEXT.
+            const auto text = line.section(' ', 1);
+            QPushButton button(text);
+            return "ok " + QString::number(QFontMetricsF(QApplication::font()).horizontalAdvance(text)) + " " +
+                QString::number(QFontMetrics(QApplication::font()).size(Qt::TextShowMnemonic, text).width()) + " " +
+                QString::number(button.sizeHint().width());
+        }
+        if (command == "icon-sources" && words.size() == 3) {
+            const auto which = words[1] == "critical" ? QStyle::SP_MessageBoxCritical : words[1] == "question" ? QStyle::SP_MessageBoxQuestion : QStyle::SP_MessageBoxWarning;
+            const auto icon = QApplication::style()->standardIcon(which);
+            QStringList sizes;
+            for (const auto& size : icon.availableSizes()) {
+                icon.pixmap(size, 1.0).save(words[2] + "/" + QString::number(size.width()) + ".png", "PNG");
+                sizes << QString::number(size.width());
+            }
+            return "ok " + icon.name() + " " + sizes.join(',');
+        }
         if (command == "icon-pixmap" && words.size() == 4) {
-            const auto which = words[1] == "critical" ? QStyle::SP_MessageBoxCritical : QStyle::SP_MessageBoxWarning;
+            const auto which = words[1] == "critical" ? QStyle::SP_MessageBoxCritical : words[1] == "question" ? QStyle::SP_MessageBoxQuestion : QStyle::SP_MessageBoxWarning;
             const int side = words[2].toInt();
             const auto pixmap = QApplication::style()->standardIcon(which).pixmap(QSize(side, side), 2.0);
             return pixmap.save(words[3], "PNG") ? "ok" : "error save";

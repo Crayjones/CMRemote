@@ -67,6 +67,11 @@ pub struct Shell {
     folder_connect_folder: Option<String>,
     /// The open "Review imported passwords" box's answer.
     review_events: Option<Subscription>,
+    /// The VNC certificate review open for a session (SessionPane::vncPassword_ holding a
+    /// VncCertificateDialog): its profile and the dialog's subscription.
+    certificate_review: Option<(String, Subscription)>,
+    /// MainWindow::vncTrust_: vnc-certificates.json next to the preferences.
+    vnc_trust: crate::vnc_trust::VncTrustStore,
     credential_events: Option<Subscription>,
     rename_events: Option<Subscription>,
     /// The main window's bounds at the last render, where prompts open as sheets.
@@ -261,6 +266,8 @@ impl Shell {
             folder_connect: Default::default(),
             folder_connect_folder: None,
             review_events: None,
+            certificate_review: None,
+            vnc_trust: crate::vnc_trust::VncTrustStore::new(Some(data.join("vnc-certificates.json"))),
             vnc_prompts: Vec::new(),
             credential_events: None,
             rename_events: None,
@@ -450,6 +457,7 @@ impl Shell {
             self.notices.push(crate::notifications::Notice::information(format!("Disconnecting {description}")));
         }
         self.close_vnc_prompt(&profile, cx);
+        self.close_certificate_review(&profile, cx);
         self.with_clipboard(cx, |clipboards, host| clipboards.reset(host, id));
         if let Some(tab) = self.sessions.iter().find(|tab| tab.id == id) {
             tab.close(cx);
@@ -937,7 +945,17 @@ impl Shell {
         }
         let replace = connect.replace.and_then(|id| self.sessions.iter().position(|tab| tab.id == id));
         let rdp_resolution = connect.rdp.resolution.clone();
-        let mut tab = crate::sessions::SessionTab::open(connect, crate::config::icon_path(&icon, false), &self.data, cx)?;
+        // Re-read so certificates trusted in another window apply; a read error keeps the last good list.
+        let trust = if connect.protocol == "vnc" {
+            let _ = self.vnc_trust.load();
+            cmremote_remote_protocols::VncTrust {
+                authorities: self.vnc_trust.authority_certificates(),
+                pinned: self.vnc_trust.pinned(&connect.host, connect.port).map(|c| c.der),
+            }
+        } else {
+            Default::default()
+        };
+        let mut tab = crate::sessions::SessionTab::open(connect, crate::config::icon_path(&icon, false), &self.data, trust, cx)?;
         match replace {
             Some(index) => {
                 // startVnc takes SmartSize from the profile again.
@@ -1014,8 +1032,12 @@ impl Shell {
             RemoteDesktopEvent::StateChanged(state) => {
                 match state {
                     SessionState::CredentialsRequired(request) => self.open_vnc_prompt(profile, view, request.clone(), cx),
+                    SessionState::CertificateReview => self.open_certificate_review(profile, view, cx),
                     // SessionPane::closeVncPassword on every other phase.
-                    _ => self.close_vnc_prompt(profile, cx),
+                    _ => {
+                        self.close_vnc_prompt(profile, cx);
+                        self.close_certificate_review(profile, cx);
+                    }
                 }
                 self.session_clipboard_state(profile, state, cx);
                 self.session_state(profile, crate::sessions::state_name(state), state.detail(), cx);
@@ -1243,6 +1265,72 @@ impl Shell {
         self.vnc_prompts.push(VncPrompt { profile: profile.to_string(), handle, dialog, _events: events });
     }
 
+    /// SessionPane's CertificateReview phase: VncCertificateDialog over the main window. Its
+    /// answer goes to the worker; "Always trust" pins the certificate first
+    /// (MainWindow's vncCertificateTrusted handler).
+    fn open_certificate_review(&mut self, profile: &str, view: Entity<cmremote_remote_view::RemoteDesktopView>, cx: &mut Context<Self>) {
+        use crate::message_box::{Button, Finished};
+        use cmremote_remote_protocols::CertificateTrust;
+        if self.certificate_review.as_ref().is_some_and(|(owner, _)| owner == profile) || self.vnc_prompts.iter().any(|p| p.profile == profile) {
+            return;
+        }
+        let Some(tab) = self.sessions.iter().find(|tab| tab.profile == profile) else { return };
+        let (host, port) = tab.endpoint.clone();
+        let Some(review) = view.read(cx).session().and_then(|session| session.certificate_review()) else { return };
+        let Some(dialog) = self.certificate_dialog(&host, port, &review, cx) else { return };
+        let owner = profile.to_string();
+        let der = review.certificate.der;
+        let events = cx.subscribe(&dialog, move |this, _, event: &Finished, cx| {
+            this.close_certificate_review(&owner, cx);
+            let trust = match event.0 {
+                Button::TrustAlways | Button::TrustReplace => CertificateTrust::Always,
+                Button::TrustOnce => CertificateTrust::Once,
+                _ => CertificateTrust::Reject,
+            };
+            if trust == CertificateTrust::Always {
+                if let Err(error) = this.vnc_trust.pin(&host, port, &der) {
+                    this.notices.push(crate::notifications::Notice::warning(format!("The VNC server certificate is trusted for this session only. {error}")));
+                }
+            }
+            if let Some(session) = view.read(cx).session() {
+                session.trust_certificate(trust);
+            }
+            cx.notify();
+        });
+        self.certificate_review = Some((profile.to_string(), events));
+    }
+
+    /// VncCertificateDialog: "Unverified VNC server certificate" (Question), or "VNC server
+    /// certificate changed" (Warning) when another certificate was pinned for the server.
+    pub fn certificate_dialog(
+        &mut self,
+        host: &str,
+        port: u16,
+        review: &cmremote_remote_protocols::CertificateReview,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<crate::message_box::MessageBox>> {
+        use crate::message_box::{Button, Icon, MessageBox};
+        let text = crate::vnc_trust::review_text(host, port, review);
+        let changed = review.previous.is_some();
+        let build = |cx: &mut Context<MessageBox>| {
+            if changed {
+                let buttons = [Button::TrustReplace, Button::TrustOnce, Button::Cancel];
+                MessageBox::new(Icon::Warning, "VNC server certificate changed", &text, &buttons, Button::Cancel, cx)
+            } else {
+                let buttons = [Button::TrustAlways, Button::TrustOnce, Button::Cancel];
+                MessageBox::new(Icon::Question, "Unverified VNC server certificate", &text, &buttons, Button::Cancel, cx)
+            }
+        };
+        crate::message_box::open(self.window_bounds, build, self.parity, cx)
+    }
+
+    fn close_certificate_review(&mut self, profile: &str, cx: &mut Context<Self>) {
+        if self.certificate_review.as_ref().is_some_and(|(owner, _)| owner == profile) {
+            self.certificate_review = None;
+            crate::message_box::close(cx);
+        }
+    }
+
     fn close_vnc_prompt(&mut self, profile: &str, cx: &mut Context<Self>) {
         let (closing, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.vnc_prompts).into_iter().partition(|p| p.profile == profile);
         self.vnc_prompts = kept;
@@ -1328,6 +1416,7 @@ impl Shell {
                 self.notices.push(crate::notifications::Notice::information(format!("Disconnecting {}", tab.description)));
             }
             self.close_vnc_prompt(&tab.profile.clone(), cx);
+            self.close_certificate_review(&tab.profile.clone(), cx);
             tab.close(cx);
             let panel = self.panel_tabs();
             self.active_session = panel.iter().copied().find(|&i| i >= index).or_else(|| panel.last().copied());

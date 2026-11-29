@@ -223,7 +223,8 @@ def main():
                 if step.startswith('sleep '):
                     time.sleep(float(step.split()[1]))
                 else:
-                    control.send(step)
+                    # "{root}" is the checkout, for files the apps read (absolute paths).
+                    control.send(step.replace('{root}', str(ROOT)))
             time.sleep(scenario.get('settle', 0.6))
             mode = scenario.get('capture', 'popups' if scenario.get('popups') else 'main')
             if mode == 'grab':

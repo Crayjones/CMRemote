@@ -3,7 +3,8 @@
 //! app/ui/branding.qrc (so `original/Connection.ico` is mRemoteNG.ico, as in Qt).
 //! The curated set and its hashes are governed by vendor/mremoteng-assets/manifest.json.
 //! `qt-style/` holds pixmaps Qt's style draws at runtime (no file in the Qt tree), saved
-//! from the Qt reference by the parity driver's `icon-of` at 16 px, 2x.
+//! from the Qt reference by the parity driver's `icon-of` at 16 px, 2x, and the source
+//! sizes of QCommonStyle's SP_MessageBoxQuestion (`icon-sources question`).
 use std::{env, fs, path::PathBuf};
 
 fn main() {

@@ -19,6 +19,9 @@ futures = "=0.3.34"
 # GPUI's RenderImage takes image::Frame; png/ico decode the embedded icons as Qt does.
 image = { version = "=0.25.10", default-features = false, features = ["png", "ico"] }
 serde_json = "=1.0.151"
+serde = "=1.0.228"
+# vnc-certificates.json holds base64 DER (QByteArray::toBase64).
+base64 = "=0.22.1"
 # Qt shapes with HarfBuzz (AAT 'trak' applied); harfrust is HarfBuzz's Rust port.
 harfrust = "=0.5.2"
 core-text = "=21.0.0"

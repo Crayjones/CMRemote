@@ -280,7 +280,7 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
             let target = match words[1] {
                 "MainWindow" => Some(window),
                 "OptionsDialog" => crate::options::current(cx).map(|(handle, _)| handle),
-                "QMessageBox" => crate::message_box::current(cx).map(|(handle, _)| handle),
+                "QMessageBox" | "VncCertificateDialog" => crate::message_box::current(cx).map(|(handle, _)| handle),
                 "QInputDialog" => crate::rename::current(cx).map(|(handle, _)| handle),
                 class @ ("QDialog" | "SshCredentialsDialog" | "VncCredentialsDialog") => {
                     prompts(shell, cx).into_iter().find(|(_, dialog)| dialog.read(cx).class() == class).map(|(handle, _)| handle)
@@ -310,7 +310,11 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
         // Saves the alert image the app paints at SIZE logical pixels, at 2x (the Qt
         // driver's command of the same name saves style()->standardIcon's pixmap).
         "icon-pixmap" if words.len() == 4 => {
-            let icon = if words[1] == "critical" { crate::message_box::Icon::Critical } else { crate::message_box::Icon::Warning };
+            let icon = match words[1] {
+                "critical" => crate::message_box::Icon::Critical,
+                "question" => crate::message_box::Icon::Question,
+                _ => crate::message_box::Icon::Warning,
+            };
             let size: f32 = words[2].parse().unwrap_or(16.);
             match crate::message_box::alert_pixels(icon, size, 2.) {
                 Some(image) => match image.save_with_format(words[3], image::ImageFormat::Png) {
@@ -321,12 +325,14 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
             }
         }
         // Presses a button of the open message box (the Qt driver's command of the same name).
-        "message-button" if words.len() == 2 => {
+        "message-button" if !rest.is_empty() => {
             use crate::message_box::Button;
-            let button = match words[1] {
-                "Yes" => Button::Yes,
-                "Cancel" => Button::Cancel,
-                _ => return "error no-button".into(),
+            // By text ("Yes", "Cancel") or by object name ("vncTrustAlways").
+            let Some(button) = Button::all().into_iter().find(|b| {
+                let open = crate::message_box::current(cx).map(|(_, m)| m.read(cx).has(*b)).unwrap_or(false);
+                open && (b.label() == rest || b.name() == rest)
+            }) else {
+                return "error no-button".into();
             };
             match crate::message_box::current(cx) {
                 Some((_, message)) => {
@@ -457,6 +463,36 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
             }
         }
         // A click at desktop coordinates: button 1 left, 3 right.
+        // VncCertificateDialog for a fixed certificate (the fixture's changes at each start),
+        // with the reason the verifier gives for it; the answer is discarded.
+        "certificate-review" if words.len() == 4 || words.len() == 5 => {
+            use cmremote_remote_protocols::{verify_certificate, Certificate, CertificateReview};
+            let read = |path: &str| std::fs::read(path).ok().and_then(|der| Certificate::describe(&der));
+            let Some(certificate) = read(words[1]) else { return "error certificate".into() };
+            let previous = match words.get(4) {
+                Some(path) => match read(path) {
+                    Some(previous) => Some(previous),
+                    None => return "error previous".into(),
+                },
+                None => None,
+            };
+            let port = words[3].parse().unwrap_or(0);
+            let (_, reason) = verify_certificate(words[2], &certificate.der, &[], &[]);
+            let review = CertificateReview { certificate, previous, reason };
+            let host = words[2].to_string();
+            let opened = shell.update(cx, |shell, cx| shell.certificate_dialog(&host, port, &review, cx).is_some());
+            if opened { "ok".into() } else { "error open".into() }
+        }
+        // Clicks the open message box's button with that object name (vncTrustAlways).
+        "click" if words.len() == 2 => {
+            use crate::message_box::Button;
+            let Some((_, message)) = crate::message_box::current(cx) else { return format!("error no-button {}", words[1]) };
+            let Some(button) = Button::all().into_iter().find(|b| b.name() == words[1] && message.read(cx).has(*b)) else {
+                return format!("error no-button {}", words[1]);
+            };
+            message.update(cx, |message, cx| message.press(button, cx));
+            "ok".into()
+        }
         "click" if words.len() == 4 => {
             let (Ok(x), Ok(y), Ok(button)) = (words[1].parse::<u32>(), words[2].parse::<u32>(), words[3].parse::<u8>()) else { return "error click".into() };
             let bit = if button == 3 { 4 } else { 1 };
@@ -519,6 +555,11 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 None => "error no-session".into(),
             }
         }
+        // The UI font's advance of TEXT (QFontMetrics::horizontalAdvance), for layout checks.
+        "text-width" if !rest.is_empty() => match crate::qtext::fonts(cx) {
+            Some(fonts) => format!("ok {}", fonts.width(rest, crate::qtext::Weight::Regular, cmremote_theme::font::SIZE)),
+            None => "error fonts".into(),
+        },
         "idle-interval" if words.len() == 2 => match words[1].parse::<u64>() {
             Ok(ms) => {
                 cmremote_remote_view::set_idle_interval(ms);

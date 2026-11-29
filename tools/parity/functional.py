@@ -60,6 +60,8 @@ def connection_file():
         ('18', 'rdp-saved', 'RDP', '33389', 'rdpfixture', ' Resolution="FitToWindow" Colors="Colors32Bit" RedirectClipboard="true"'),
         # Minutes to Idle (rdp_idle runs it on a test interval).
         ('19', 'rdp-idle', 'RDP', '33389', 'rdpfixture', ' Resolution="FitToWindow" Colors="Colors32Bit" RDPMinutesToIdleTimeout="1"'),
+        # VeNCrypt X509Vnc: a certificate from the fixture's private CA (vnc_certificate).
+        ('23', 'vnc-x509', 'VNC', '35905', '', ''),
     ]
     folder = ('<Node xmlns="" Id="00000000-0000-4000-8000-000000000020" Type="Container" Name="folder-fixture" Expanded="true" '
               'Protocol="SSH2" Port="32222" Hostname="127.0.0.1" Username="sshfixture" Domain="" Descr="" Icon="" Password="" InheritPassword="false">'
@@ -737,6 +739,56 @@ def rdp_saved(t):
     return 'the saved RDP password signs in with no prompt: ' + state
 
 
+def vnc_certificate(t):
+    # VeNCrypt X509 (VncWorker's certificate review): a certificate neither the system nor an
+    # imported authority verifies waits on VncCertificateDialog. Cancel ends the attempt with
+    # Qt's text; Connect once continues to the password prompt without saving anything;
+    # Always trust pins the certificate in vnc-certificates.json, so the next connection
+    # goes straight to the password prompt.
+    fresh_vnc()
+    pins = DATA / 'vnc-certificates.json'
+    if pins.exists():
+        pins.unlink()
+    box = lambda r: any(w.startswith('QMessageBox|Unverified VNC server certificate|') for w in r.split(';'))
+
+    def review():
+        t.c.send('connect vnc-x509')
+        t.until('the certificate review', box, 'windows', timeout=20)
+        status = t.ask('session-status')
+        assert status == 'VNC — review the server certificate', status
+
+    def sign_in():
+        t.until('password prompt after the TLS handshake', lambda r: r.startswith('vnc credentials'), 'session-state')
+        t.accept(SECRET)
+        t.until('desktop frames', lambda r: r.startswith('vnc connected') and int(r.split()[3]) > 0, 'session-state')
+        t.c.send('disconnect')
+        t.until('closed', lambda r: r.startswith('0'), 'sessions', timeout=10)
+
+    review()
+    t.c.send('click vncTrustCancel')
+    status = t.until('the rejection', lambda r: 'not trusted' in r, 'session-status', timeout=10)
+    assert status == 'The VNC server certificate was not trusted, so the connection was canceled.', status
+    assert t.ask('sessions').startswith('1'), 'the tab stays for Reconnect'
+    t.c.send('disconnect')
+    t.until('closed', lambda r: r.startswith('0'), 'sessions', timeout=10)
+    review()
+    t.c.send('click vncTrustOnce')
+    sign_in()
+    assert not pins.exists(), 'Connect once saved the certificate'
+    review()
+    t.c.send('click vncTrustAlways')
+    sign_in()
+    saved = json.loads(pins.read_text())
+    servers = [(s['host'], s['port']) for s in saved['servers']]
+    assert saved['version'] == 1 and servers == [('127.0.0.1', 35905)], servers
+    assert pins.stat().st_mode & 0o777 == 0o600, oct(pins.stat().st_mode)
+    t.c.send('connect vnc-x509')
+    sign_in()
+    assert not box(t.ask('windows')), 'the pinned certificate was reviewed again'
+    return 'X509Vnc: review on an unverified certificate; Cancel fails with Qt\'s text; Connect once signs in unsaved; ' \
+           'Always trust pins it (vnc-certificates.json, 0600) and the next connection skips the review'
+
+
 def relaunch(t, xml):
     """Restarts the app on another connection file."""
     try:
@@ -778,7 +830,7 @@ def review_passwords(t):
 TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
          rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords,
          server_cursors, rdp_clipboard, vnc_clipboard, session_menu, rdp_keyboard,
-         session_fullscreen, vnc_smart_size, rdp_capture, rdp_idle]
+         session_fullscreen, vnc_smart_size, rdp_capture, rdp_idle, vnc_certificate]
 
 
 def main():

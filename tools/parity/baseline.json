@@ -84,6 +84,26 @@
   "near": 0.999815,
   "ssim": 0.999928
  },
+ "dialog-vnc-certificate-changed-dark": {
+  "exact": 0.974098,
+  "near": 0.999334,
+  "ssim": 0.999759
+ },
+ "dialog-vnc-certificate-changed-light": {
+  "exact": 0.981514,
+  "near": 0.999411,
+  "ssim": 0.999753
+ },
+ "dialog-vnc-certificate-dark": {
+  "exact": 0.978246,
+  "near": 0.999259,
+  "ssim": 0.999729
+ },
+ "dialog-vnc-certificate-light": {
+  "exact": 0.985309,
+  "near": 0.999352,
+  "ssim": 0.999727
+ },
  "fullscreen-session-vnc-dark": {
   "exact": 0.997773,
   "near": 0.998807,

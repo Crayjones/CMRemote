@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+pub mod certificates;
 pub mod clipboard;
+pub use certificates::{verify_certificate, Certificate, CertificateReview, CertificateTrust, VncTrust};
 pub use clipboard::{ClipboardControl, ClipboardDelivery, ClipboardStamp};
 
 mod ffi {
@@ -30,6 +32,33 @@ mod ffi {
         pub rdp_clipboard: Option<unsafe extern "C" fn(*mut c_void, *const u8, c_int, ClipboardStamp)>,
         pub relative_pointer: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
         pub pointer_position: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int)>,
+    }
+    #[repr(C)]
+    pub struct Der {
+        pub bytes: *const u8,
+        pub length: c_int,
+    }
+    #[repr(C)]
+    pub struct Certificate {
+        pub subject: *mut c_char,
+        pub issuer: *mut c_char,
+        pub not_before: i64,
+        pub not_after: i64,
+        pub sha256: [u8; 32],
+        pub authority: c_int,
+    }
+    impl Default for Certificate {
+        fn default() -> Self {
+            Self { subject: std::ptr::null_mut(), issuer: std::ptr::null_mut(), not_before: -1, not_after: -1, sha256: [0; 32], authority: 0 }
+        }
+    }
+    #[repr(C)]
+    pub struct ReviewInfo {
+        pub leaf: *mut u8,
+        pub leaf_length: c_int,
+        pub previous: *mut u8,
+        pub previous_length: c_int,
+        pub reason: *mut c_char,
     }
     /// `cmr_rdp_config` (remote_shim.h).
     #[repr(C)]
@@ -91,6 +120,24 @@ mod ffi {
         pub fn cmr_vnc_cancel_credentials(s: *mut Vnc) -> c_int;
         pub fn cmr_vnc_prompt(s: *mut Vnc, username: *mut c_char, size: c_int, saved_password: *mut c_int) -> c_int;
         pub fn cmr_vnc_free(s: *mut Vnc);
+        pub fn cmr_vnc_set_trust(s: *mut Vnc, authorities: *const Der, count: c_int, pinned: *const Der) -> c_int;
+        pub fn cmr_vnc_review(s: *mut Vnc, out: *mut ReviewInfo) -> c_int;
+        pub fn cmr_vnc_review_free(review: *mut ReviewInfo);
+        pub fn cmr_vnc_trust_certificate(s: *mut Vnc, trust: c_int) -> c_int;
+        pub fn cmr_vnc_identity(s: *mut Vnc, out: *mut c_char, size: c_int) -> c_int;
+        pub fn cmr_x509_describe(der: *const u8, length: c_int, out: *mut Certificate) -> c_int;
+        pub fn cmr_certificate_free(certificate: *mut Certificate);
+        pub fn cmr_x509_verify(
+            host: *const c_char,
+            leaf: *const Der,
+            chain: *const Der,
+            chain_count: c_int,
+            authorities: *const Der,
+            authority_count: c_int,
+            reason: *mut c_char,
+            size: c_int,
+        ) -> c_int;
+        pub fn cmr_x509_read(bytes: *const u8, length: c_int, visit: unsafe extern "C" fn(*mut c_void, *const u8, c_int), user: *mut c_void) -> c_int;
     }
 }
 
@@ -105,6 +152,9 @@ pub enum SessionState {
     /// VNC: the server asked for credentials that weren't saved. The handshake waits
     /// for [`Session::credentials`] or [`Session::cancel_credentials`].
     CredentialsRequired(CredentialRequest),
+    /// VNC: the server certificate could not be verified; the TLS handshake waits for
+    /// [`Session::trust_certificate`] (VncWorker::Phase::CertificateReview).
+    CertificateReview,
 }
 
 impl SessionState {
@@ -113,6 +163,7 @@ impl SessionState {
         match self {
             SessionState::Connecting(text) | SessionState::Disconnected(text) | SessionState::Failed(text) => text,
             SessionState::Connected => "",
+            SessionState::CertificateReview => "VNC — review the server certificate",
             SessionState::CredentialsRequired(request) => {
                 if request.username { "VNC — username and password required" } else { "VNC — password required" }
             }
@@ -296,6 +347,7 @@ unsafe extern "C" fn state_callback(user: *mut c_void, state: c_int, message: *c
         0 => SessionState::Connecting(message),
         1 => SessionState::Connected,
         2 => SessionState::Disconnected(message),
+        6 => SessionState::CertificateReview,
         4 | 5 => {
             let raw = shared.vnc.load(Ordering::Acquire);
             let mut username = vec![0 as c_char; 4100];
@@ -472,7 +524,7 @@ pub enum Target {
     Rdp { host: String, port: u16, username: String, domain: String, password: String, options: RdpOptions,
           width: u32, height: u32, config_dir: String, gfx: bool },
     /// An empty password asks through [`SessionState::CredentialsRequired`] when the server wants one.
-    Vnc { host: String, port: u16, username: String, password: String },
+    Vnc { host: String, port: u16, username: String, password: String, trust: VncTrust },
 }
 
 /// A running remote desktop session.
@@ -561,11 +613,16 @@ impl Session {
                 if raw.is_null() { return Err("cannot create RDP session".into()); }
                 Handle::Rdp(raw)
             }
-            Target::Vnc { host, port, username, password } => {
+            Target::Vnc { host, port, username, password, trust } => {
                 let raw = unsafe {
                     ffi::cmr_vnc_new(text(host)?.as_ptr(), *port as c_int, text(username)?.as_ptr(), text(password)?.as_ptr(), sink)
                 };
                 if raw.is_null() { return Err("The VNC worker could not start.".into()); }
+                let authorities: Vec<ffi::Der> = trust.authorities.iter().map(|der| ffi::Der { bytes: der.as_ptr(), length: der.len() as c_int }).collect();
+                let pinned = trust.pinned.as_ref().map(|der| ffi::Der { bytes: der.as_ptr(), length: der.len() as c_int });
+                unsafe {
+                    ffi::cmr_vnc_set_trust(raw, authorities.as_ptr(), authorities.len() as c_int, pinned.as_ref().map_or(std::ptr::null(), |p| p as *const _))
+                };
                 shared.vnc.store(raw, Ordering::Release);
                 Handle::Vnc(raw)
             }
@@ -633,6 +690,45 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// The certificate under review ([`SessionState::CertificateReview`]).
+    pub fn certificate_review(&self) -> Option<CertificateReview> {
+        let Handle::Vnc(raw) = *self.handle else { return None };
+        let mut info = ffi::ReviewInfo { leaf: std::ptr::null_mut(), leaf_length: 0, previous: std::ptr::null_mut(), previous_length: 0, reason: std::ptr::null_mut() };
+        if unsafe { ffi::cmr_vnc_review(raw, &mut info) } == 0 {
+            unsafe { ffi::cmr_vnc_review_free(&mut info) };
+            return None;
+        }
+        let bytes = |p: *mut u8, n: c_int| if p.is_null() || n <= 0 { None } else { Some(unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec()) };
+        let leaf = bytes(info.leaf, info.leaf_length);
+        let previous = bytes(info.previous, info.previous_length);
+        let reason = c_text(info.reason);
+        unsafe { ffi::cmr_vnc_review_free(&mut info) };
+        Some(CertificateReview {
+            certificate: Certificate::describe(&leaf?)?,
+            previous: previous.and_then(|der| Certificate::describe(&der)),
+            reason,
+        })
+    }
+
+    /// Answers [`SessionState::CertificateReview`]; false when no review is open.
+    pub fn trust_certificate(&self, trust: CertificateTrust) -> bool {
+        let Handle::Vnc(raw) = *self.handle else { return false };
+        let value = match trust {
+            CertificateTrust::Reject => 0,
+            CertificateTrust::Once => 1,
+            CertificateTrust::Always => 2,
+        };
+        unsafe { ffi::cmr_vnc_trust_certificate(raw, value) != 0 }
+    }
+
+    /// How the server's certificate was accepted (VncWorker::identity), empty for none.
+    pub fn identity(&self) -> String {
+        let Handle::Vnc(raw) = *self.handle else { return String::new() };
+        let mut out = vec![0 as c_char; 64];
+        unsafe { ffi::cmr_vnc_identity(raw, out.as_mut_ptr(), out.len() as c_int) };
+        c_text(out.as_ptr())
     }
 
     /// Answers [`SessionState::CredentialsRequired`]. `password` None uses the saved one.

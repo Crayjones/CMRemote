@@ -43,7 +43,7 @@ command line.
 
 ## Results (macOS 27, Apple silicon)
 
-27 of 27 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
+28 of 28 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
 scratch. The full report is in `phase6/report.json`.
 
 | Test | Result |
@@ -70,6 +70,7 @@ scratch. The full report is in `phase6/report.json`.
 | `vnc_smart_size` | SmartSize (the profile default) resizes the TigerVNC desktop to the panel; the tab menu's SmartSize off restores the size the server started with (1280×800), on again follows the panel. The Qt app measured the same with its driver (896×546 / 1280×800 in a 1129×603 window). |
 | `rdp_capture` | Capture mouse from the tab menu; 120,80 points of raw motion move the remote pointer to 120,80 (xrdp takes no relative input, so the virtual absolute pointer is used) and a click lands there in the remote app; Control+Option releases and captures again; disconnecting releases. |
 | `rdp_idle` | A Minutes to Idle connection (the driver's 3 s interval) stays connected while keys are typed, then disconnects with Qt's status text and notification; the tab stays. |
+| `vnc_certificate` | VeNCrypt X509Vnc with the fixture's private-CA certificate: the review dialog opens (status "VNC — review the server certificate"); Cancel fails with "The VNC server certificate was not trusted, so the connection was canceled." and keeps the tab; Connect once reaches the password prompt and saves nothing; Always trust pins the certificate in `vnc-certificates.json` (mode 0600), and the next connection goes straight to the password prompt. |
 | `rdp_clipboard`, `vnc_clipboard` | Session clipboard sharing in both directions against the app's private clipboard (parity runs never touch the user's). `clipboard-focus on` stands in for a focused desktop in an active window, since the parity app is never focused. The RDP fixture runs its clipboard mode (`tests/rdp-fixture/session_features.py`) in a fresh container; the VNC fixture image now includes `xclip`. |
 | `server_cursors` | Over the presented desktop the view shows the server's cursor (TigerVNC's XFCE pointer, the RDP session's 32×32 pointer at 64×64 device pixels on a 2× display); outside it, the local arrow. |
 
@@ -143,8 +144,8 @@ Status values:
 | Fit to window | Verified | Screenshot |
 | SmartSize (SmartSAspect / SmartSNo) | Verified | `vnc_smart_size`: on, `RdpDesktopFit` resizes the server desktop to the panel (ExtendedDesktopSize) and a desktop that cannot follow is scaled to fit; off, the desktop shows at one point per pixel, centered, scaled down only when larger than the panel (`actual_size`, unit-tested), and the server returns to the size of the connection's first frame. Reconnect takes the profile's value again, as `startVnc` does. Before this, GPUI never resized VNC desktops, unlike Qt. |
 | Lossless encodings and settings as `VncWorker` (no JPEG, same order, compression 6) | Ported | Fixed in Phase 7. |
-| VeNCrypt Plain/TLS/X509, certificate prompt | Missing | Only VncAuth is mapped. |
-| Username + password variant | Missing | |
+| VeNCrypt X509 certificate review (`VncCertificateDialog`, `VncTrustStore`) | Verified | `vnc_certificate`; 4 references (`dialog-vnc-certificate`, `-changed`, light and dark; 97.4–98.5% exact, SSIM 0.9997–0.9998). The handshake's certificate is verified as `verifyVncCertificate` does (OpenSSL with the imported authorities, then the Keychain, whose reason text is kept), then against the certificate pinned for the host and port, and otherwise waits for the review: Question icon for an unverified certificate, Warning and "Replace and always trust" when it differs from the pinned one. Always trust pins it in `vnc-certificates.json` next to the preferences (Qt's format, atomic replace); a save error posts Qt's "trusted for this session only" warning. The references use a fixed certificate (`tools/parity/fixtures/vnc-review-*.der`, the drivers' `certificate-review`), since the fixture makes a new one at each start. Importing authorities (Settings → Remote Desktop) is not ported. |
+| Username + password variant | Ported | VeNCrypt Plain's username field in `VncCredentialsDialog`; not covered by a test. |
 | Clipboard text | Verified | `vnc_clipboard`: host text reaches Xvnc as ISO 8859-1 cut text (other characters become `?`, as `latin1CutText`), and a server copy reaches the host clipboard. |
 | View-only | Ported | The profile's `view_only`: no keyboard, pointer or wheel input reaches the server, and the desktop is never resized. Not covered by a test. |
 

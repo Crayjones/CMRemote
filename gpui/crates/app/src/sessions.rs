@@ -97,6 +97,8 @@ pub struct SessionTab {
     pub clipboard_consent: bool,
     /// SessionPane::vncSmartSize (the tab menu's SmartSize).
     pub smart_size: bool,
+    /// The target's host and port (VncCertificateReview's endpoint).
+    pub endpoint: (String, u16),
 }
 
 /// A session's state as SessionPane emits it ("connecting", "connected", "failed",
@@ -112,13 +114,20 @@ pub fn state_name(state: &SessionState) -> &'static str {
         SessionState::Connected => "connected",
         SessionState::Failed(_) => "failed",
         SessionState::Disconnected(_) => "disconnected",
-        SessionState::Connecting(_) | SessionState::CredentialsRequired(_) => "connecting",
+        SessionState::Connecting(_) | SessionState::CredentialsRequired(_) | SessionState::CertificateReview => "connecting",
     }
 }
 
 impl SessionTab {
     /// SessionPane::connect for one profile.
-    pub fn open(connect: Connect, icon: (String, bool), data: &std::path::Path, cx: &mut App) -> Result<Self, String> {
+    /// `trust`: VNC's imported authorities and the certificate pinned for this endpoint.
+    pub fn open(
+        connect: Connect,
+        icon: (String, bool),
+        data: &std::path::Path,
+        trust: cmremote_remote_protocols::VncTrust,
+        cx: &mut App,
+    ) -> Result<Self, String> {
         // RdpTarget::endpoint: host:port, IPv6 hosts in brackets.
         let host = if connect.host.contains(':') { format!("[{}]", connect.host) } else { connect.host.clone() };
         let user = if connect.username.is_empty() { String::new() } else { format!("{}@", connect.username) };
@@ -150,6 +159,7 @@ impl SessionTab {
                     port: connect.port,
                     username: connect.username.clone(),
                     password: connect.password.clone(),
+                    trust,
                 };
                 let options = connect.view;
                 View::Desktop(cx.new(|cx| RemoteDesktopView::connect(target, options, cx)))
@@ -177,6 +187,7 @@ impl SessionTab {
             connected: false,
             clipboard_consent: connect.clipboard,
             smart_size: connect.view.smart_size,
+            endpoint: (connect.host.clone(), connect.port),
         })
     }
 

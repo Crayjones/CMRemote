@@ -1118,6 +1118,7 @@ dependencies = [
 name = "cmremote-gpui"
 version = "0.2.3"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "cmremote-assets",
  "cmremote-connections",
@@ -1135,6 +1136,7 @@ dependencies = [
  "objc",
  "raw-window-handle",
  "remotemanager-core",
+ "serde",
  "serde_json",
  "smallvec",
 ]

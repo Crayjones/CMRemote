@@ -5,7 +5,7 @@
 //! it, in the macOS order (Cancel left of the accept button), with 24 px side,
 //! 15 px top and 20 px bottom margins.
 
-use crate::options::{at, push_button_mnemonic};
+use crate::options::{at, push_button_mnemonic, push_button_sized};
 use crate::qtext::{self, Align, Weight};
 use cmremote_theme::{font, CmTheme};
 use gpui_kit::*;
@@ -15,25 +15,64 @@ use std::sync::Arc;
 pub enum Icon {
     Warning,
     Critical,
+    Question,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Yes,
     Cancel,
+    /// VncCertificateDialog's added buttons: "Always trust" (or "Replace and always
+    /// trust", AcceptRole) and "Connect once" (ActionRole).
+    TrustAlways,
+    TrustReplace,
+    TrustOnce,
 }
 
 impl Button {
-    /// QPlatformTheme::defaultStandardButtonText with its mnemonic ("&Yes").
+    /// QPlatformTheme::defaultStandardButtonText with its mnemonic ("&Yes"), or the added
+    /// button's text.
     fn text(self) -> (&'static str, Option<usize>) {
         match self {
             Button::Yes => ("Yes", Some(0)),
             Button::Cancel => ("Cancel", None),
+            Button::TrustAlways => ("Always trust", None),
+            Button::TrustReplace => ("Replace and always trust", None),
+            Button::TrustOnce => ("Connect once", None),
         }
     }
     fn rejects(self) -> bool {
         self == Button::Cancel
     }
+    /// QMessageBox::ActionRole: laid out at the button box's left.
+    fn action(self) -> bool {
+        self == Button::TrustOnce
+    }
+    /// The object name (the Qt dialogs' buttons, for the parity driver).
+    pub fn name(self) -> &'static str {
+        match self {
+            Button::Yes => "yes",
+            // QMessageBox's Cancel, or VncCertificateDialog's.
+            Button::Cancel => "vncTrustCancel",
+            Button::TrustAlways | Button::TrustReplace => "vncTrustAlways",
+            Button::TrustOnce => "vncTrustOnce",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        self.text().0
+    }
+    pub fn all() -> [Button; 5] {
+        [Button::Yes, Button::Cancel, Button::TrustAlways, Button::TrustReplace, Button::TrustOnce]
+    }
+}
+
+/// QPushButton::sizeHint's width with Fusion: QFontMetrics::size (the advance rounded up)
+/// plus the button margins, at least 80 (measured with the drivers' `text-width`:
+/// "Connect once" 83.25 → 98, "Replace and always trust" 149.09 → 164).
+fn button_width(button: Button, cx: &mut App) -> f32 {
+    let (text, _) = button.text();
+    let advance = qtext::fonts(cx).map(|f| f.width(text, Weight::Regular, font::SIZE)).unwrap_or(0.).ceil();
+    (advance + BUTTON_MARGINS).max(80.)
 }
 
 /// QDialog::finished with the pressed button (the escape button when closed).
@@ -61,13 +100,19 @@ const ICON_SPACING: f32 = 14.;
 const BUTTON_SPACING: f32 = 16.;
 const LABEL_X: f32 = MARGIN_X + ICON + ICON_SPACING;
 const LABEL_WIDTH: f32 = WIDTH - LABEL_X - MARGIN_X;
+const BUTTON_MARGINS: f32 = 14.;
 
 impl MessageBox {
     pub fn new(icon: Icon, title: &str, text: &str, buttons: &[Button], default: Button, cx: &mut Context<Self>) -> Self {
-        // QDialogButtonBox::MacLayout: rejecting buttons before accepting ones.
-        let mut ordered: Vec<Button> = buttons.iter().copied().filter(|b| b.rejects()).collect();
-        ordered.extend(buttons.iter().copied().filter(|b| !b.rejects()));
+        // QDialogButtonBox::MacLayout: action buttons, then rejecting before accepting ones.
+        let mut ordered: Vec<Button> = buttons.iter().copied().filter(|b| b.action()).collect();
+        ordered.extend(buttons.iter().copied().filter(|b| b.rejects()));
+        ordered.extend(buttons.iter().copied().filter(|b| !b.rejects() && !b.action()));
         Self { icon, title: title.into(), text: text.into(), buttons: ordered, default, focus: cx.focus_handle(), done: false }
+    }
+
+    pub fn has(&self, button: Button) -> bool {
+        self.buttons.contains(&button)
     }
 
     pub fn title(&self) -> &str {
@@ -87,13 +132,23 @@ impl MessageBox {
         self.press(button, cx);
     }
 
+    /// QMessageBoxPrivate::updateSize: a text wider than the 420 px soft limit wraps; the
+    /// label then is as wide as its longest word (a fingerprint), at least the soft limit's.
+    fn label_width(&self, cx: &mut App) -> f32 {
+        let longest = qtext::fonts(cx)
+            .map(|fonts| self.text.split(['\n', ' ']).map(|word| fonts.width(word, Weight::Regular, font::SIZE)).fold(0., f32::max))
+            .unwrap_or(0.);
+        LABEL_WIDTH.max(longest.ceil())
+    }
+
     fn lines(&self, cx: &mut App) -> usize {
-        qtext::fonts(cx).map(|fonts| qtext::wrap(fonts, &self.text, Weight::Regular, font::SIZE, LABEL_WIDTH).len()).unwrap_or(1)
+        let width = self.label_width(cx);
+        qtext::fonts(cx).map(|fonts| qtext::wrap(fonts, &self.text, Weight::Regular, font::SIZE, width).len()).unwrap_or(1)
     }
 
     pub fn size(&self, cx: &mut App) -> (f32, f32) {
         let label = (self.lines(cx) as f32 * qtext::LINE_SPACING).max(ICON);
-        (WIDTH, MARGIN_TOP + label + BUTTON_SPACING + 24. + MARGIN_BOTTOM)
+        (LABEL_X + self.label_width(cx) + MARGIN_X, MARGIN_TOP + label + BUTTON_SPACING + 24. + MARGIN_BOTTOM)
     }
 }
 
@@ -124,19 +179,31 @@ impl Render for MessageBox {
         }
         // setTextFormat(Qt::PlainText): QLabel lays it out without the rich-text
         // label's half-pixel offset (as VncCredentialsDialog's error label).
+        let label_w = self.label_width(cx);
         body = body.child(
-            at(LABEL_X, MARGIN_TOP, LABEL_WIDTH, label_h)
+            at(LABEL_X, MARGIN_TOP, label_w, label_h)
                 .child(qtext::paragraph(self.text.clone(), p.window_text, Weight::Regular, Align::Left).size_full()),
         );
-        let mut x = w - MARGIN_X - 80. * self.buttons.len() as f32 - 6. * (self.buttons.len() as f32 - 1.);
-        for button in self.buttons.clone() {
+        // The button box spans the label's column: action buttons at its left, the others
+        // right-aligned 6 px apart.
+        let widths: Vec<(Button, f32)> = self.buttons.iter().map(|&b| (b, button_width(b, cx))).collect();
+        let right: f32 = widths.iter().filter(|(b, _)| !b.action()).map(|(_, w)| w + 6.).sum::<f32>() - 6.;
+        let mut left_x = LABEL_X;
+        let mut right_x = w - MARGIN_X - right;
+        for (button, width) in widths {
             let (text, mnemonic) = button.text();
-            let id = if button == Button::Yes { "yes" } else { "cancel" };
-            body = body.child(
-                push_button_mnemonic(id, x, buttons_y, text, mnemonic, button == self.default, true, &p)
-                    .on_click(cx.listener(move |this, _, _, cx| this.press(button, cx))),
-            );
-            x += 86.;
+            let x = if button.action() { left_x } else { right_x };
+            let element = if mnemonic.is_some() {
+                push_button_mnemonic(button.name(), x, buttons_y, text, mnemonic, button == self.default, true, &p)
+            } else {
+                push_button_sized(button.name(), x, buttons_y, width, text, button == self.default, true, &p)
+            };
+            body = body.child(element.on_click(cx.listener(move |this, _, _, cx| this.press(button, cx))));
+            if button.action() {
+                left_x += width + 6.;
+            } else {
+                right_x += width + 6.;
+            }
         }
         body
     }
@@ -157,8 +224,7 @@ pub fn alert_image(icon: Icon, logical: f32, scale: f32, mode: crate::icons::Mod
     if let Some(found) = cx.try_global::<AlertIcons>().and_then(|icons| icons.0.get(&key)) {
         return found.clone();
     }
-    let source = [16, 32, 64, 128, 256, 512].into_iter().find(|&s| s >= device).unwrap_or(512);
-    let image = platform_icon(icon, source).map(|rgba| if source == device { rgba } else { downscale(&rgba, device) }).map(|mut rgba| {
+    let image = source_pixels(icon, device).map(|mut rgba| {
         match mode {
             crate::icons::Mode::Normal => {}
             crate::icons::Mode::Disabled(window) => crate::icons::disabled_image(&mut rgba, window),
@@ -176,9 +242,22 @@ pub fn alert_image(icon: Icon, logical: f32, scale: f32, mode: crate::icons::Mod
 
 /// The image `alert_image` paints, straight-alpha RGBA (the parity driver's `icon-pixmap`).
 pub fn alert_pixels(icon: Icon, logical: f32, scale: f32) -> Option<image::RgbaImage> {
-    let device = (logical * scale).round() as u32;
-    let source = [16, 32, 64, 128, 256, 512].into_iter().find(|&s| s >= device).unwrap_or(512);
-    platform_icon(icon, source).map(|rgba| if source == device { rgba } else { downscale(&rgba, device) })
+    source_pixels(icon, (logical * scale).round() as u32)
+}
+
+/// QIcon::pixmap at `device` pixels: the smallest source size covering it, smooth-scaled down.
+/// Warning and Critical come from the Cocoa theme (16 … 512 px). Qt 6.12's Cocoa theme has
+/// no question pixmap, so QCommonStyle's own question icon (32, 64, 128 px) is used.
+fn source_pixels(icon: Icon, device: u32) -> Option<image::RgbaImage> {
+    let sizes: &[u32] = if icon == Icon::Question { &[32, 64, 128] } else { &[16, 32, 64, 128, 256, 512] };
+    let source = sizes.iter().copied().find(|&s| s >= device).unwrap_or(*sizes.last()?);
+    let rgba = if icon == Icon::Question {
+        let bytes = cmremote_assets::bytes(&format!("qt-style/messagebox-question-{source}.png"))?;
+        image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?.to_rgba8()
+    } else {
+        platform_icon(icon, source)?
+    };
+    Some(if source == device { rgba } else { downscale(&rgba, device) })
 }
 
 // objc 0.2's msg_send! checks a `cargo-clippy` feature this crate doesn't declare.
@@ -213,6 +292,7 @@ fn platform_icon(icon: Icon, device: u32) -> Option<image::RgbaImage> {
     let type_code = match icon {
         Icon::Warning => c"'caut'",
         Icon::Critical => c"'stop'",
+        Icon::Question => return None,
     };
     unsafe {
         let pool: *mut Object = msg_send![class!(NSAutoreleasePool), new];
