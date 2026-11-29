@@ -566,6 +566,13 @@ impl Vault {
         true
     }
 
+    /// `lock`: forgets the authentication; the projection (and a fully encrypted file's
+    /// decrypted connections) stays visible, as opened metadata does in Qt.
+    pub fn lock(&mut self) {
+        self.authenticated = false;
+        self.bindings = None;
+    }
+
     /// The XML whose connections the tree shows (`None` while a fully encrypted file is locked).
     pub fn xml(&self) -> Option<&str> {
         self.ready.then_some(self.xml.as_str())

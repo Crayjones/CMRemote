@@ -281,6 +281,94 @@
    }
   ]
  },
+ "dialog-file-unlock-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Unlock connection file: a file with its own master password asks for it when opened (reopened with Unlock passwords…, as the harness closes dialogs first) (FilePasswordDialog; the hint set after sizing is clipped as in Qt)",
+  "grab": "QDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-file-unlock-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionUnlockPasswords",
+   "sleep 0.5"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T22:10:36",
+  "windows": [
+   {
+    "h": 168.0,
+    "layer": 0,
+    "w": 342.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-file-unlock-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Unlock connection file: a file with its own master password asks for it when opened (reopened with Unlock passwords…, as the harness closes dialogs first) (FilePasswordDialog; the hint set after sizing is clipped as in Qt)",
+  "grab": "QDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-file-unlock-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionUnlockPasswords",
+   "sleep 0.5"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T22:10:32",
+  "windows": [
+   {
+    "h": 168.0,
+    "layer": 0,
+    "w": 342.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-file-unlock-retry-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Unlock connection file after a wrong password: attempt 2 of 3 with the error (FilePasswordDialog; the hint set after sizing is clipped as in Qt)",
+  "grab": "QDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-file-unlock-retry-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionUnlockPasswords",
+   "sleep 0.5",
+   "dialog-password {root}/tools/parity/fixtures/wrong-master"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T22:10:40",
+  "windows": [
+   {
+    "h": 168.0,
+    "layer": 0,
+    "w": 342.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
  "dialog-options-dark": {
   "active": false,
   "app": "qt",

@@ -85,6 +85,33 @@ impl Document {
         })
     }
 
+    /// DocumentStore::unlock: the master as typed (UTF-8 for single-byte characters). A fully
+    /// encrypted file shows its connections once unlocked.
+    pub fn unlock(&mut self, master: &str) -> Result<(), String> {
+        const INVALID: &str = "Invalid file master or canceled unlock.";
+        let master = cmremote_connections::crypto::encode_master(master.as_bytes()).ok_or(INVALID)?;
+        let had_projection = self.vault.xml().is_some();
+        if !self.vault.unlock(&master) {
+            return Err(INVALID.into());
+        }
+        if !had_projection {
+            let projection = cmremote_connections::projection(self.vault.xml().ok_or(INVALID)?)?;
+            self.core.load_document(&projection)?;
+            self.profiles = snapshot(&self.core)?;
+        }
+        self.master = Some(master);
+        self.unlocked = true;
+        self.password_protected = self.vault.password_protected();
+        Ok(())
+    }
+
+    /// DocumentService::lock: saved passwords become unavailable until unlocked again.
+    pub fn lock(&mut self) {
+        self.vault.lock();
+        self.master = None;
+        self.unlocked = false;
+    }
+
     /// DocumentContext::setClipboardDefault: effective values follow Settings' Clipboard.
     pub fn set_clipboard_default(&mut self, value: bool) -> Result<(), String> {
         self.core.set_clipboard_default(value);

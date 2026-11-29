@@ -31,6 +31,9 @@ pub enum Request {
     /// VncCredentialsRequest: VeNCrypt Plain types also ask for a username; with a saved
     /// password, an empty field uses it.
     Vnc { username: bool, initial_username: String, saved_password: bool },
+    /// FilePasswordDialogs::passphrase in Unlock mode, with MainWindow::processFileUnlocks'
+    /// title, hint (the path and the attempt) and the last attempt's error.
+    FilePassword { title: String, hint: String, error: String },
 }
 
 /// The accepted answer. Secrets are plain strings for the session's lifetime.
@@ -40,6 +43,8 @@ pub enum Answer {
     Ssh { username: String, private_key: bool, key_path: String, secret: String },
     /// `password` None: use the saved password.
     Vnc { username: String, password: Option<String> },
+    /// The master as typed (UTF-8; it encodes to single-byte characters).
+    FilePassword { master: String },
 }
 
 pub enum Event {
@@ -99,8 +104,13 @@ impl CredentialsDialog {
                     if *saved_password { edit.placeholder("Saved password") } else { edit }
                 }),
             ),
+            Request::FilePassword { .. } => (edit("", "", cx), None, None, cx.new(|cx| LineEdit::new(cx).password())),
         };
-        let mut this = Self { request, username, domain, key_path, secret, clipboard: false, error: String::new(), pending_focus: None, _events: Vec::new() };
+        let error = match &request {
+            Request::FilePassword { error, .. } => error.clone(),
+            _ => String::new(),
+        };
+        let mut this = Self { request, username, domain, key_path, secret, clipboard: false, error, pending_focus: None, _events: Vec::new() };
         let edits: Vec<Entity<LineEdit>> = this.tab_order();
         for edit in edits {
             let subscription = cx.subscribe(&edit, |this, edit, event, cx| match event {
@@ -119,7 +129,7 @@ impl CredentialsDialog {
 
     /// QWidget::setTabOrder for the line edits: Username, then the password, then the rest.
     fn tab_order(&self) -> Vec<Entity<LineEdit>> {
-        if let Request::Vnc { username: false, .. } = self.request {
+        if let Request::Vnc { username: false, .. } | Request::FilePassword { .. } = self.request {
             return vec![self.secret.clone()];
         }
         let mut order = vec![self.username.clone(), self.secret.clone()];
@@ -130,7 +140,7 @@ impl CredentialsDialog {
 
     /// The first focus: Username when it is editable and empty, else the password.
     pub fn initial_focus(&self, cx: &App) -> FocusHandle {
-        if let Request::Vnc { username: false, .. } = self.request {
+        if let Request::Vnc { username: false, .. } | Request::FilePassword { .. } = self.request {
             return self.secret.read(cx).focus_handle().clone();
         }
         let username = self.username.read(cx);
@@ -178,6 +188,13 @@ impl CredentialsDialog {
                 let username = if *asks_username { username } else { String::new() };
                 Answer::Vnc { username, password: (!secret.is_empty()).then_some(secret) }
             }
+            // FilePasswordDialogs::passphrase's Unlock check (ConnectionCrypto::encodeMaster).
+            Request::FilePassword { .. } => {
+                if cmremote_connections::crypto::encode_master(secret.as_bytes()).is_none() {
+                    return self.fail("Enter 1–4096 single-byte characters (U+0000–U+00FF), exactly as used by this file.", cx);
+                }
+                Answer::FilePassword { master: secret }
+            }
         };
         self.secret.update(cx, |edit, cx| edit.clear(cx));
         cx.emit(Event::Accepted(answer));
@@ -208,6 +225,8 @@ impl CredentialsDialog {
     pub fn size(&self, cx: &mut App) -> (f32, f32) {
         match &self.request {
             Request::Rdp { clipboard_option: true, .. } => (306., 223.),
+            // Measured: sized for the generic hint before MainWindow sets the longer one.
+            Request::FilePassword { .. } => (342., 168.),
             Request::Rdp { endpoint, .. } => {
                 let layout = rdp_session_layout(endpoint, cx);
                 (layout.width, layout.height)
@@ -247,19 +266,20 @@ impl CredentialsDialog {
     /// The QDialog class name the parity driver's `grab` uses for this prompt.
     pub fn class(&self) -> &'static str {
         match &self.request {
-            Request::Rdp { .. } => "QDialog",
+            Request::Rdp { .. } | Request::FilePassword { .. } => "QDialog",
             Request::Ssh { .. } => "SshCredentialsDialog",
             Request::Vnc { .. } => "VncCredentialsDialog",
         }
     }
 
     /// The Qt dialog's windowTitle.
-    pub fn title(&self) -> &'static str {
+    pub fn title(&self) -> String {
         match &self.request {
-            Request::Rdp { .. } => "RDP session credentials",
-            Request::Ssh { .. } => "SSH credentials",
-            Request::Vnc { username: true, .. } => "Username and password",
-            Request::Vnc { username: false, .. } => "Password",
+            Request::Rdp { .. } => "RDP session credentials".into(),
+            Request::Ssh { .. } => "SSH credentials".into(),
+            Request::Vnc { username: true, .. } => "Username and password".into(),
+            Request::Vnc { username: false, .. } => "Password".into(),
+            Request::FilePassword { title, .. } => title.clone(),
         }
     }
 
@@ -324,6 +344,20 @@ impl CredentialsDialog {
             .child(at(11., 131., 284., 24.).child(self.secret.clone()))
             .child(self.check(11., 161., 284., "Allow text clipboard sharing for this session", p, dark, cx))
             .child(self.buttons(129., 215., 188., p, cx))
+    }
+
+    /// FilePasswordDialog (Unlock): the hint and error labels word-wrap in their measured
+    /// rectangles; the hint MainWindow sets after the dialog was sized does not fit its 64 px
+    /// and is clipped as Qt's is.
+    fn file_password(&self, hint: &str, p: &Palette, cx: &mut Context<Self>) -> Div {
+        use crate::qtext::{label_paragraph_clipped, Weight};
+        div()
+            .size_full()
+            .child(at(11., 11., 320., 64.).child(label_paragraph_clipped(hint.to_string(), p.window_text, Weight::Regular).size_full()))
+            .child(label(11., 81., 83., 24., "File password", p, false))
+            .child(at(100., 81., 231., 24.).child(self.secret.clone()))
+            .child(at(11., 111., 320., 16.).child(label_paragraph_clipped(self.error.clone(), p.window_text, Weight::Regular).size_full()))
+            .child(self.buttons(165., 251., 133., p, cx))
     }
 
     /// Without the clipboard check box the dialog takes its minimum width, the line edits'
@@ -391,6 +425,7 @@ impl Render for CredentialsDialog {
         let body = match self.request.clone() {
             Request::Rdp { endpoint, clipboard_option: true, .. } => self.rdp(&endpoint, &p, dark, cx),
             Request::Rdp { endpoint, .. } => self.rdp_session(&endpoint, &p, cx),
+            Request::FilePassword { hint, .. } => self.file_password(&hint, &p, cx),
             Request::Ssh { endpoint, private_key, .. } => self.ssh(&endpoint, private_key, &p, scale, cx),
             Request::Vnc { username, .. } => self.vnc(username, &p, cx),
         };

@@ -417,12 +417,65 @@ fn paragraph_at(content: impl Into<SharedString>, color: impl Into<Hsla>, weight
     )
 }
 
+/// A word-wrapped QLabel whose text may not fit its height (Qt::AlignVCenter, the QLabel
+/// default). qt_format_text lays lines out until their height reaches the rectangle's,
+/// centers that block (snapped to device pixels) and clips to the label.
+pub fn label_paragraph_clipped(content: impl Into<SharedString>, color: impl Into<Hsla>, weight: Weight) -> Canvas<()> {
+    let content: SharedString = content.into();
+    let color: Hsla = color.into();
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            let size = cmremote_theme::font::SIZE;
+            let width = f32::from(bounds.size.width);
+            let height = f32::from(bounds.size.height);
+            let scale = window.scale_factor();
+            let Some(fonts) = fonts(cx) else { return };
+            let lines = wrap(fonts, &content, weight, size, width);
+            let (count, laid) = laid_out_lines(lines.len(), height);
+            let dy = (((height - laid) / 2.) * scale).round() / scale;
+            let shaped: Vec<_> = lines.iter().take(count).map(|l| fonts.shape(l, weight, size)).collect();
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                for (index, line) in shaped.iter().enumerate() {
+                    let y = f32::from(bounds.origin.y) + index as f32 * LINE_SPACING + ASCENT + dy;
+                    paint_line(window, line, point(bounds.origin.x, px(y)), weight, size, color);
+                }
+            });
+        },
+    )
+}
+
+/// qt_format_text's layout loop: lines at whole pixels, each QFontMetricsF::height (15.30)
+/// tall, stopping once their height reaches `limit`. Returns the lines laid out and their height.
+fn laid_out_lines(total: usize, limit: f32) -> (usize, f32) {
+    let mut height = 0f32;
+    for index in 0..total {
+        height = height.ceil() + LINE_HEIGHT;
+        if height >= limit {
+            return (index + 1, height);
+        }
+    }
+    (total, height)
+}
+
+/// QFontMetricsF::height for the UI font.
+const LINE_HEIGHT: f32 = 15.30;
+
 /// Distance between wrapped lines: QTextLayout's line height (ascent + descent,
 /// 15.30 px) rounded up to whole pixels by the document layout (measured 16).
 pub const LINE_SPACING: f32 = 16.;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clipped_label_lays_out_until_full() {
+        // The file password hint: seven lines in a 64 px label stop after five (79.3 px).
+        let (count, height) = super::laid_out_lines(7, 64.);
+        assert_eq!(count, 5);
+        assert!((height - 79.3).abs() < 0.01);
+        assert_eq!(super::laid_out_lines(2, 64.).0, 2);
+    }
+
     use super::{Fonts, Weight};
 
     /// QFontMetricsF::horizontalAdvance from a Qt 6.12 probe on this macOS.

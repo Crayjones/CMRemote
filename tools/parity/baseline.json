@@ -49,6 +49,21 @@
   "near": 0.999539,
   "ssim": 0.999919
  },
+ "dialog-file-unlock-dark": {
+  "exact": 0.976987,
+  "near": 0.9994,
+  "ssim": 0.998296
+ },
+ "dialog-file-unlock-light": {
+  "exact": 0.984893,
+  "near": 0.99953,
+  "ssim": 0.998308
+ },
+ "dialog-file-unlock-retry-light": {
+  "exact": 0.982421,
+  "near": 0.99953,
+  "ssim": 0.998308
+ },
  "dialog-options-dark": {
   "exact": 0.99833,
   "near": 0.999946,

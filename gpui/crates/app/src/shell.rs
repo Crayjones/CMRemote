@@ -73,6 +73,10 @@ pub struct Shell {
     /// FreeRDP's in-session credentials request (RdpWorker::credentialsRequired) being asked:
     /// the session's profile and the prompt's subscription.
     rdp_prompt: Option<(String, Subscription)>,
+    /// The file password prompt (promptFileUnlock), and whether to ask once the window shows
+    /// (MainWindow's open reply: a locked file prompts right away).
+    file_unlock: Option<FileUnlock>,
+    unlock_on_show: bool,
     /// MainWindow::vncTrust_: vnc-certificates.json next to the preferences.
     vnc_trust: crate::vnc_trust::VncTrustStore,
     credential_events: Option<Subscription>,
@@ -114,6 +118,17 @@ struct FullscreenEntry {
 }
 
 /// A connection waiting for its credentials (MainWindow::CredentialAttempt).
+/// What runs once the connection file is unlocked (MainWindow::FileUnlock::continuations).
+type Continuation = Box<dyn FnOnce(&mut Shell, &mut Context<Shell>)>;
+
+/// MainWindow::FileUnlock: the file password prompt's attempts and what waits on it.
+struct FileUnlock {
+    submissions: u32,
+    error: String,
+    continuations: Vec<Continuation>,
+    events: Option<Subscription>,
+}
+
 struct Attempt {
     connect: crate::sessions::Connect,
     request: crate::credentials::Request,
@@ -232,7 +247,8 @@ impl Shell {
         cmremote_remote_view::capture::set_native(!parity);
         let document = match Document::open(&path, preferences.clipboard) {
             Ok(doc) => {
-                notices.push(crate::notifications::Notice::information(format!("Opened {}", doc.path.display())));
+                let locked = if doc.unlocked { "" } else { " (locked; enter the file password to use saved passwords)" };
+                notices.push(crate::notifications::Notice::information(format!("Opened {}{locked}", doc.path.display())));
                 Some(doc)
             }
             // MainWindow::fail: the error goes to the notifications (the warning
@@ -242,6 +258,8 @@ impl Shell {
                 None
             }
         };
+        // The open reply's prompt: a file with its own password asks for it right away.
+        let unlock_on_show = document.as_ref().is_some_and(|doc| !doc.unlocked && doc.password_protected != Some(false));
         Self {
             document,
             root_expanded: true,
@@ -271,6 +289,8 @@ impl Shell {
             review_events: None,
             certificate_review: None,
             rdp_prompt: None,
+            file_unlock: None,
+            unlock_on_show,
             vnc_trust: crate::vnc_trust::VncTrustStore::new(Some(data.join("vnc-certificates.json"))),
             vnc_prompts: Vec::new(),
             credential_events: None,
@@ -761,6 +781,24 @@ impl Shell {
             self.prompt(attempt.connect, attempt.request, cx);
             return Ok(());
         }
+        // promptFileUnlock: a locked file asks for its password first; Cancel ends the attempt.
+        if !prompt_only && self.document.as_ref().is_some_and(|doc| !doc.unlocked) {
+            self.prompt_file_unlock(
+                Some(Box::new(move |this: &mut Shell, cx: &mut Context<Shell>| {
+                    if let Err(error) = this.continue_attempt(attempt, prompt_only, cx) {
+                        this.notices.push(crate::notifications::Notice::error(error));
+                    }
+                })),
+                cx,
+            );
+            return Ok(());
+        }
+        self.continue_attempt(attempt, prompt_only, cx)
+    }
+
+    /// beginFileCredentials once the file is unlocked: review a native file's passwords, then
+    /// look the saved password up.
+    fn continue_attempt(&mut self, attempt: Attempt, prompt_only: bool, cx: &mut Context<Self>) -> Result<(), String> {
         // A native file's saved passwords are used only after the user reviews them.
         let reviewable = match &self.document {
             Some(doc) if !prompt_only && doc.unlocked && doc.vault.review_required() => doc.vault.reviewable(),
@@ -888,7 +926,7 @@ impl Shell {
                     // credentials->clipboard || target.options.clipboard.
                     connect.clipboard |= *clipboard;
                 }
-                Answer::Vnc { .. } => return,
+                Answer::Vnc { .. } | Answer::FilePassword { .. } => return,
                 Answer::Ssh { username, key_path, secret, private_key } => {
                     if username.is_empty() {
                         this.notices.push(crate::notifications::Notice::error("SSH requires a username.".into()));
@@ -909,7 +947,7 @@ impl Shell {
     /// MainWindow::continueFolderConnect: one credential attempt at a time; each finish or
     /// cancel resumes here. Members with an open session are skipped.
     fn continue_folder_connect(&mut self, cx: &mut Context<Self>) {
-        while self.pending.is_none() && self.review_events.is_none() {
+        while self.pending.is_none() && self.review_events.is_none() && self.file_unlock.is_none() {
             let Some(id) = self.folder_connect.pop_front() else { return };
             if self.sessions.iter().any(|s| s.profile == id) {
                 continue;
@@ -935,6 +973,110 @@ impl Shell {
         cx.defer(move |cx| {
             let _ = this.update(cx, |this, cx| this.continue_folder_connect(cx));
         });
+    }
+
+    /// MainWindow::promptFileUnlock: asks for the file password (three attempts); `next` runs
+    /// once the file is unlocked. An open prompt collects further continuations.
+    pub fn prompt_file_unlock(&mut self, next: Option<Continuation>, cx: &mut Context<Self>) {
+        let Some(doc) = &self.document else { return };
+        if doc.unlocked {
+            if let Some(next) = next {
+                next(self, cx);
+            }
+            return;
+        }
+        match &mut self.file_unlock {
+            Some(request) => request.continuations.extend(next),
+            None => {
+                self.file_unlock = Some(FileUnlock { submissions: 0, error: String::new(), continuations: next.into_iter().collect(), events: None });
+                self.show_file_unlock(cx);
+            }
+        }
+    }
+
+    /// processFileUnlocks: the prompt for the next attempt.
+    fn show_file_unlock(&mut self, cx: &mut Context<Self>) {
+        let (Some(doc), Some(request)) = (&self.document, &self.file_unlock) else { return };
+        let path = doc.path.display().to_string();
+        let prompt = crate::credentials::Request::FilePassword {
+            title: format!("Unlock connection file — {}", doc.file_name()),
+            hint: format!(
+                "{path}\n\nEnter this file's exact master password (single-byte/Latin-1 characters). Cancel leaves this file locked and unchanged. \
+                 Opened metadata and sessions remain visible.\nAttempt {} of 3.",
+                request.submissions + 1
+            ),
+            error: request.error.clone(),
+        };
+        let Some(dialog) = crate::credentials::open(self.window_bounds, prompt, self.parity, cx) else {
+            self.finish_file_unlock(false, cx);
+            return;
+        };
+        self.modal = true;
+        let events = cx.subscribe(&dialog, move |this, _, event, cx| {
+            use crate::credentials::{Answer, Event};
+            crate::credentials::close(cx);
+            this.modal = false;
+            let Event::Accepted(Answer::FilePassword { master }) = event else {
+                this.finish_file_unlock(false, cx);
+                return;
+            };
+            let result = this.document.as_mut().map(|doc| doc.unlock(master)).unwrap_or_else(|| Err("No connection file is open.".into()));
+            let Some(request) = this.file_unlock.as_mut() else { return };
+            request.submissions += 1;
+            match result {
+                Ok(()) => {
+                    let path = this.document.as_ref().map(|doc| doc.path.display().to_string()).unwrap_or_default();
+                    this.notices.push(crate::notifications::Notice::information(format!(
+                        "Unlocked {path}; it stays unlocked until you lock or close it."
+                    )));
+                    this.finish_file_unlock(true, cx);
+                }
+                Err(error) if request.submissions >= 3 => {
+                    // MainWindow::fail (its warning QMessageBox is not ported yet).
+                    this.notices.push(crate::notifications::Notice::error(error));
+                    this.finish_file_unlock(false, cx);
+                }
+                Err(error) => {
+                    request.error = error;
+                    this.show_file_unlock(cx);
+                }
+            }
+            cx.notify();
+        });
+        if let Some(request) = self.file_unlock.as_mut() {
+            request.events = Some(events);
+        }
+    }
+
+    /// finishFileUnlock: runs the continuations once unlocked; otherwise drops them (the
+    /// waiting connection attempt ends) and a folder connect goes on.
+    fn finish_file_unlock(&mut self, unlocked: bool, cx: &mut Context<Self>) {
+        let Some(request) = self.file_unlock.take() else { return };
+        if unlocked {
+            for next in request.continuations {
+                next(self, cx);
+            }
+        }
+        self.resume_folder_connect(cx);
+        cx.notify();
+    }
+
+    /// The file password prompt closed without an answer.
+    pub fn cancel_file_unlock(&mut self, cx: &mut Context<Self>) {
+        if self.file_unlock.is_some() {
+            crate::credentials::close(cx);
+            self.modal = false;
+            self.finish_file_unlock(false, cx);
+        }
+    }
+
+    /// DocumentService::lock (Lock passwords).
+    fn lock_file(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.document.as_mut() else { return };
+        doc.lock();
+        let path = doc.path.display().to_string();
+        self.notices.push(crate::notifications::Notice::information(format!("Locked {path}; saved passwords need the file password again.")));
+        cx.notify();
     }
 
     pub fn close_credentials(&mut self, cx: &mut Context<Self>) {
@@ -1426,6 +1568,18 @@ impl Shell {
 
     /// The tree menu's commands. Others are not ported yet; picking them only closes the menu.
     pub fn trigger(&mut self, name: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        // The connection file's commands (MainWindowTree: the file item's menu).
+        match name {
+            "actionUnlockPasswords" => {
+                self.prompt_file_unlock(None, cx);
+                return Ok(());
+            }
+            "actionLockPasswords" => {
+                self.lock_file(cx);
+                return Ok(());
+            }
+            _ => {}
+        }
         let Selection::Profile(id) = self.selection.clone() else { return Ok(()) };
         match name {
             // connectCommitted: a folder connects every connection beneath it.
@@ -1596,6 +1750,9 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window_bounds = window.bounds();
         self.window_handle = Some(window.window_handle());
+        if std::mem::take(&mut self.unlock_on_show) {
+            cx.defer_in(window, |this, _, cx| this.prompt_file_unlock(None, cx));
+        }
         if self.sessions.iter().any(|tab| matches!(tab.view, crate::sessions::View::Desktop(_))) {
             // Focus and activation changes re-render the window; apply them after this frame.
             cx.defer_in(window, |this, window, cx| this.refresh_clipboard_focus(Some(window), cx));

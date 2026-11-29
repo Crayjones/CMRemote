@@ -397,6 +397,46 @@
    "grab": "QDialog"
   },
   {
+   "name": "dialog-file-unlock-light",
+   "description": "Unlock connection file: a file with its own master password asks for it when opened (reopened with Unlock passwords…, as the harness closes dialogs first) (FilePasswordDialog; the hint set after sizing is clipped as in Qt)",
+   "theme": "light",
+   "fixture": "protected",
+   "steps": [
+    "action actionUnlockPasswords",
+    "sleep 0.5"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
+   "name": "dialog-file-unlock-dark",
+   "description": "Unlock connection file: a file with its own master password asks for it when opened (reopened with Unlock passwords…, as the harness closes dialogs first) (FilePasswordDialog; the hint set after sizing is clipped as in Qt)",
+   "theme": "dark",
+   "fixture": "protected",
+   "steps": [
+    "action actionUnlockPasswords",
+    "sleep 0.5"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
+   "name": "dialog-file-unlock-retry-light",
+   "description": "Unlock connection file after a wrong password: attempt 2 of 3 with the error (FilePasswordDialog; the hint set after sizing is clipped as in Qt)",
+   "theme": "light",
+   "fixture": "protected",
+   "steps": [
+    "action actionUnlockPasswords",
+    "sleep 0.5",
+    "dialog-password {root}/tools/parity/fixtures/wrong-master"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
    "name": "dialog-credentials-rdp-gateway-dark",
    "description": "RDP session credentials for an RD Gateway, asked during the connection (RdpWorker::credentialsRequired): no clipboard option, so the dialog takes its minimum width",
    "theme": "dark",

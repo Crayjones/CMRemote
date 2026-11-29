@@ -120,6 +120,20 @@ int savePasswords(const QStringList& args) {
     if (!bytes || !out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(*bytes) != bytes->size()) { std::cerr << "cannot write\n"; return 1; }
     return 0;
 }
+// --change-master: ConnectionXml::changeMaster from the default master to SECRETFILE's.
+int changeMaster(const QStringList& args) {
+    if (args.size() != 3) { std::cerr << "--change-master IN OUT SECRETFILE\n"; return 2; }
+    QFile in(args[0]), secretFile(args[2]);
+    if (!in.open(QIODevice::ReadOnly) || !secretFile.open(QIODevice::ReadOnly)) { std::cerr << "cannot read input\n"; return 2; }
+    const Secret previous(QByteArray("mR3m"));
+    auto xml = ConnectionXml::read(in.readAll(), &previous); if (!xml) { std::cerr << "cannot unlock input\n"; return 1; }
+    auto value = secretFile.readAll(); while (value.endsWith('\n') || value.endsWith('\r')) value.chop(1);
+    const Secret replacement(value); value.fill('\0');
+    if (!xml->changeMaster(previous, replacement)) { std::cerr << "changeMaster failed\n"; return 1; }
+    const auto bytes = xml->serialize(replacement); QFile out(args[1]);
+    if (!bytes || !out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(*bytes) != bytes->size()) { std::cerr << "cannot write\n"; return 1; }
+    return 0;
+}
 // MainWindow::fullscreenPane opens a FullscreenWindow and calls showFullScreen (a new
 // Space on macOS). The driver keeps that window off screen: it still lays out, paints
 // and grabs, so fullscreen scenarios never take over the display. The window names
@@ -145,6 +159,11 @@ int main(int argc, char** argv) {
         QCoreApplication core(argc, argv); QStringList args;
         for (int i = 2; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
         return savePasswords(args);
+    }
+    if (argc > 1 && QByteArray(argv[1]) == "--change-master") {
+        QCoreApplication core(argc, argv); QStringList args;
+        for (int i = 2; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
+        return changeMaster(args);
     }
     QApplication app(argc, argv);
     applyAppearance(app);
@@ -311,9 +330,11 @@ int main(int argc, char** argv) {
         if (command == "dialog-password" && words.size() == 2) {
             for (auto* top : QApplication::topLevelWidgets()) {
                 auto* dialog = qobject_cast<QDialog*>(top); if (!dialog || !dialog->isVisible()) continue;
-                // passwordEdit (RDP, VNC) or authenticationEdit (SSH password or key passphrase).
+                // passwordEdit (RDP, VNC), authenticationEdit (SSH password or key passphrase) or
+                // masterEdit (a connection file's password).
                 auto* edit = dialog->findChild<QLineEdit*>("passwordEdit");
                 if (!edit) edit = dialog->findChild<QLineEdit*>("authenticationEdit");
+                if (!edit) edit = dialog->findChild<QLineEdit*>("masterEdit");
                 if (!edit) continue;
                 QFile file(words[1]); if (!file.open(QIODevice::ReadOnly)) return "error secret";
                 edit->setText(QString::fromUtf8(file.readAll()).trimmed());

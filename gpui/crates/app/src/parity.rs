@@ -160,7 +160,7 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                     shell.fullscreen_pane(id, cx);
                 }
                 // The tree's Connect (with options) › Fullscreen, on the selection.
-                "actionConnectFullscreen" => {
+                "actionConnectFullscreen" | "actionUnlockPasswords" | "actionLockPasswords" => {
                     if let Err(error) = shell.trigger(rest, cx) {
                         return format!("error {error}");
                     }
@@ -692,6 +692,8 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 shell.close_options(cx);
                 shell.cancel_folder_connect();
                 shell.close_credentials(cx);
+                // QWidget::close rejects the file password prompt: the unlock request ends.
+                shell.cancel_file_unlock(cx);
             }
             shell.menu = None;
             cx.notify();

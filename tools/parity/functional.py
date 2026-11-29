@@ -846,6 +846,46 @@ def relaunch(t, xml):
     t.c = launch()
 
 
+def file_unlock(t):
+    # A connection file with its own master (the fixture secret, set by the Qt app's
+    # ConnectionXml::changeMaster): opening it asks for the password; Cancel leaves it locked.
+    # Connecting a saved-password connection asks again; a wrong password counts an attempt,
+    # the right one unlocks and the saved password signs in. Lock passwords locks it again.
+    bound = (DATA / 'confCons.xml').read_text()
+    protected = OUT / 'protected.xml'
+    driver = ROOT / 'build/macos/app/qt_parity_driver.app/Contents/MacOS/qt_parity_driver'
+    subprocess.run([str(driver), '--change-master', str(DATA / 'confCons.xml'), str(protected), str(SECRET)], check=True)
+    unlock = lambda r: any(w.startswith('QDialog|Unlock connection file — confCons.xml|') for w in r.split(';'))
+    relaunch(t, protected.read_text())
+    try:
+        t.until('the unlock prompt when opened', unlock, 'windows', timeout=5)
+        assert any('(locked; enter the file password to use saved passwords)' in n for n in t.ask('notices').split('\x1f'))
+        t.c.send('dialog-cancel')
+        t.until('the prompt closed', lambda r: not unlock(r), 'windows', timeout=5)
+        t.c.send('connect ssh-saved')
+        t.until('the unlock prompt on connect', unlock, 'windows', timeout=5)
+        assert t.ask('sessions').startswith('0'), 'a session opened while locked'
+        t.c.send(f'dialog-password {WRONG}')
+        time.sleep(0.5)
+        assert unlock(t.ask('windows')), 'a wrong password must ask again'
+        t.c.send(f'dialog-password {SECRET}')
+        t.until('shell prompt with the saved password', lambda r: 'owned-ssh>' in r, 'session-text')
+        notices = t.ask('notices').split('\x1f')
+        assert any(n.startswith('Information|Unlocked ') and n.endswith('; it stays unlocked until you lock or close it.') for n in notices), notices[-3:]
+        t.c.send('disconnect')
+        t.until('closed', lambda r: r.startswith('0'), 'sessions', timeout=10)
+        t.c.send('action actionLockPasswords')
+        assert any(n.endswith('; saved passwords need the file password again.') for n in t.ask('notices').split('\x1f'))
+        t.c.send('connect ssh-saved')
+        t.until('the unlock prompt after locking', unlock, 'windows', timeout=5)
+        t.c.send('dialog-cancel')
+        no_prompt(t)
+        assert t.ask('sessions').startswith('0'), 'Cancel still connected'
+    finally:
+        relaunch(t, bound)
+    return 'a protected file asks when opened; connect asks again; a wrong password retries, the right one unlocks and signs in; Lock asks again'
+
+
 def review_passwords(t):
     # A native file (mRemoteNG's, no CMRemote bindings): its saved passwords are used only
     # after "Review imported passwords"; Cancel ends the attempt, Yes connects with them.
@@ -876,7 +916,7 @@ def review_passwords(t):
 TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
          rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords,
          server_cursors, rdp_clipboard, vnc_clipboard, session_menu, rdp_keyboard,
-         session_fullscreen, vnc_smart_size, rdp_capture, rdp_idle, vnc_certificate, rdp_gateway]
+         session_fullscreen, vnc_smart_size, rdp_capture, rdp_idle, vnc_certificate, rdp_gateway, file_unlock]
 
 
 def main():
