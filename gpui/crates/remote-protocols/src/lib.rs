@@ -28,6 +28,8 @@ mod ffi {
         pub resizable: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
         pub cursor: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int, *const u8)>,
         pub rdp_clipboard: Option<unsafe extern "C" fn(*mut c_void, *const u8, c_int, ClipboardStamp)>,
+        pub relative_pointer: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+        pub pointer_position: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int)>,
     }
     /// `cmr_rdp_config` (remote_shim.h).
     #[repr(C)]
@@ -71,6 +73,7 @@ mod ffi {
         pub fn cmr_rdp_run(s: *mut Rdp) -> c_int;
         pub fn cmr_rdp_stop(s: *mut Rdp);
         pub fn cmr_rdp_mouse(s: *mut Rdp, flags: u16, x: u16, y: u16) -> c_int;
+        pub fn cmr_rdp_rel_mouse(s: *mut Rdp, flags: u16, dx: i16, dy: i16) -> c_int;
         pub fn cmr_rdp_key(s: *mut Rdp, down: c_int, scancode: u16, repeat: c_int) -> c_int;
         pub fn cmr_rdp_unicode(s: *mut Rdp, code_unit: u16) -> c_int;
         pub fn cmr_rdp_resize(s: *mut Rdp, width: c_int, height: c_int) -> c_int;
@@ -158,6 +161,10 @@ pub enum SessionEvent {
     Resizable(bool),
     /// The server cursor changed.
     Cursor(RemoteCursor),
+    /// RDP: whether the server takes relative mouse input (RdpWorker::relativePointerAvailable).
+    RelativePointer(bool),
+    /// RDP: the server moved the pointer, in desktop pixels (RdpWorker::remotePointerMoved).
+    PointerPosition(u32, u32),
 }
 
 /// Why [`Session::credentials`] did not deliver an answer (VncWorker::credentials's texts).
@@ -338,6 +345,16 @@ unsafe extern "C" fn resizable_callback(user: *mut c_void, resizable: c_int) {
     (shared.on_event)(SessionEvent::Resizable(resizable != 0));
 }
 
+unsafe extern "C" fn relative_pointer_callback(user: *mut c_void, available: c_int) {
+    let shared = unsafe { &*(user as *const Shared) };
+    (shared.on_event)(SessionEvent::RelativePointer(available != 0));
+}
+
+unsafe extern "C" fn pointer_position_callback(user: *mut c_void, x: c_int, y: c_int) {
+    let shared = unsafe { &*(user as *const Shared) };
+    (shared.on_event)(SessionEvent::PointerPosition(x.max(0) as u32, y.max(0) as u32));
+}
+
 unsafe extern "C" fn cursor_callback(user: *mut c_void, x: c_int, y: c_int, w: c_int, h: c_int, bgra: *const u8) {
     let shared = unsafe { &*(user as *const Shared) };
     let cursor = if w < 0 {
@@ -491,6 +508,8 @@ impl Session {
             resizable: Some(resizable_callback),
             cursor: Some(cursor_callback),
             rdp_clipboard: Some(rdp_clipboard_callback),
+            relative_pointer: Some(relative_pointer_callback),
+            pointer_position: Some(pointer_position_callback),
         };
         let text = |s: &str| CString::new(s).map_err(|_| "text contains NUL".to_string());
         let handle = match &target {
@@ -711,6 +730,13 @@ impl Session {
     pub fn rdp_mouse(&self, flags: u16, x: u16, y: u16) {
         if let Handle::Rdp(raw) = *self.handle {
             unsafe { ffi::cmr_rdp_mouse(raw, flags, x, y) };
+        }
+    }
+
+    /// RdpWorker::relativePointer: relative motion or a button, for servers that take it.
+    pub fn rdp_rel_mouse(&self, flags: u16, dx: i16, dy: i16) {
+        if let Handle::Rdp(raw) = *self.handle {
+            unsafe { ffi::cmr_rdp_rel_mouse(raw, flags, dx, dy) };
         }
     }
 

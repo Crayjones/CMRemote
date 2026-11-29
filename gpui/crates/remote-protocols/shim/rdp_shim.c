@@ -273,7 +273,7 @@ static void failure_text(UINT32 error, const cmr_rdp_config* o, int certificate_
 /* ---- session -------------------------------------------------------------------- */
 
 typedef struct { int kind; int a, b, c; } rdp_command;
-enum { COMMAND_MOUSE, COMMAND_KEY, COMMAND_UNICODE, COMMAND_RESIZE };
+enum { COMMAND_MOUSE, COMMAND_KEY, COMMAND_UNICODE, COMMAND_RESIZE, COMMAND_REL_MOUSE };
 #define QUEUE_CAPACITY 1024
 
 typedef struct gfx_pipeline gfx_pipeline;
@@ -667,7 +667,12 @@ static BOOL cursor_default(rdpContext* c) {
     return TRUE;
 }
 
-static BOOL cursor_position(rdpContext* c, UINT32 x, UINT32 y) { (void)c; (void)x; (void)y; return TRUE; }
+/* RdpWorker's cursorPosition: the server re-centres the pointer (captured mouse). */
+static BOOL cursor_position(rdpContext* c, UINT32 x, UINT32 y) {
+    cmr_rdp* s = session_of(c);
+    if (!s->stopping && x <= 0x7fff && y <= 0x7fff && s->sink.pointer_position) s->sink.pointer_position(s->sink.user, (int)x, (int)y);
+    return TRUE;
+}
 
 /* ---- channels -------------------------------------------------------------------- */
 
@@ -868,7 +873,9 @@ static BOOL post_connect(freerdp* i) {
     i->context->update->BeginPaint = begin_paint;
     i->context->update->EndPaint = end_paint;
     i->context->update->DesktopResize = desktop_resize;
-    report(session_of(i->context), CMR_CONNECTED, "Embedded RDP connected");
+    cmr_rdp* s = session_of(i->context);
+    if (s->sink.relative_pointer) s->sink.relative_pointer(s->sink.user, freerdp_settings_get_bool(settings, FreeRDP_HasRelativeMouseEvent) ? 1 : 0);
+    report(s, CMR_CONNECTED, "Embedded RDP connected");
     return TRUE;
 }
 
@@ -1061,6 +1068,10 @@ int cmr_rdp_run(cmr_rdp* s) {
                 freerdp_input_send_unicode_keyboard_event(instance->context->input, KBD_FLAGS_RELEASE, (UINT16)command.a);
                 break;
             case COMMAND_RESIZE: resize_w = command.a; resize_h = command.b; break;
+            case COMMAND_REL_MOUSE:
+                if (freerdp_settings_get_bool(instance->context->settings, FreeRDP_HasRelativeMouseEvent))
+                    freerdp_input_send_rel_mouse_event(instance->context->input, (UINT16)command.a, (INT16)command.b, (INT16)command.c);
+                break;
             default: freerdp_input_send_mouse_event(instance->context->input, (UINT16)command.a, (UINT16)command.b, (UINT16)command.c); break;
             }
         }
@@ -1131,6 +1142,10 @@ void cmr_rdp_stop(cmr_rdp* s) {
 
 int cmr_rdp_mouse(cmr_rdp* s, uint16_t flags, uint16_t x, uint16_t y) {
     return push(s, (rdp_command){COMMAND_MOUSE, flags, x, y});
+}
+
+int cmr_rdp_rel_mouse(cmr_rdp* s, uint16_t flags, int16_t dx, int16_t dy) {
+    return push(s, (rdp_command){COMMAND_REL_MOUSE, flags, dx, dy});
 }
 
 int cmr_rdp_key(cmr_rdp* s, int down, uint16_t scancode, int repeat) {

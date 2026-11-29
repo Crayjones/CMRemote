@@ -572,6 +572,45 @@ def vnc_smart_size(t):
     return f'SmartSize on: {fitted} (the panel); off: 1280x800 (the server\'s own); on again: {fitted}'
 
 
+def rdp_capture(t):
+    # Mouse capture (DesktopView::setPointerCaptured): the tab menu's Capture mouse locks the
+    # pointer to the desktop; raw motion moves the remote pointer (relative input when the
+    # server takes it, else a virtual absolute pointer); clicks land at the remote pointer;
+    # Control+Option toggles it; the session ending releases it. Parity runs simulate the
+    # capture (the user's pointer is never detached or hidden) and feed the motion.
+    rdp_input()
+    t.c.send('connect rdp-saved')
+    t.until('desktop frames', lambda r: r.startswith('rdp connected') and int(r.split()[3]) > 0, 'session-state', timeout=40)
+    time.sleep(2)
+    rdp_input()
+    t.c.send('menu session')
+    items = {item.split('|')[0]: item.split('|')[3] for item in t.ask('menu-dump').split(';')[1:] if item.split('|')[0]}
+    assert items.get('actionSessionCaptureMouse') == 'e', items
+    t.c.send('menu-pick actionSessionCaptureMouse')
+    t.until('captured', lambda r: r.startswith('captured'), 'capture-state', timeout=5)
+    t.c.send('capture-motion 120 80')
+    state = t.ask('capture-state').split()
+    x, y = (int(v) for v in state[2].split(','))
+    assert abs(x - 120) <= 2 and abs(y - 80) <= 2, f'remote pointer after 120,80 points of motion: {state}'
+    t.c.send('capture-click')
+    deadline = time.time() + 10
+    log = ''
+    while time.time() < deadline:
+        log += rdp_input()
+        clicks = [line.split() for line in log.splitlines() if line.split()[:1] in (['4'], ['ButtonPress'])]
+        if clicks:
+            break
+        time.sleep(0.5)
+    assert clicks and clicks[-1][2:4] == [str(x), str(y)], f'click at the captured pointer {x},{y}: {log!r}'
+    t.c.send('capture-chord')
+    t.until('Control+Option released it', lambda r: r.startswith('released'), 'capture-state', timeout=3)
+    t.c.send('capture-chord')
+    t.until('Control+Option captured again', lambda r: r.startswith('captured'), 'capture-state', timeout=3)
+    t.ask('disconnect')
+    t.until('the session end released it', lambda r: r.startswith('released') or r.startswith('ERR'), 'capture-state', timeout=10)
+    return f'Capture mouse locks the pointer; {state[1]} motion moved the remote pointer to {x},{y} and the click landed there; Control+Option toggles; disconnect releases'
+
+
 def rdp_keyboard(t):
     # GPUI key events through the window's dispatch to the desktop view's Qt key handling:
     # letters by Qt key code, Shift as its own key, a symbol with no key code as Unicode.
@@ -713,7 +752,7 @@ def review_passwords(t):
 TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
          rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords,
          server_cursors, rdp_clipboard, vnc_clipboard, session_menu, rdp_keyboard,
-         session_fullscreen, vnc_smart_size]
+         session_fullscreen, vnc_smart_size, rdp_capture]
 
 
 def main():

@@ -220,6 +220,8 @@ impl Shell {
         let mut notices = Vec::new();
         // MainWindow: DesktopView::setCommandAsControl from Settings.
         cmremote_remote_view::input::set_command_as_control(preferences.command_as_control);
+        // Parity runs never detach or hide the user's pointer: capture is a state only.
+        cmremote_remote_view::capture::set_native(!parity);
         let document = match Document::open(&path, preferences.clipboard) {
             Ok(doc) => {
                 notices.push(crate::notifications::Notice::information(format!("Opened {}", doc.path.display())));
@@ -429,8 +431,8 @@ impl Shell {
             clipboard_sharing: self.clipboards.enabled(tab.id),
             clipboard_available: tab.clipboard_available(cx),
             smart_size: tab.smart_size,
-            // SessionPane::pointerCaptureAvailable: a connected desktop (capture is not ported).
-            capture_available: false,
+            // SessionPane::pointerCaptureAvailable: a connected RDP desktop.
+            capture_available: tab.protocol == "rdp" && tab.connected && tab.active(cx),
             siblings: self.panel_tabs().len(),
         };
         let items = crate::menu::session_menu(&target);
@@ -622,6 +624,16 @@ impl Shell {
                 }
             }
             "actionTabRename" => self.rename_pane(id, cx),
+            // focusPane, then capture once the menu has closed and the window is active again.
+            "actionSessionCaptureMouse" => {
+                if let (crate::sessions::View::Desktop(view), Some(handle)) = (&self.sessions[index].view, self.window_handle) {
+                    let view = view.clone();
+                    self.active_session = Some(index);
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| view.update(cx, |view, cx| view.set_pointer_captured(true, window, cx)));
+                    });
+                }
+            }
             "actionTabFullscreen" => self.fullscreen_pane(id, cx),
             "actionTabMinimize" => {
                 if let Some(handle) = self.window_handle {
@@ -1028,6 +1040,8 @@ impl Shell {
                 self.notices.push(crate::notifications::Notice::warning(text.clone()));
                 cx.notify();
             }
+            // SessionPane's capture hint shows while the mouse is captured.
+            RemoteDesktopEvent::CaptureChanged(_) => cx.notify(),
             RemoteDesktopEvent::Session(_) => {}
         }
     }
@@ -1611,12 +1625,26 @@ pub fn dock_area(p: &Palette, x: f32, y: f32, w: f32, h: f32, title: &str, focus
 /// SessionPane: the status QLabel (16 px, hidden while connected), then the desktop
 /// or terminal; a desktop before its first frame shows the base color and its centered
 /// placeholder label ("VNC desktop\nWaiting for decoded frames.\n\n").
+/// QLabel#sessionCaptureHint's height: one 16 px line and 3 px padding above and below.
+const CAPTURE_HINT: f32 = 22.;
+
 pub(crate) fn session_body(tab: &crate::sessions::SessionTab, w: f32, h: f32, p: &Palette, cx: &App) -> Div {
     let mut body = at(0., 0., w, h);
     let status = tab.status(cx);
-    let top = if status.is_some() { 16. } else { 0. };
+    let mut top = if status.is_some() { 16. } else { 0. };
     if let Some(status) = status {
         body = body.child(at(0., 0., w, 16.).child(label(status, p.window_text).size_full()));
+    }
+    // QLabel#sessionCaptureHint (theme.qss: #1f4e8c, white, padding 3px 6px): a row of its
+    // own above the desktop while the mouse is captured.
+    if tab.pointer_captured(cx) {
+        let hint = "Mouse captured — press Control+Option to release";
+        body = body.child(
+            at(0., top, w, CAPTURE_HINT)
+                .bg(rgb(0x1f4e8c))
+                .child(at(6., 3., (w - 12.).max(0.), CAPTURE_HINT - 6.).child(label(hint, rgb(0xffffff).into()).size_full())),
+        );
+        top += CAPTURE_HINT;
     }
     let mut area = at(0., top, w, h - top);
     if let Some(desktop) = tab.desktop_label(cx) {

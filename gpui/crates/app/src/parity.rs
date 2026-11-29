@@ -471,6 +471,45 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 None => "error no-desktop".into(),
             }
         }
+        // Mouse capture of the current desktop session (simulated: the pointer is untouched).
+        "pointer-capture" | "capture-state" | "capture-motion" | "capture-click" | "capture-chord" => {
+            let view = {
+                let shell = shell.read(cx);
+                match current_tab(shell).map(|tab| &tab.view) {
+                    Some(crate::sessions::View::Desktop(view)) => view.clone(),
+                    _ => return "error no-desktop".into(),
+                }
+            };
+            let result = window.update(cx, |_, window, cx| {
+                view.update(cx, |view, cx| match (command, words.get(1).copied()) {
+                    ("pointer-capture", Some(state @ ("on" | "off"))) => {
+                        view.set_pointer_captured(state == "on", window, cx);
+                        "ok".to_string()
+                    }
+                    ("capture-state", _) => format!("ok {}", view.capture_state()),
+                    ("capture-motion", Some(dx)) => match (dx.parse::<f64>(), words.get(2).and_then(|dy| dy.parse::<f64>().ok())) {
+                        (Ok(dx), Some(dy)) => {
+                            view.capture_motion(dx, dy);
+                            "ok".to_string()
+                        }
+                        _ => "error motion".to_string(),
+                    },
+                    ("capture-click", _) => {
+                        view.parity_button(MouseButton::Left, true);
+                        view.parity_button(MouseButton::Left, false);
+                        "ok".to_string()
+                    }
+                    // Control+Option pressed and released (DesktopView::captureChord).
+                    ("capture-chord", _) => {
+                        use cmremote_remote_view::input::qt;
+                        view.parity_keys(&[(qt::META, true), (qt::ALT, true), (qt::ALT, false), (qt::META, false)], window, cx);
+                        "ok".to_string()
+                    }
+                    _ => format!("error usage {command}"),
+                })
+            });
+            result.unwrap_or_else(|e| format!("error window {e}"))
+        }
         "key" if words.len() == 2 => {
             let shell = shell.read(cx);
             let Some((scancode, keysym)) = cmremote_remote_protocols::keys::lookup(words[1]) else { return "error key".into() };

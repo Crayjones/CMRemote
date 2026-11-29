@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use cmremote_remote_protocols::{RemoteCursor, Session, SessionEvent, SessionState, Target};
 
+pub mod capture;
 pub mod cursor;
 pub mod input;
 use futures::StreamExt;
@@ -102,6 +103,18 @@ pub struct RemoteDesktopView {
     retired: Vec<Arc<RenderImage>>,
     generation: u64,
     placement: Rc<Cell<Option<Placement>>>,
+    /// The view's bounds at the last paint (DesktopView::rect, for the capture's centre).
+    surface: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Mouse capture (RDP): the active capture, whether this session allows it
+    /// (setPointerCaptureAllowed), whether the server takes relative motion, the motion's
+    /// fractional remote pixels, and the Control+Option chord's keys and state.
+    capture: Option<capture::Capture>,
+    capture_allowed: bool,
+    relative_supported: bool,
+    capture_fraction: (f64, f64),
+    chord_down: Vec<i32>,
+    chord_armed: bool,
+    chord_clean: bool,
     /// Held buttons (RFB bits: left 1, middle 2, right 4).
     buttons: u8,
     modifiers: Modifiers,
@@ -125,6 +138,8 @@ pub struct RemoteDesktopView {
 
 pub enum RemoteDesktopEvent {
     StateChanged(SessionState),
+    /// DesktopView::pointerCaptureChanged.
+    CaptureChanged(bool),
     /// Anything else the protocol reports (notices, clipboard, resize support, cursor).
     Session(SessionEvent),
 }
@@ -193,6 +208,14 @@ impl RemoteDesktopView {
             retired: Vec::new(),
             generation: 0,
             placement: Rc::new(Cell::new(None)),
+            surface: Rc::new(Cell::new(None)),
+            capture: None,
+            capture_allowed: !vnc,
+            relative_supported: false,
+            capture_fraction: (0., 0.),
+            chord_down: Vec::new(),
+            chord_armed: false,
+            chord_clean: false,
             buttons: 0,
             rdp_keys: Default::default(),
             vnc_keys: Default::default(),
@@ -223,6 +246,9 @@ impl RemoteDesktopView {
     /// SessionPane::shutdown: ends the session (Session's Drop stops the protocol thread and
     /// joins it); the tab stays for Reconnect.
     pub fn disconnect(&mut self) {
+        // SessionPane::shutdown: capture ends and is no longer allowed.
+        self.capture = None;
+        self.capture_allowed = false;
         self.session = None;
         self.reset_remote_cursor();
         if let Some(fit) = &mut self.fit {
@@ -279,6 +305,7 @@ impl RemoteDesktopView {
                 // SessionPane resets the remote cursor when the session ends.
                 if matches!(state, SessionState::Disconnected(_) | SessionState::Failed(_)) {
                     self.reset_remote_cursor();
+                    self.stop_capture(cx);
                 }
                 if let Some(fit) = &mut self.fit {
                     let connected = state == SessionState::Connected;
@@ -297,6 +324,14 @@ impl RemoteDesktopView {
                 }
                 self.schedule_fit(cx);
                 cx.emit(RemoteDesktopEvent::Session(SessionEvent::Resizable(available)));
+            }
+            SessionEvent::RelativePointer(available) => self.relative_supported = available,
+            // DesktopView::setRemotePointerPosition: the server re-centred the pointer.
+            SessionEvent::PointerPosition(x, y) => {
+                if let Some(placement) = self.placement.get() {
+                    let (w, h) = placement.desktop;
+                    self.last_pointer = (x.min(w.saturating_sub(1)) as u16, y.min(h.saturating_sub(1)) as u16);
+                }
             }
             SessionEvent::Cursor(cursor) => {
                 // DesktopView::setRemoteCursor: rebuilt now, shown while over the desktop.
@@ -493,27 +528,138 @@ impl RemoteDesktopView {
         }
     }
 
-    fn key(&mut self, event: &input::KeyEvent, down: bool) {
+    /// DesktopView::key: the capture chord is watched, then the key goes to the server.
+    /// Returns whether the chord toggles capture.
+    fn key(&mut self, event: &input::KeyEvent, down: bool) -> bool {
+        let chord = self.capture_chord(event, down);
         let mut out = Vec::new();
         if self.is_vnc() {
             if !self.input_enabled {
-                return;
+                return chord;
             }
             self.vnc_keys.key(event, down, &mut out);
         } else {
             self.rdp_keys.key(event, down, input::iso_keyboard(), &mut out);
         }
         self.apply(out);
+        chord
+    }
+
+    /// DesktopView::captureChord: Control+Option (Ctrl+Alt elsewhere) pressed and released
+    /// with no other key between toggles capture.
+    fn capture_chord(&mut self, event: &input::KeyEvent, down: bool) -> bool {
+        let first = if cfg!(target_os = "macos") { input::qt::META } else { input::qt::CONTROL };
+        if !self.capture_allowed || event.repeat {
+            return false;
+        }
+        if event.key != first && event.key != input::qt::ALT {
+            if down {
+                self.chord_clean = false;
+            }
+            return false;
+        }
+        if down {
+            if self.chord_down.is_empty() {
+                self.chord_clean = true;
+                self.chord_armed = false;
+            }
+            if !self.chord_down.contains(&event.key) {
+                self.chord_down.push(event.key);
+            }
+            if self.chord_down.len() == 2 {
+                self.chord_armed = true;
+            }
+            return false;
+        }
+        self.chord_down.retain(|key| *key != event.key);
+        if !self.chord_down.is_empty() || !self.chord_armed {
+            return false;
+        }
+        self.chord_armed = false;
+        self.chord_clean
+    }
+
+    pub fn pointer_captured(&self) -> bool {
+        self.capture.is_some()
+    }
+
+    /// DesktopView::setPointerCaptured: capture needs a desktop on screen in the active
+    /// window (parity runs, which never show or activate the window, skip that check).
+    pub fn set_pointer_captured(&mut self, captured: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if captured == self.pointer_captured() {
+            return;
+        }
+        if !captured {
+            self.stop_capture(cx);
+            return;
+        }
+        let native = capture::native();
+        if !self.capture_allowed || self.image.is_none() || (native && !window.is_window_active()) {
+            return;
+        }
+        let Some(surface) = self.surface.get() else { return };
+        // The view's centre in global points: the window's content origin (below a title
+        // bar, when the window has one) plus the centre in the window.
+        let bounds = window.bounds();
+        let title = f32::from(bounds.size.height) - f32::from(window.viewport_size().height);
+        let centre = surface.center();
+        let global = (f64::from(f32::from(bounds.origin.x + centre.x)), f64::from(f32::from(bounds.origin.y + centre.y) + title.max(0.)));
+        self.capture_fraction = (0., 0.);
+        let Some(active) = capture::Capture::start(global) else { return };
+        self.capture = Some(active);
+        window.focus(&self.focus, cx);
+        cx.emit(RemoteDesktopEvent::CaptureChanged(true));
+        cx.notify();
+    }
+
+    fn stop_capture(&mut self, cx: &mut Context<Self>) {
+        self.chord_down.clear();
+        self.chord_armed = false;
+        if self.capture.take().is_some() {
+            cx.emit(RemoteDesktopEvent::CaptureChanged(false));
+            cx.notify();
+        }
+    }
+
+    /// DesktopView::captureMotion: local points to remote pixels at the presentation
+    /// scale; relative motion when the server takes it, else a virtual pointer.
+    pub fn capture_motion(&mut self, dx: f64, dy: f64) {
+        if self.capture.is_none() {
+            return;
+        }
+        let (Some(placement), Some(session)) = (self.placement.get(), &self.session) else { return };
+        let (w, h) = placement.desktop;
+        let (tw, th) = (f64::from(f32::from(placement.image.size.width)), f64::from(f32::from(placement.image.size.height)));
+        if tw <= 0. || th <= 0. {
+            return;
+        }
+        self.capture_fraction.0 += dx * w as f64 / tw;
+        self.capture_fraction.1 += dy * h as f64 / th;
+        let (rx, ry) = (self.capture_fraction.0.trunc(), self.capture_fraction.1.trunc());
+        if rx == 0. && ry == 0. {
+            return;
+        }
+        self.capture_fraction.0 -= rx;
+        self.capture_fraction.1 -= ry;
+        if self.relative_supported {
+            session.rdp_rel_mouse(0x0800, rx.clamp(-32768., 32767.) as i16, ry.clamp(-32768., 32767.) as i16);
+            return;
+        }
+        let x = (self.last_pointer.0 as i64 + rx as i64).clamp(0, w as i64 - 1) as u16;
+        let y = (self.last_pointer.1 as i64 + ry as i64).clamp(0, h as i64 - 1) as u16;
+        self.last_pointer = (x, y);
+        session.rdp_mouse(0x0800, x, y);
     }
 
     /// Modifier keys arrive as flag changes: the native event names the key and whether it
     /// went down (Qt's key press/release for it); without one, each changed flag counts.
-    fn modifiers_changed(&mut self, event: &ModifiersChangedEvent) {
+    fn modifiers_changed(&mut self, event: &ModifiersChangedEvent) -> bool {
         let native = input::native();
+        let mut chord = false;
         if let (Some(code), Some(down)) = (native.key_code, native.modifier_down) {
             if let Some(key) = input::modifier_key(code) {
                 let event = input::KeyEvent { key, native: Some(code), keypad: native.keypad, ..Default::default() };
-                self.key(&event, down);
+                chord |= self.key(&event, down);
             }
         } else {
             let previous = self.modifiers;
@@ -525,16 +671,83 @@ impl RemoteDesktopView {
                 (previous.platform, next.platform, input::qt::CONTROL),
             ] {
                 if was != now {
-                    self.key(&input::KeyEvent { key, ..Default::default() }, now);
+                    chord |= self.key(&input::KeyEvent { key, ..Default::default() }, now);
                 }
             }
         }
         self.modifiers = event.modifiers;
+        chord
+    }
+
+    /// "captured|released relative|absolute X,Y" (the remote pointer) for the parity driver.
+    pub fn capture_state(&self) -> String {
+        format!(
+            "{} {} {},{}",
+            if self.pointer_captured() { "captured" } else { "released" },
+            if self.relative_supported { "relative" } else { "absolute" },
+            self.last_pointer.0,
+            self.last_pointer.1
+        )
+    }
+
+    /// The parity driver: Qt key presses and releases through the key path (the capture
+    /// chord included), as the window would deliver them.
+    pub fn parity_keys(&mut self, keys: &[(i32, bool)], window: &mut Window, cx: &mut Context<Self>) {
+        for &(key, down) in keys {
+            if self.key(&input::KeyEvent { key, ..Default::default() }, down) {
+                self.toggle_capture(window, cx);
+            }
+        }
+    }
+
+    /// The parity driver: a mouse button through the pointer path (at the remote pointer
+    /// while captured).
+    pub fn parity_button(&mut self, button: MouseButton, down: bool) {
+        self.pointer(Point::default(), Some((button, down)));
+    }
+
+    fn toggle_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let captured = self.pointer_captured();
+        self.set_pointer_captured(!captured, window, cx);
     }
 
     /// DesktopView::pointer (RDP) and VncDesktopView::pointer: `button` with its new state,
     /// or None for motion.
     fn pointer(&mut self, position: Point<Pixels>, button: Option<(MouseButton, bool)>) {
+        if self.capture.is_some() {
+            // Captured: motion comes from raw deltas; buttons act at the remote pointer.
+            match button {
+                None => {
+                    if let Some((dx, dy)) = capture::current_delta() {
+                        self.capture_motion(dx, dy);
+                    }
+                }
+                Some((b, down)) => {
+                    let bit = button_bit(b);
+                    let Some(session) = &self.session else { return };
+                    if bit == 0 {
+                        return;
+                    }
+                    let mut flags = match b {
+                        MouseButton::Left => 0x1000,
+                        MouseButton::Right => 0x2000,
+                        _ => 0x4000,
+                    };
+                    if down {
+                        self.buttons |= bit;
+                        flags |= 0x8000;
+                    } else {
+                        self.buttons &= !bit;
+                    }
+                    if self.relative_supported {
+                        session.rdp_rel_mouse(flags, 0, 0);
+                    } else {
+                        session.rdp_mouse(flags, self.last_pointer.0, self.last_pointer.1);
+                    }
+                }
+            }
+            return;
+        }
         let Some(placement) = self.placement.get() else { return };
         let Some(session) = &self.session else { return };
         let inside = placement.image.contains(&position);
@@ -721,8 +934,15 @@ impl Render for RemoteDesktopView {
             self.focus_window = Some(window.window_handle());
             self.focus_subscriptions.clear();
             // focusOutEvent; VNC also releases when the window deactivates.
-            self.focus_subscriptions.push(cx.on_blur(&self.focus, window, |view, _, _| view.release_input()));
-            self.focus_subscriptions.push(cx.observe_window_activation(window, |view, window, _| {
+            self.focus_subscriptions.push(cx.on_blur(&self.focus, window, |view, _, cx| {
+                view.release_input();
+                view.stop_capture(cx);
+            }));
+            self.focus_subscriptions.push(cx.observe_window_activation(window, |view, window, cx| {
+                if !window.is_window_active() {
+                    // WindowDeactivate releases capture in every session.
+                    view.stop_capture(cx);
+                }
                 if !window.is_window_active() && view.is_vnc() {
                     view.release_input();
                 }
@@ -748,11 +968,13 @@ impl Render for RemoteDesktopView {
         let image = self.image.clone();
         let actual = self.actual_size;
         let placement = self.placement.clone();
+        let surface_bounds = self.surface.clone();
         let laid_out = self.laid_out.clone();
         let view = cx.entity().downgrade();
         let surface = canvas(
             move |_, _, _| {},
             move |bounds, _, window, cx| {
+                surface_bounds.set(Some(bounds));
                 // DesktopView::viewportChanged, after layout.
                 let size = (f32::from(bounds.size.width).round() as u32, f32::from(bounds.size.height).round() as u32);
                 if laid_out.get() != Some(size) {
@@ -801,18 +1023,24 @@ impl Render for RemoteDesktopView {
             .on_scroll(cx.listener(|view, event: &ScrollEvent, _, _| {
                 view.wheel(event.position, event.delta);
             }))
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let key = Self::key_event(&event.keystroke, event.is_held);
-                view.key(&key, true);
+                if view.key(&key, true) {
+                    view.toggle_capture(window, cx);
+                }
                 cx.stop_propagation();
             }))
-            .on_key_up(cx.listener(|view, event: &KeyUpEvent, _, cx| {
+            .on_key_up(cx.listener(|view, event: &KeyUpEvent, window, cx| {
                 let key = Self::key_event(&event.keystroke, false);
-                view.key(&key, false);
+                if view.key(&key, false) {
+                    view.toggle_capture(window, cx);
+                }
                 cx.stop_propagation();
             }))
-            .on_modifiers_changed(cx.listener(|view, event: &ModifiersChangedEvent, _, _| {
-                view.modifiers_changed(event);
+            .on_modifiers_changed(cx.listener(|view, event: &ModifiersChangedEvent, window, cx| {
+                if view.modifiers_changed(event) {
+                    view.toggle_capture(window, cx);
+                }
             }))
     }
 }

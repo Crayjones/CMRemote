@@ -45,6 +45,11 @@ typedef struct cmr_sink {
     /* Optional. RDP: the server's CF_UNICODETEXT data (UTF-16LE, `length` bytes,
      * undecoded) for a request made under `stamp`. */
     void (*rdp_clipboard)(void* user, const uint8_t* utf16, int length, cmr_clipboard_stamp stamp);
+    /* Optional. RDP: whether the server takes relative mouse input (HasRelativeMouseEvent),
+     * reported once connected. */
+    void (*relative_pointer)(void* user, int available);
+    /* Optional. RDP: the server moved the pointer (Pointer SetPosition), desktop pixels. */
+    void (*pointer_position)(void* user, int x, int y);
 } cmr_sink;
 
 typedef struct cmr_rdp cmr_rdp;
@@ -80,6 +85,9 @@ int cmr_rdp_run(cmr_rdp* session);
 void cmr_rdp_stop(cmr_rdp* session);
 /* FreeRDP PTR_FLAGS_* and desktop coordinates. 0 if the queue is full. */
 int cmr_rdp_mouse(cmr_rdp* session, uint16_t flags, uint16_t x, uint16_t y);
+/* Relative motion (PTR_FLAGS_MOVE) or a button (PTR_FLAGS_BUTTON*), sent only when the
+ * server takes relative mouse input (RdpWorker::relativePointer). 0 if the queue is full. */
+int cmr_rdp_rel_mouse(cmr_rdp* session, uint16_t flags, int16_t dx, int16_t dy);
 /* Scancode with KBDEXT (0x100) for extended keys. */
 int cmr_rdp_key(cmr_rdp* session, int down, uint16_t scancode, int repeat);
 /* One UTF-16 code unit as a Unicode keyboard event (press and release). */
