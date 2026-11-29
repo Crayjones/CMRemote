@@ -84,6 +84,16 @@
   "near": 0.999815,
   "ssim": 0.999928
  },
+ "fullscreen-session-vnc-dark": {
+  "exact": 0.997773,
+  "near": 0.998807,
+  "ssim": 0.99858
+ },
+ "fullscreen-session-vnc-light": {
+  "exact": 0.998195,
+  "near": 0.998863,
+  "ssim": 0.998582
+ },
  "main-default-dark": {
   "exact": 0.994185,
   "near": 0.998986,

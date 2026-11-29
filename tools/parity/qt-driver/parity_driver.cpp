@@ -28,6 +28,8 @@
 //                                  main window, or of the visible top-level of that class
 //   grab CLASS PATH                QWidget::grab() of the visible top-level of that class (the
 //                                  widget's own pixels at the device pixel ratio, no window chrome)
+//   grab-widget OBJECTNAME PATH    QWidget::grab() of the first widget with that objectName in any
+//                                  top-level (e.g. fullscreenBar of an off-screen fullscreen window)
 //   row OBJECTNAME N               setCurrentRow(N) on that QListWidget (any top-level)
 //   menu-dump                      the open popup menu: its screen frame, then per action
 //                                  "name|text|shortcut|flags|x,y,w,h" (flags: e enabled, s separator, m submenu, i icon)
@@ -37,6 +39,7 @@
 //   dialog-cancel                  press Cancel on the visible credentials dialog
 //   notices                        the notification list, oldest first: "LEVEL|TEXT" joined by U+001F
 //   icon-pixmap warning|critical SIZE PATH   save style()->standardIcon(SP_MessageBox…).pixmap(SIZE) at 2x as PNG
+//   icon-of OBJECTNAME SIZE PATH   save that button's icon (any top-level) .pixmap(SIZE) at 2x as PNG
 //   message-button TEXT            press the button showing TEXT (mnemonic '&' ignored) on the visible QMessageBox
 //   click OBJECTNAME               click the visible QPushButton with that objectName (e.g. sshTrustSave)
 //   session-text                   the first terminal's visible rows, joined by U+001F
@@ -57,6 +60,7 @@
 #include "TerminalScreen.h"
 #include "Views.h"
 #include "UpdateCheck.h"
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QCommandLineParser>
@@ -108,6 +112,20 @@ int savePasswords(const QStringList& args) {
     if (!bytes || !out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(*bytes) != bytes->size()) { std::cerr << "cannot write\n"; return 1; }
     return 0;
 }
+// MainWindow::fullscreenPane opens a FullscreenWindow and calls showFullScreen (a new
+// Space on macOS). The driver keeps that window off screen: it still lays out, paints
+// and grabs, so fullscreen scenarios never take over the display. The window names
+// itself before its first child (DesktopView::prepareWindow's placeholder) is added.
+class OffscreenFullscreen : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::ChildAdded)
+            if (auto* widget = qobject_cast<QWidget*>(watched); widget && widget->isWindow() && widget->objectName() == "fullscreenWindow")
+                widget->setAttribute(Qt::WA_DontShowOnScreen);
+        return false;
+    }
+};
 void contextMenu(QWidget* target, QPoint at) {
     QContextMenuEvent event(QContextMenuEvent::Mouse, at, target->mapToGlobal(at));
     QApplication::sendEvent(target, &event);
@@ -139,6 +157,7 @@ int main(int argc, char** argv) {
     applyTheme(app, parser.value("theme"));
     // Deterministic captures: a solid caret instead of a blinking one (GPUI parity mode matches).
     QApplication::setCursorFlashTime(0);
+    app.installEventFilter(new OffscreenFullscreen(&app));
 
     MainWindow window(applicationConnectionPath(directory), false, nullptr, {}, applicationSshHostKeyPath(directory),
                       applicationTerminalAppearancePath(directory), QDir(directory).filePath("preferences.json"));
@@ -214,6 +233,12 @@ int main(int argc, char** argv) {
                     return widget->grab().save(words[2], "PNG") ? "ok" : "error save";
             return "error no-window " + words[1];
         }
+        if (command == "grab-widget" && words.size() == 3) {
+            for (auto* top : QApplication::topLevelWidgets())
+                if (auto* widget = top->objectName() == words[1] ? top : top->findChild<QWidget*>(words[1]))
+                    return widget->grab().save(words[2], "PNG") ? "ok" : "error save";
+            return "error no-widget " + words[1];
+        }
         if (command == "row" && words.size() == 3) {
             for (auto* top : QApplication::topLevelWidgets())
                 if (auto* list = top->findChild<QListWidget*>(words[1])) { list->setCurrentRow(words[2].toInt()); return "ok"; }
@@ -288,6 +313,14 @@ int main(int argc, char** argv) {
             for (int i = 0; i < list->count(); ++i)
                 out << list->item(i)->data(Qt::UserRole + 2).toString() + "|" + list->item(i)->data(Qt::UserRole + 1).toString();
             return "ok " + out.join(QChar(0x1f));
+        }
+        if (command == "icon-of" && words.size() == 4) {
+            for (auto* top : QApplication::topLevelWidgets())
+                if (auto* button = top->findChild<QAbstractButton*>(words[1])) {
+                    const int side = words[2].toInt();
+                    return button->icon().pixmap(QSize(side, side), 2.0).save(words[3], "PNG") ? "ok" : "error save";
+                }
+            return "error no-button " + words[1];
         }
         if (command == "icon-pixmap" && words.size() == 4) {
             const auto which = words[1] == "critical" ? QStyle::SP_MessageBoxCritical : QStyle::SP_MessageBoxWarning;

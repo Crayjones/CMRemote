@@ -486,6 +486,69 @@ def session_menu(t):
     return 'items and enablement as Qt; Share clipboard toggles; Disconnect keeps the tab; Reconnect reuses it; Rename tab renames it; Close tab closes it'
 
 
+def session_fullscreen(t):
+    # MainWindow::fullscreenPane: the session leaves its panel for its own window (kept off
+    # screen here) and keeps drawing there; the connection bar retracts once the pointer has
+    # been away (1.5 s after entering), returns at the top edge, stays while pinned; Exit
+    # fullscreen returns the tab, and the window's close button closes the session.
+    fresh_vnc()
+    t.c.send('connect vnc-saved')
+    frames = lambda r: int(r.split()[3]) if r.startswith('vnc connected') else 0
+    t.until('desktop frames', lambda r: frames(r) > 0, 'session-state')
+
+    def state():
+        reply = t.ask('fullscreen-state').split(';')
+        if reply[0] == '0':
+            return None
+        caption, shown, pinned, y, focused, minimizing = reply[1].split('|')
+        return {'caption': caption, 'shown': shown == 'true', 'pinned': pinned == 'true', 'y': float(y)}
+
+    def enter():
+        t.c.send('menu session')
+        t.c.send('menu-pick actionTabFullscreen')
+        t.until('the fullscreen window', lambda r: r.startswith('1;'), 'fullscreen-state', timeout=5)
+
+    enter()
+    assert state()['caption'] == 'VNC · vnc-saved', state()
+    assert t.ask('sessions').startswith('0 -'), 'the tab must leave its panel'
+    before = frames(t.ask('session-state'))
+    t.until('frames drawn in the fullscreen window', lambda r: frames(r) > before, 'session-state', timeout=10)
+    # Unpinned: away from the bar, it slides above the top edge (1.5 s after entering).
+    t.c.send('fullscreen-pointer 560 300')
+    t.until('the bar retracted', lambda r: '|false|false|-34|' in r, 'fullscreen-state', timeout=4)
+    t.c.send('fullscreen-pointer 10 2')
+    t.until('the bar revealed at the top edge', lambda r: '|true|false|0|' in r, 'fullscreen-state', timeout=2)
+    t.c.send('fullscreen-pointer 560 40')
+    time.sleep(1.5)
+    assert state()['shown'], 'the bar stays while the pointer is within its reach'
+    t.c.send('fullscreen-click pinFullscreenBar')
+    t.c.send('fullscreen-pointer 560 300')
+    time.sleep(1.5)
+    assert state()['shown'] and state()['pinned'], 'a pinned bar stays'
+    t.c.send('fullscreen-click pinFullscreenBar')
+    t.c.send('fullscreen-click exitSessionFullscreen')
+    t.until('the tab returned', lambda r: r == '1 0|VNC · vnc-saved', 'sessions', timeout=5)
+    assert t.ask('fullscreen-state') == '0'
+    assert frames(t.ask('session-state')) > 0, 'the session stays connected'
+    # The window's close button closes the session (FullscreenWindow::closeEvent).
+    enter()
+    t.c.send('fullscreen-close-window')
+    t.until('the session closed', lambda r: r.startswith('0 -'), 'sessions', timeout=5)
+    assert t.ask('fullscreen-state') == '0'
+    # Connect (with options) › Fullscreen opens the session straight into its window;
+    # Close connection there ends it.
+    fresh_vnc()
+    t.c.send('select vnc-saved')
+    t.c.send('action actionConnectFullscreen')
+    t.until('opened fullscreen', lambda r: r.startswith('1;VNC · vnc-saved'), 'fullscreen-state', timeout=10)
+    t.until('desktop frames there', lambda r: frames(r) > 0, 'session-state')
+    t.c.send('fullscreen-click closeFullscreenConnection')
+    t.until('the connection closed', lambda r: r.startswith('0 -'), 'sessions', timeout=5)
+    assert t.ask('fullscreen-state') == '0'
+    return ('the tab moves to its own window and back; the session draws there; the bar retracts, reveals, stays in reach '
+            'and when pinned; closing the window closes the session; Connect in fullscreen opens there and Close connection ends it')
+
+
 def rdp_keyboard(t):
     # GPUI key events through the window's dispatch to the desktop view's Qt key handling:
     # letters by Qt key code, Shift as its own key, a symbol with no key code as Unicode.
@@ -626,7 +689,8 @@ def review_passwords(t):
 
 TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
          rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords,
-         server_cursors, rdp_clipboard, vnc_clipboard, session_menu, rdp_keyboard]
+         server_cursors, rdp_clipboard, vnc_clipboard, session_menu, rdp_keyboard,
+         session_fullscreen]
 
 
 def main():

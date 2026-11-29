@@ -380,6 +380,38 @@
    "capture": "grab",
    "grab": "QInputDialog",
    "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "fullscreen-session-vnc-light",
+   "description": "A session in its own fullscreen window (Fullscreen on the session tab), with its connection bar; the window is kept off screen and grabbed (needs the VNC fixture)",
+   "theme": "light",
+   "fixture": "sessions",
+   "capture": "grab",
+   "widget": "fullscreenWindow",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-cancel",
+    "sleep 0.5",
+    "action actionTabFullscreen"
+   ],
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "fullscreen-session-vnc-dark",
+   "description": "A session in its own fullscreen window (Fullscreen on the session tab), with its connection bar; the window is kept off screen and grabbed (needs the VNC fixture)",
+   "theme": "dark",
+   "fixture": "sessions",
+   "capture": "grab",
+   "widget": "fullscreenWindow",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-cancel",
+    "sleep 0.5",
+    "action actionTabFullscreen"
+   ],
+   "recreate": "cmremote-gpui-vnc"
   }
  ]
 }

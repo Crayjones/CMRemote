@@ -231,10 +231,12 @@ def main():
                 # render): ScreenCaptureKit returns macOS sheets scaled and composited
                 # with their parent, so dialogs are compared this way.
                 path = out / f'{name}.png'
-                control.send(f'grab {scenario["grab"]} {path}')
+                # "widget": a named widget in any window (e.g. an off-screen fullscreen window).
+                target = scenario.get('widget') or scenario['grab']
+                control.send(f'grab-widget {target} {path}' if scenario.get('widget') else f'grab {target} {path}')
                 from PIL import Image
                 image = Image.open(path)
-                meta = {'scale': 2.0, 'grab': scenario['grab'], 'windows': [{'x': 0, 'y': 0, 'w': image.width / 2, 'h': image.height / 2, 'layer': 0}]}
+                meta = {'scale': 2.0, 'grab': target, 'windows': [{'x': 0, 'y': 0, 'w': image.width / 2, 'h': image.height / 2, 'layer': 0}]}
             # GPUI draws popups (menus) inside its window, so its window alone is the composite.
             elif args.app == 'gpui' and mode in ('main', 'popups'):
                 meta = capture_offscreen(control, session['pid'], out / f'{name}.png')

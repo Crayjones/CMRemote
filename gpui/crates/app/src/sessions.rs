@@ -208,6 +208,14 @@ impl SessionTab {
         matches!(self.view, View::Desktop(_)) && self.active(cx) && self.connected
     }
 
+    /// The view that takes keyboard focus (DesktopView, TerminalView).
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match &self.view {
+            View::Desktop(view) => view.read(cx).focus_handle().clone(),
+            View::Terminal(view) => view.read(cx).focus_handle(cx),
+        }
+    }
+
     pub fn element(&self) -> AnyView {
         match &self.view {
             View::Desktop(view) => view.clone().into(),

@@ -106,8 +106,14 @@ fn raise(_: AnyWindowHandle, _: &mut App) -> Result<(), String> {
 
 fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App) -> String {
     let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
-    if !shell.read(cx).shown && matches!(command, "session-state" | "session-text" | "frame-hash" | "sessions" | "size") {
+    if !shell.read(cx).shown && matches!(command, "session-state" | "session-text" | "frame-hash" | "sessions" | "size" | "fullscreen-state" | "clipboard-state") {
         draw(window, cx);
+        // Fullscreen windows are hidden too.
+        let shell_ref = shell.read(cx);
+        let handles: Vec<AnyWindowHandle> = shell_ref.fullscreen_ids().into_iter().filter_map(|id| shell_ref.fullscreen_window(id).map(|(h, _)| h)).collect();
+        for handle in handles {
+            draw(handle, cx);
+        }
     }
     let words: Vec<&str> = line.split_whitespace().collect();
     match command {
@@ -147,6 +153,17 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 "actionCollapseAll" => {
                     shell.expanded.clear();
                     shell.root_expanded = false;
+                }
+                // MainWindow's actionTabFullscreen: the current panel tab.
+                "actionTabFullscreen" => {
+                    let Some(id) = shell.active_session.and_then(|i| shell.sessions.get(i)).map(|tab| tab.id) else { return "error no-session".into() };
+                    shell.fullscreen_pane(id, cx);
+                }
+                // The tree's Connect (with options) › Fullscreen, on the selection.
+                "actionConnectFullscreen" => {
+                    if let Err(error) = shell.trigger(rest, cx) {
+                        return format!("error {error}");
+                    }
                 }
                 "actionOptions" => {
                     let Some(bounds) = window.update(cx, |_, window, _| window.bounds()).ok() else { return "error no-window".into() };
@@ -200,6 +217,63 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
                 dialog.page = row;
                 cx.notify();
             });
+            "ok".into()
+        }
+        // The first fullscreen window (fullscreenWindow) or its bar (fullscreenBar).
+        "grab-widget" if words.len() == 3 => {
+            let shell_ref = shell.read(cx);
+            let Some((handle, view)) = shell_ref.fullscreen_ids().first().and_then(|&id| shell_ref.fullscreen_window(id)) else {
+                return format!("error no-widget {}", words[1]);
+            };
+            match words[1] {
+                "fullscreenWindow" => capture(handle, words[2], cx),
+                "fullscreenBar" => {
+                    let reply = capture(handle, words[2], cx);
+                    if reply != "ok" {
+                        return reply;
+                    }
+                    let Ok(width) = handle.update(cx, |_, window, _| f32::from(window.viewport_size().width)) else { return "error window".into() };
+                    let y = view.read(cx).bar_y();
+                    crop(words[2], ((width - crate::fullscreen::BAR.0) / 2.).floor(), y, crate::fullscreen::BAR.0, crate::fullscreen::BAR.1, width)
+                }
+                other => format!("error no-widget {other}"),
+            }
+        }
+        // "ok N" then per fullscreen window "caption|shown|pinned|bar-y|focused|minimizing".
+        "fullscreen-state" => {
+            let shell_ref = shell.read(cx);
+            let mut out = vec![shell_ref.fullscreen_ids().len().to_string()];
+            for id in shell_ref.fullscreen_ids() {
+                let Some((_, view)) = shell_ref.fullscreen_window(id) else { continue };
+                let caption = shell_ref.sessions.iter().find(|tab| tab.id == id).map(|tab| tab.caption.clone()).unwrap_or_default();
+                let v = view.read(cx);
+                out.push(format!("{caption}|{}|{}|{}|{}|{}", v.shown(), crate::fullscreen::pinned(cx), v.bar_y(), v.focused(), v.minimizing()));
+            }
+            format!("ok {}", out.join(";"))
+        }
+        // A bar button of the first fullscreen window, by Qt object name.
+        "fullscreen-click" if words.len() == 2 => {
+            let Some(button) = crate::fullscreen::Button::from_name(words[1]) else { return format!("error no-button {}", words[1]) };
+            let shell_ref = shell.read(cx);
+            let Some((handle, view)) = shell_ref.fullscreen_ids().first().and_then(|&id| shell_ref.fullscreen_window(id)) else { return "error no-fullscreen".into() };
+            match handle.update(cx, |_, window, cx| view.update(cx, |view, cx| view.click(button, window, cx))) {
+                Ok(()) => "ok".into(),
+                Err(e) => format!("error window {e}"),
+            }
+        }
+        // Where the pointer is over the first fullscreen window (its tracker reads it).
+        "fullscreen-pointer" if words.len() == 3 => {
+            let (Ok(x), Ok(y)) = (words[1].parse::<f32>(), words[2].parse::<f32>()) else { return "error point".into() };
+            let shell_ref = shell.read(cx);
+            let Some((_, view)) = shell_ref.fullscreen_ids().first().and_then(|&id| shell_ref.fullscreen_window(id)) else { return "error no-fullscreen".into() };
+            view.update(cx, |view, _| view.set_pointer(point(px(x), px(y))));
+            "ok".into()
+        }
+        // The first fullscreen window's close button (FullscreenWindow::closeEvent).
+        "fullscreen-close-window" => {
+            let shell_ref = shell.read(cx);
+            let Some((_, view)) = shell_ref.fullscreen_ids().first().and_then(|&id| shell_ref.fullscreen_window(id)) else { return "error no-fullscreen".into() };
+            view.update(cx, |_, cx| cx.emit(crate::fullscreen::Event::Close));
             "ok".into()
         }
         "grab" if words.len() == 3 => {
@@ -315,12 +389,15 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
         "sessions" => {
             let shell = shell.read(cx);
             // "<count> <active>" then each tab's title.
-            let titles: Vec<&str> = shell.sessions.iter().map(|tab| tab.caption.as_str()).collect();
-            format!("ok {} {}|{}", shell.sessions.len(), shell.active_session.map(|i| i.to_string()).unwrap_or("-".into()), titles.join("|"))
+            // The session panel's tabs (a fullscreen session's has left it).
+            let panel = shell.panel_tabs();
+            let titles: Vec<&str> = panel.iter().map(|&i| shell.sessions[i].caption.as_str()).collect();
+            let active = shell.active_session.and_then(|a| panel.iter().position(|&i| i == a));
+            format!("ok {} {}|{}", panel.len(), active.map(|i| i.to_string()).unwrap_or("-".into()), titles.join("|"))
         }
         "session-state" => {
             let shell = shell.read(cx);
-            match shell.active_session.and_then(|i| shell.sessions.get(i)) {
+            match current_tab(shell) {
                 Some(tab) => format!("ok {} {}", tab.protocol, tab.describe(cx)),
                 None => "error no-session".into(),
             }
@@ -331,7 +408,7 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
         },
         "session-stats" => {
             let shell = shell.read(cx);
-            match shell.active_session.and_then(|i| shell.sessions.get(i)) {
+            match current_tab(shell) {
                 Some(tab) => format!("ok {}", tab.stats(cx)),
                 None => "error no-session".into(),
             }
@@ -425,7 +502,7 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
         // "<sharing> <owner>" for the open session: whether it shares and owns the route.
         "clipboard-state" => {
             let shell = shell.read(cx);
-            match shell.active_session.and_then(|i| shell.sessions.get(i)) {
+            match current_tab(shell) {
                 Some(tab) => format!("ok {} {}", shell.clipboard_sharing(tab.id), shell.clipboard_owner() == Some(tab.id)),
                 None => "error no-session".into(),
             }
@@ -543,6 +620,25 @@ fn run(line: &str, window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App)
     }
 }
 
+/// The session commands' session: the panel's open tab, else the first fullscreen one.
+fn current_tab(shell: &Shell) -> Option<&crate::sessions::SessionTab> {
+    let fullscreen = || shell.fullscreen_ids().first().and_then(|&id| shell.sessions.iter().find(|tab| tab.id == id));
+    shell.active_session.and_then(|i| shell.sessions.get(i)).or_else(fullscreen)
+}
+
+/// Crops a saved capture of a window `width` points wide to a rect in points.
+#[cfg(feature = "parity")]
+fn crop(path: &str, x: f32, y: f32, w: f32, h: f32, width: f32) -> String {
+    let Ok(image) = image::open(path) else { return "error crop-open".into() };
+    let scale = image.width() as f32 / width;
+    let (x, y) = ((x * scale).round().max(0.) as u32, (y * scale).round().max(0.) as u32);
+    let (w, h) = ((w * scale).round() as u32, (h * scale).round() as u32);
+    match image.crop_imm(x, y, w, h).save(path) {
+        Ok(()) => "ok".into(),
+        Err(e) => format!("error save {e}"),
+    }
+}
+
 #[cfg(feature = "parity")]
 fn capture(window: AnyWindowHandle, path: &str, cx: &mut App) -> String {
     let result = window.update(cx, |_, window, cx| {
@@ -558,6 +654,11 @@ fn capture(window: AnyWindowHandle, path: &str, cx: &mut App) -> String {
         Ok(Err(e)) => format!("error render {e}"),
         Err(e) => format!("error window {e}"),
     }
+}
+
+#[cfg(not(feature = "parity"))]
+fn crop(_: &str, _: f32, _: f32, _: f32, _: f32, _: f32) -> String {
+    "error capture needs the parity feature".into()
 }
 
 #[cfg(not(feature = "parity"))]

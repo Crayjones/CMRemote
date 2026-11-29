@@ -2,6 +2,7 @@ mod clipboard;
 mod config;
 mod credentials;
 mod document;
+mod fullscreen;
 mod fusion;
 mod icons;
 mod lineedit;

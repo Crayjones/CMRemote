@@ -77,7 +77,7 @@ Missing work that matters most:
 - RDP dynamic resize, server cursors, H.264 and the security, gateway and redirection settings;
 - VeNCrypt;
 - terminal scrollback, selection and appearance;
-- fullscreen;
+- fullscreen (since ported);
 - session tab menus;
 - docking.
 

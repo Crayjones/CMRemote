@@ -88,9 +88,21 @@ pub struct Shell {
     /// The main window, for commands that act on it (Minimize tab).
     window_handle: Option<AnyWindowHandle>,
     next_session_id: u64,
+    /// Sessions shown in their own fullscreen window (MainWindow::fullscreenWindows_).
+    fullscreen: Vec<FullscreenEntry>,
+    /// Connections opened with "Connect (with options) › Fullscreen" (MainWindow::fullscreenOnOpen_).
+    fullscreen_on_open: Vec<String>,
     /// The window's content size and its display's size at the last render.
     viewport: (f32, f32),
     screen_size: Option<(u32, u32)>,
+}
+
+/// MainWindow::FullscreenEntry: a session's fullscreen window.
+struct FullscreenEntry {
+    id: u64,
+    handle: AnyWindowHandle,
+    view: Entity<crate::fullscreen::Fullscreen>,
+    _events: Subscription,
 }
 
 /// A connection waiting for its credentials (MainWindow::CredentialAttempt).
@@ -258,6 +270,8 @@ impl Shell {
             parity_clipboard_focus: false,
             clipboard_poll: None,
             menu_session: None,
+            fullscreen: Vec::new(),
+            fullscreen_on_open: Vec::new(),
             window_handle: None,
             next_session_id: 1,
             viewport: (0., 0.),
@@ -377,9 +391,10 @@ impl Shell {
     /// The session tabs' (x, width) in the session panel's title strip.
     fn session_tab_spans(&self, cx: &mut App) -> Vec<(f32, f32)> {
         let mut x = 0.;
-        self.sessions
-            .iter()
-            .map(|tab| {
+        self.panel_tabs()
+            .into_iter()
+            .map(|index| {
+                let tab = &self.sessions[index];
                 // CDockWidgetTab[session]: QSS padding 0 2 0 8, the layout's 8 px left margin, the
                 // 16 px icon, 6 px, the caption (its advance), 4 px, the close button (16 px with
                 // 1 px margins, a 10 px icon), then 5 px.
@@ -395,7 +410,8 @@ impl Shell {
     /// The window point Qt pops a session tab's menu at in the parity driver: the tab's
     /// QRect::center() (integer).
     pub fn session_tab_center(&self, index: usize, cx: &mut App) -> Option<(f32, f32)> {
-        let (x, w) = *self.session_tab_spans(cx).get(index)?;
+        let position = self.panel_tabs().iter().position(|&i| i == index)?;
+        let (x, w) = *self.session_tab_spans(cx).get(position)?;
         let left = m::LEFT_COLUMN + m::SPLITTER + 1. + x;
         let top = m::TITLE_ROW + 1.;
         Some(((left + (left + w - 1.)) / 2.).floor()).map(|cx_| (cx_, ((top + (top + m::DOCK_TITLE - 1.)) / 2.).floor()))
@@ -415,7 +431,7 @@ impl Shell {
             smart_size: tab.smart_size,
             // SessionPane::pointerCaptureAvailable: a connected desktop (capture is not ported).
             capture_available: false,
-            siblings: self.sessions.len(),
+            siblings: self.panel_tabs().len(),
         };
         let items = crate::menu::session_menu(&target);
         let Some(fonts) = qtext::fonts(cx) else { return };
@@ -435,6 +451,117 @@ impl Shell {
         self.with_clipboard(cx, |clipboards, host| clipboards.reset(host, id));
         if let Some(tab) = self.sessions.iter().find(|tab| tab.id == id) {
             tab.close(cx);
+        }
+        cx.notify();
+    }
+
+    /// The session panel's tabs (indices into `sessions`): a fullscreen session's dock
+    /// has left it.
+    pub fn panel_tabs(&self) -> Vec<usize> {
+        (0..self.sessions.len()).filter(|&i| !self.is_fullscreen(self.sessions[i].id)).collect()
+    }
+
+    pub fn is_fullscreen(&self, id: u64) -> bool {
+        self.fullscreen.iter().any(|entry| entry.id == id)
+    }
+
+    /// A fullscreen session's window and view.
+    pub fn fullscreen_window(&self, id: u64) -> Option<(AnyWindowHandle, Entity<crate::fullscreen::Fullscreen>)> {
+        self.fullscreen.iter().find(|entry| entry.id == id).map(|entry| (entry.handle, entry.view.clone()))
+    }
+
+    pub fn fullscreen_ids(&self) -> Vec<u64> {
+        self.fullscreen.iter().map(|entry| entry.id).collect()
+    }
+
+    pub fn session_focus_handle(&self, id: u64, cx: &App) -> Option<FocusHandle> {
+        self.sessions.iter().find(|tab| tab.id == id).map(|tab| tab.focus_handle(cx))
+    }
+
+    /// MainWindow::fullscreenPane: the session moves to its own fullscreen window (again:
+    /// back to its tab); the panel shows the next tab (the previous when it was last).
+    pub fn fullscreen_pane(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.is_fullscreen(id) {
+            self.exit_fullscreen(id, cx);
+            return;
+        }
+        let Some(index) = self.sessions.iter().position(|tab| tab.id == id) else { return };
+        let title = self.sessions[index].caption.clone();
+        let (bounds, parity, shown) = (self.window_bounds, self.parity, self.shown);
+        // The new window draws at once and reads the shell: open it once this update ends.
+        let shell = cx.weak_entity();
+        cx.defer(move |cx| {
+            let Some((handle, view)) = crate::fullscreen::open(shell.clone(), id, &title, bounds, parity, shown, cx) else { return };
+            let adopted = shell.update(cx, |this, cx| this.adopt_fullscreen(id, handle, view, cx)).unwrap_or(false);
+            if !adopted {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            }
+        });
+    }
+
+    /// The fullscreen window is open: the tab leaves its panel, which shows the next tab
+    /// (the previous when it was last).
+    fn adopt_fullscreen(&mut self, id: u64, handle: AnyWindowHandle, view: Entity<crate::fullscreen::Fullscreen>, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.sessions.iter().position(|tab| tab.id == id) else { return false };
+        if self.is_fullscreen(id) {
+            return false;
+        }
+        let panel = self.panel_tabs();
+        if self.active_session == Some(index) {
+            let position = panel.iter().position(|&i| i == index).unwrap_or(0);
+            self.active_session = panel.get(position + 1).or_else(|| position.checked_sub(1).and_then(|p| panel.get(p))).copied();
+        }
+        let events = cx.subscribe(&view, move |this, _, event: &crate::fullscreen::Event, cx| match event {
+            crate::fullscreen::Event::Exit => this.exit_fullscreen(id, cx),
+            // closeRequested → closePane.
+            crate::fullscreen::Event::Close => {
+                if let Some(index) = this.sessions.iter().position(|tab| tab.id == id) {
+                    this.close_session(index, cx);
+                }
+            }
+        });
+        self.fullscreen.push(FullscreenEntry { id, handle, view, _events: events });
+        // The session's view takes focus in its new window.
+        let focus = self.sessions[index].focus_handle(cx);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
+        });
+        cx.notify();
+        true
+    }
+
+    /// Closes a fullscreen session's window without returning it (it is closing).
+    fn retire_fullscreen(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        let Some(position) = self.fullscreen.iter().position(|entry| entry.id == id) else { return false };
+        let entry = self.fullscreen.remove(position);
+        let handle = entry.handle;
+        // The window may be dispatching the click that got here; remove it after.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        });
+        true
+    }
+
+    /// MainWindow::returnFromFullscreen: the session's tab returns to its panel, becomes
+    /// current and takes focus, and the main window comes forward.
+    pub fn exit_fullscreen(&mut self, id: u64, cx: &mut Context<Self>) {
+        if !self.retire_fullscreen(id, cx) {
+            return;
+        }
+        let Some(index) = self.sessions.iter().position(|tab| tab.id == id) else { return };
+        self.active_session = Some(index);
+        let focus = self.sessions[index].focus_handle(cx);
+        let parity = self.parity;
+        if let Some(main) = self.window_handle {
+            // Deferred: this may run inside the main window's own dispatch.
+            cx.defer(move |cx| {
+                let _ = main.update(cx, |_, window, cx| {
+                    window.focus(&focus, cx);
+                    if !parity {
+                        window.activate_window();
+                    }
+                });
+            });
         }
         cx.notify();
     }
@@ -485,12 +612,13 @@ impl Shell {
             // Every other tab of the panel, or those after this one.
             "actionTabDisconnectOthers" | "actionTabDisconnectRight" => {
                 let right_only = name == "actionTabDisconnectRight";
-                let others: Vec<u64> = self.sessions.iter().enumerate().filter(|(i, _)| *i != index && (!right_only || *i > index)).map(|(_, tab)| tab.id).collect();
+                let others: Vec<u64> = self.panel_tabs().into_iter().filter(|&i| i != index && (!right_only || i > index)).map(|i| self.sessions[i].id).collect();
                 for other in others {
                     self.disconnect_pane(other, cx);
                 }
             }
             "actionTabRename" => self.rename_pane(id, cx),
+            "actionTabFullscreen" => self.fullscreen_pane(id, cx),
             "actionTabMinimize" => {
                 if let Some(handle) = self.window_handle {
                     let _ = handle.update(cx, |_, window, _| window.minimize_window());
@@ -524,7 +652,17 @@ impl Shell {
             return Ok(());
         }
         if let (None, Some(index)) = (replace, self.sessions.iter().position(|s| s.profile == id)) {
-            self.active_session = Some(index);
+            // connectInPanel: an open session is shown (fullscreen when that was asked).
+            let before = self.fullscreen_on_open.len();
+            self.fullscreen_on_open.retain(|profile| profile != id);
+            if self.fullscreen_on_open.len() != before {
+                let tab_id = self.sessions[index].id;
+                if !self.is_fullscreen(tab_id) {
+                    self.fullscreen_pane(tab_id, cx);
+                }
+            } else if !self.is_fullscreen(self.sessions[index].id) {
+                self.active_session = Some(index);
+            }
             cx.notify();
             return Ok(());
         }
@@ -772,7 +910,12 @@ impl Shell {
         use crate::sessions::{StateChange, View};
         // ConnectionIcons::profile for the session dock's icon.
         let icon = self.document.as_ref().and_then(|doc| doc.get(&connect.profile)).map(|p| p.effective_str("icon").to_string()).unwrap_or_default();
+        // A fullscreen session returns to its tab before it is replaced there.
+        if let Some(id) = connect.replace {
+            self.exit_fullscreen(id, cx);
+        }
         let replace = connect.replace.and_then(|id| self.sessions.iter().position(|tab| tab.id == id));
+        let rdp_resolution = connect.rdp.resolution.clone();
         let mut tab = crate::sessions::SessionTab::open(connect, crate::config::icon_path(&icon, false), &self.data, cx)?;
         match replace {
             Some(index) => {
@@ -787,6 +930,10 @@ impl Shell {
         // MainWindow::attachSession's notification.
         self.notices.push(crate::notifications::Notice::information(format!("Opening {}", tab.description)));
         let profile = tab.profile.clone();
+        // Connect in full screen, or an RDP connection whose mRemoteNG resolution is Fullscreen.
+        let requested = self.fullscreen_on_open.iter().any(|p| *p == profile);
+        self.fullscreen_on_open.retain(|p| *p != profile);
+        let fullscreen = requested || (tab.protocol == "rdp" && rdp_resolution == "fullscreen");
         let subscription = match &tab.view {
             View::Desktop(view) => cx.subscribe(view, move |this, view, event, cx| this.desktop_event(&profile, view, event, cx)),
             View::Terminal(view) => cx.subscribe(view, move |this, _, change: &StateChange, cx| this.session_state(&profile, change.name, &change.detail, cx)),
@@ -802,6 +949,10 @@ impl Shell {
                 self.active_session = Some(self.sessions.len() - 1);
             }
         }
+        if fullscreen {
+            let id = self.sessions[self.active_session.unwrap_or(0)].id;
+            self.fullscreen_pane(id, cx);
+        }
         cx.notify();
         Ok(())
     }
@@ -810,6 +961,7 @@ impl Shell {
     /// failed, Warning when disconnected, with the status text unless connected.
     fn session_state(&mut self, profile: &str, name: &str, detail: &str, cx: &mut Context<Self>) {
         let Some(tab) = self.sessions.iter().find(|tab| tab.profile == profile) else { return };
+        let id = tab.id;
         let detail = detail.trim();
         let text = if detail.is_empty() || name == "connected" {
             format!("{}: {name}", tab.description)
@@ -822,6 +974,9 @@ impl Shell {
             "disconnected" => Notice::warning(text),
             _ => Notice::information(text),
         });
+        if name == "failed" || name == "disconnected" {
+            self.exit_fullscreen(id, cx);
+        }
         cx.notify();
     }
 
@@ -944,8 +1099,11 @@ impl Shell {
             .enumerate()
             .filter(|(_, tab)| matches!(tab.view, crate::sessions::View::Desktop(_)))
             .map(|(index, tab)| {
-                let focused = self.desktop_focused.iter().any(|(id, focused)| *id == tab.id && *focused);
-                let open = self.active_session == Some(index);
+                // A fullscreen session is open in its own window, focused there.
+                let (open, focused) = match self.fullscreen.iter().find(|entry| entry.id == tab.id) {
+                    Some(entry) => (true, entry.view.read(cx).focused()),
+                    None => (self.active_session == Some(index), self.desktop_focused.iter().any(|(id, focused)| *id == tab.id && *focused)),
+                };
                 (tab.id, tab.clipboard_available(cx) && open && (focused || self.parity_clipboard_focus))
             })
             .collect();
@@ -1081,7 +1239,7 @@ impl Shell {
     }
 
     /// The tree menu's commands. Others are not ported yet; picking them only closes the menu.
-    fn trigger(&mut self, name: &str, cx: &mut Context<Self>) -> Result<(), String> {
+    pub fn trigger(&mut self, name: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let Selection::Profile(id) = self.selection.clone() else { return Ok(()) };
         match name {
             // connectCommitted: a folder connects every connection beneath it.
@@ -1101,6 +1259,14 @@ impl Shell {
                     self.continue_folder_connect(cx);
                 }
             }
+            // connectWithOption(ConnectOption::Fullscreen): opens (or shows) it fullscreen.
+            "actionConnectFullscreen" => {
+                self.fullscreen_on_open.push(id.clone());
+                if let Err(error) = self.connect_profile(&id, cx) {
+                    self.fullscreen_on_open.retain(|profile| *profile != id);
+                    return Err(error);
+                }
+            }
             // disconnectSelected: ends every session of the item or beneath it and closes its tab.
             "actionTreeDisconnect" => {
                 let Some(doc) = &self.document else { return Ok(()) };
@@ -1116,6 +1282,9 @@ impl Shell {
 
     pub fn close_session(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.sessions.len() {
+            // MainWindow::closePane: a fullscreen session returns to its panel first.
+            let id = self.sessions[index].id;
+            self.retire_fullscreen(id, cx);
             let tab = self.sessions.remove(index);
             let id = tab.id;
             self.with_clipboard(cx, |clipboards, host| clipboards.remove(host, id));
@@ -1127,7 +1296,8 @@ impl Shell {
             }
             self.close_vnc_prompt(&tab.profile.clone(), cx);
             tab.close(cx);
-            self.active_session = if self.sessions.is_empty() { None } else { Some(index.min(self.sessions.len() - 1)) };
+            let panel = self.panel_tabs();
+            self.active_session = panel.iter().copied().find(|&i| i >= index).or_else(|| panel.last().copied());
             cx.notify();
         }
     }
@@ -1429,6 +1599,28 @@ pub fn dock_area(p: &Palette, x: f32, y: f32, w: f32, h: f32, title: &str, focus
         .child(at(0., m::DOCK_TITLE, bar_w, h - 2. - m::DOCK_TITLE).overflow_hidden().child(contents))
 }
 
+/// SessionPane: the status QLabel (16 px, hidden while connected), then the desktop
+/// or terminal; a desktop before its first frame shows the base color and its centered
+/// placeholder label ("VNC desktop\nWaiting for decoded frames.\n\n").
+pub(crate) fn session_body(tab: &crate::sessions::SessionTab, w: f32, h: f32, p: &Palette, cx: &App) -> Div {
+    let mut body = at(0., 0., w, h);
+    let status = tab.status(cx);
+    let top = if status.is_some() { 16. } else { 0. };
+    if let Some(status) = status {
+        body = body.child(at(0., 0., w, 16.).child(label(status, p.window_text).size_full()));
+    }
+    let mut area = at(0., top, w, h - top);
+    if let Some(desktop) = tab.desktop_label(cx) {
+        let text = format!("{desktop}\nWaiting for decoded frames.\n\n");
+        let lines = text.split('\n').count() as f32;
+        let block = lines * qtext::LINE_SPACING;
+        area = area.bg(p.base).child(
+            at(0., ((h - top - block) / 2.).floor(), w, block).child(qtext::label_paragraph(text, p.text, Weight::Regular, Align::Center).size_full()),
+        );
+    }
+    body.child(area.child(div().absolute().size_full().child(tab.element())))
+}
+
 impl Shell {
     /// A session panel: an ADS dock area (theme.qss `sessionPanel`) whose title bar holds one
     /// CDockWidgetTab per session, over the open SessionPane: its status label, then the
@@ -1442,7 +1634,8 @@ impl Shell {
         let strip_line = if focused { p.accent } else { p.mid };
         let mut strip = at(0., 0., w - 2., bar + 2.).bg(p.window).child(at(0., bar, w - 2., 2.).bg(strip_line));
         let spans = self.session_tab_spans(cx);
-        for (index, (tab, (tab_x, tab_w))) in self.sessions.iter().zip(spans).enumerate() {
+        for (index, (tab_x, tab_w)) in self.panel_tabs().into_iter().zip(spans) {
+            let tab = &self.sessions[index];
             let active = self.active_session == Some(index);
             let advance = qtext::fonts(cx).map(|f| f.width(&tab.caption, Weight::Regular, font::SIZE)).unwrap_or(0.).round();
             let label_x = 8. + 8. + 16. + 6.;
@@ -1489,26 +1682,8 @@ impl Shell {
         }
         let body_h = h - 2. - (bar + 2.);
         let mut body = at(0., bar + 2., w - 2., body_h);
-        if let Some(tab) = self.active_session.and_then(|i| self.sessions.get(i)) {
-            // SessionPane: the status QLabel (16 px, hidden while connected), then the view.
-            let status = tab.status(cx);
-            let top = if status.is_some() { 16. } else { 0. };
-            if let Some(status) = status {
-                body = body.child(at(0., 0., w - 2., 16.).child(label(status, p.window_text).size_full()));
-            }
-            let mut area = at(0., top, w - 2., body_h - top);
-            // DesktopView before its first frame: the base color and its centered placeholder
-            // label ("VNC desktop\nWaiting for decoded frames.\n\n").
-            if let Some(desktop) = tab.desktop_label(cx) {
-                let text = format!("{desktop}\nWaiting for decoded frames.\n\n");
-                let lines = text.split('\n').count() as f32;
-                let block = lines * qtext::LINE_SPACING;
-                area = area.bg(p.base).child(
-                    at(0., ((body_h - top - block) / 2.).floor(), w - 2., block)
-                        .child(qtext::label_paragraph(text, p.text, Weight::Regular, Align::Center).size_full()),
-                );
-            }
-            body = body.child(area.child(div().absolute().size_full().child(tab.element())));
+        if let Some(tab) = self.active_session.and_then(|i| self.sessions.get(i)).filter(|tab| !self.is_fullscreen(tab.id)) {
+            body = body.child(session_body(tab, w - 2., body_h, p, cx));
         }
         at(x, y, w, h).bg(p.window).border_1().border_color(p.button).child(strip).child(body)
     }
@@ -1833,7 +2008,7 @@ impl Shell {
     fn general_panel(&self, ctx: &Ctx, layout: &Layout, cx: &mut Context<Self>) -> Div {
         let p = ctx.p;
         let x = m::LEFT_COLUMN + m::SPLITTER;
-        if !self.sessions.is_empty() {
+        if !self.panel_tabs().is_empty() {
             return self.session_panel(ctx, x, m::TITLE_ROW, layout.width - x, layout.main_h, cx);
         }
         at(x, m::TITLE_ROW, layout.width - x, layout.main_h)

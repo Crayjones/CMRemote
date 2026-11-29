@@ -88,7 +88,10 @@ pub struct RemoteDesktopView {
     last_pointer: (u16, u16),
     wheel: [i64; 4],
     input_enabled: bool,
+    /// focusOutEvent's subscriptions, for the window the view is drawn in (a session
+    /// moves to its own window in fullscreen).
     focus_subscriptions: Vec<Subscription>,
+    focus_window: Option<AnyWindowHandle>,
     focus: FocusHandle,
     stats: FrameStats,
     second_start: Instant,
@@ -171,6 +174,7 @@ impl RemoteDesktopView {
             wheel: [0; 4],
             input_enabled: true,
             focus_subscriptions: Vec::new(),
+            focus_window: None,
             modifiers: Modifiers::default(),
             focus: cx.focus_handle(),
             stats: FrameStats::default(),
@@ -644,7 +648,9 @@ fn button_bit(button: MouseButton) -> u8 {
 
 impl Render for RemoteDesktopView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.focus_subscriptions.is_empty() {
+        if self.focus_window != Some(window.window_handle()) {
+            self.focus_window = Some(window.window_handle());
+            self.focus_subscriptions.clear();
             // focusOutEvent; VNC also releases when the window deactivates.
             self.focus_subscriptions.push(cx.on_blur(&self.focus, window, |view, _, _| view.release_input()));
             self.focus_subscriptions.push(cx.observe_window_activation(window, |view, window, _| {

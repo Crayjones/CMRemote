@@ -492,6 +492,70 @@
    }
   ]
  },
+ "fullscreen-session-vnc-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "A session in its own fullscreen window (Fullscreen on the session tab), with its connection bar; the window is kept off screen and grabbed (needs the VNC fixture)",
+  "grab": "fullscreenWindow",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "fullscreen-session-vnc-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-cancel",
+   "sleep 0.5",
+   "action actionTabFullscreen"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T21:04:57",
+  "windows": [
+   {
+    "h": 603.0,
+    "layer": 0,
+    "w": 1129.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "fullscreen-session-vnc-light": {
+  "active": false,
+  "app": "qt",
+  "description": "A session in its own fullscreen window (Fullscreen on the session tab), with its connection bar; the window is kept off screen and grabbed (needs the VNC fixture)",
+  "grab": "fullscreenWindow",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "fullscreen-session-vnc-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-cancel",
+   "sleep 0.5",
+   "action actionTabFullscreen"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T21:04:44",
+  "windows": [
+   {
+    "h": 603.0,
+    "layer": 0,
+    "w": 1129.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
  "main-default-dark": {
   "app": "qt",
   "description": "Startup layout, dark theme",
