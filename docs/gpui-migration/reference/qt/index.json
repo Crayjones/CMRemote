@@ -976,6 +976,44 @@
    }
   ]
  },
+ "menu-session-vnc-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Session tab context menu of a VNC session whose password prompt was cancelled (needs the VNC fixture)",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-session-vnc-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-cancel",
+   "sleep 0.5",
+   "menu session"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T21:50:49",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   },
+   {
+    "h": 340,
+    "layer": 101,
+    "w": 318,
+    "x": 611,
+    "y": 296
+   }
+  ]
+ },
  "menu-session-vnc-light": {
   "active": false,
   "app": "qt",
@@ -1110,6 +1148,34 @@
     "w": 270,
     "x": 411,
     "y": 343
+   }
+  ]
+ },
+ "session-vnc-password-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Main window with a VNC session waiting at the password prompt: session tab, status strip and state notifications (needs the VNC fixture)",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "session-vnc-password-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T21:50:41",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
    }
   ]
  },

@@ -169,6 +169,11 @@
   "near": 0.997404,
   "ssim": 0.998446
  },
+ "menu-session-vnc-dark": {
+  "exact": 0.987548,
+  "near": 0.998019,
+  "ssim": 0.998397
+ },
  "menu-session-vnc-light": {
   "exact": 0.989347,
   "near": 0.996433,
@@ -188,6 +193,11 @@
   "exact": 0.990504,
   "near": 0.996865,
   "ssim": 0.9994
+ },
+ "session-vnc-password-dark": {
+  "exact": 0.993062,
+  "near": 0.998913,
+  "ssim": 0.998437
  },
  "session-vnc-password-light": {
   "exact": 0.993758,

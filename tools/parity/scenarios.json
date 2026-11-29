@@ -305,6 +305,19 @@
    "recreate": "cmremote-gpui-vnc"
   },
   {
+   "name": "session-vnc-password-dark",
+   "description": "Main window with a VNC session waiting at the password prompt: session tab, status strip and state notifications (needs the VNC fixture)",
+   "theme": "dark",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2"
+   ],
+   "settle": 0.5,
+   "capture": "main",
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
    "name": "dialog-review-passwords-light",
    "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
    "theme": "light",
@@ -376,6 +389,21 @@
    "name": "menu-session-vnc-light",
    "description": "Session tab context menu of a VNC session whose password prompt was cancelled (needs the VNC fixture)",
    "theme": "light",
+   "fixture": "sessions",
+   "popups": true,
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-cancel",
+    "sleep 0.5",
+    "menu session"
+   ],
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "menu-session-vnc-dark",
+   "description": "Session tab context menu of a VNC session whose password prompt was cancelled (needs the VNC fixture)",
+   "theme": "dark",
    "fixture": "sessions",
    "popups": true,
    "steps": [
