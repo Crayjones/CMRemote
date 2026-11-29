@@ -43,7 +43,7 @@ command line.
 
 ## Results (macOS 27, Apple silicon)
 
-24 of 24 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
+25 of 25 pass. RDP and SSH logins go through the credentials prompt, or a saved password the Qt app wrote. The suite also passed after `fixtures.py down && up` rebuilt the fixtures from
 scratch. The full report is in `phase6/report.json`.
 
 | Test | Result |
@@ -53,7 +53,7 @@ scratch. The full report is in `phase6/report.json`.
 | `ssh_resize` | A window resize changes the grid from 124×39 to 189×67, and the remote `stty size` reports `67 189`. |
 | `ssh_wrong_password` | The session ends as failed. |
 | `ssh_unreachable` | A closed port fails cleanly. |
-| `vnc` | The server's VncAuth challenge opens the password prompt; login at 1280×800. A right-click opens the remote desktop menu, and Escape closes it. |
+| `vnc` | The server's VncAuth challenge opens the password prompt; login at 1280×800 (SmartSize then resizes it to the panel, see `vnc_smart_size`). A right-click opens the remote desktop menu, and Escape closes it. |
 | `vnc_wrong_password` | The session fails with `VncWorker`'s text: "The VNC server rejected the password. (Authentication failure)". |
 | `vnc_cancel` | Cancel in the prompt ends the attempt; the tab stays for Reconnect. |
 | `notifications` | Opening, state and Disconnecting notifications for a VNC login match the Qt app's. |
@@ -67,6 +67,7 @@ scratch. The full report is in `phase6/report.json`.
 | `rdp_keyboard` | GPUI key events dispatched through the window to the focused desktop view: `k`, Shift+`K`, `@` (no key code: Unicode) and Return reach the remote Tk app. |
 | `session_menu` | The session tab menu on a connected VNC session: items and enablement, Share clipboard turns sharing off, Disconnect keeps the tab (Disconnect then disabled), Reconnect signs in again in the same tab, Close tab closes it. |
 | `session_fullscreen` | Fullscreen on the session tab moves the session into its own window (kept off screen in parity runs) and out of the panel; the desktop keeps presenting frames there. Unpinned, the connection bar retracts 1.5 s after entering with the pointer away, returns when the pointer touches the top 3 px, stays while the pointer is within its reach and while pinned. Exit fullscreen returns the tab to its panel; the window's close button closes the session. Connect (with options) › Fullscreen opens a session straight into its window, and Close connection ends it. The driver sets the pointer position (`fullscreen-pointer`), since the parity window is never under the real pointer. |
+| `vnc_smart_size` | SmartSize (the profile default) resizes the TigerVNC desktop to the panel; the tab menu's SmartSize off restores the size the server started with (1280×800), on again follows the panel. The Qt app measured the same with its driver (896×546 / 1280×800 in a 1129×603 window). |
 | `rdp_clipboard`, `vnc_clipboard` | Session clipboard sharing in both directions against the app's private clipboard (parity runs never touch the user's). `clipboard-focus on` stands in for a focused desktop in an active window, since the parity app is never focused. The RDP fixture runs its clipboard mode (`tests/rdp-fixture/session_features.py`) in a fresh container; the VNC fixture image now includes `xclip`. |
 | `server_cursors` | Over the presented desktop the view shows the server's cursor (TigerVNC's XFCE pointer, the RDP session's 32×32 pointer at 64×64 device pixels on a 2× display); outside it, the local arrow. |
 
@@ -98,7 +99,7 @@ Status values:
 | VNC password prompt during the handshake (`VncCredentialsDialog`) | Verified | `vnc`, `vnc_wrong_password`, `vnc_cancel`; 3 references (98.5–99.3% exact). The session thread waits for the answer as `VncWorker` does; Cancel ends the attempt and keeps the tab. The username variant (VeNCrypt Plain) is ported but untested: the fixture uses VncAuth. |
 | Save to Connections from the prompt | Partial | Qt shows it only for Quick Connect sessions and hides it for saved profiles, as the port does. Quick Connect sessions are not ported, so the GPUI prompt never shows it. |
 | Reconnect, Connect with different credentials | Missing | |
-| Session tab context menu | Partial | `menu::session_menu` (MainWindow::sessionMenu): items, icons, check states and enablement as Qt (reference `menu-session-vnc-light`, 98.9% exact). Working: Reconnect and Connect with different credentials (same tab), Disconnect (the tab stays), Share clipboard, Close tab, Disconnect other tabs / tabs to the right, Minimize tab, and Rename tab (`rename.rs`: the window-modal QInputDialog with the title selected, references `dialog-rename-tab-light/dark` 97.3% / 98.9% exact, the rest is selected-text antialiasing; a trimmed, non-empty name becomes the title). The tab also activates on click and closes from its close button. Not ported yet: Terminal Settings, Save as connection, SmartSize's resizing (the check state is kept), Capture mouse, Move to panel, Transfer File and External Tools. Fullscreen: see below. |
+| Session tab context menu | Partial | `menu::session_menu` (MainWindow::sessionMenu): items, icons, check states and enablement as Qt (reference `menu-session-vnc-light`, 98.9% exact). Working: Reconnect and Connect with different credentials (same tab), Disconnect (the tab stays), Share clipboard, Close tab, Disconnect other tabs / tabs to the right, Minimize tab, and Rename tab (`rename.rs`: the window-modal QInputDialog with the title selected, references `dialog-rename-tab-light/dark` 97.3% / 98.9% exact, the rest is selected-text antialiasing; a trimmed, non-empty name becomes the title). The tab also activates on click and closes from its close button. Not ported yet: Terminal Settings, Save as connection, Capture mouse, Move to panel, Transfer File and External Tools. Fullscreen: see below. |
 | Multiple session panels, drag tabs, tear out to a window | Missing | Needs the custom docking layer (audit finding 2). |
 | Per-session fullscreen window with the floating bar | Verified | `fullscreen.rs` (FullscreenWindow, SessionFullscreenController): the session leaves its panel for its own window, which goes fullscreen; the connection bar (pin, title, Minimize, Exit fullscreen, Close connection) retracts and reveals with Qt's timings and 160 ms cubic slide, and the pin is shared by every window. Exit returns the tab to its panel as the current tab; the session ending, Close connection and the window's close button behave as in Qt; RDP connections whose resolution is Fullscreen and Connect in fullscreen open there. The bar's style icons are Qt's own pixmaps (`gpui/crates/assets/qt-style/`, saved by the Qt driver's `icon-of`). References `fullscreen-session-vnc-light/dark` (99.8% exact): the Qt driver keeps Qt's fullscreen window off screen (`WA_DontShowOnScreen`) and grabs it, so neither app takes over the display. Minimize leaves native fullscreen first (AppKit cannot miniaturize a fullscreen window) and returns to it from the Dock; that path is not covered by a test. The bar's tool tips wait for the tool tip port. `session_fullscreen`. |
 | Middle-click to close a tab | Missing | |
@@ -137,11 +138,12 @@ Status values:
 | Wrong password | Verified | `vnc_wrong_password` |
 | Keyboard and mouse | Verified | `vnc` (right-click menu, Escape). `VncDesktopView::key`: named keysyms (keypad, left/right modifiers, Command as Super), text keysyms (Latin-1 or Unicode), per-key held symbols released with the last key holding them; pointer clicks start inside the desktop and drags clamp; wheel pulses per 120 angle or 40 pixels with the 256-pulse limit; input released on focus loss and window deactivation. IME composition is not ported. |
 | Fit to window | Verified | Screenshot |
+| SmartSize (SmartSAspect / SmartSNo) | Verified | `vnc_smart_size`: on, `RdpDesktopFit` resizes the server desktop to the panel (ExtendedDesktopSize) and a desktop that cannot follow is scaled to fit; off, the desktop shows at one point per pixel, centered, scaled down only when larger than the panel (`actual_size`, unit-tested), and the server returns to the size of the connection's first frame. Reconnect takes the profile's value again, as `startVnc` does. Before this, GPUI never resized VNC desktops, unlike Qt. |
 | Lossless encodings and settings as `VncWorker` (no JPEG, same order, compression 6) | Ported | Fixed in Phase 7. |
 | VeNCrypt Plain/TLS/X509, certificate prompt | Missing | Only VncAuth is mapped. |
 | Username + password variant | Missing | |
 | Clipboard text | Verified | `vnc_clipboard`: host text reaches Xvnc as ISO 8859-1 cut text (other characters become `?`, as `latin1CutText`), and a server copy reaches the host clipboard. |
-| View-only | Missing | |
+| View-only | Ported | The profile's `view_only`: no keyboard, pointer or wheel input reaches the server, and the desktop is never resized. Not covered by a test. |
 
 ### SSH
 

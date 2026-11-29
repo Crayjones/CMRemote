@@ -2,22 +2,22 @@
  "ssh_password": {
   "pass": true,
   "detail": "password login with no host-key prompt and nothing saved, as Qt; command output read back",
-  "seconds": 1.38
+  "seconds": 0.9
  },
  "ssh_key": {
   "pass": true,
   "detail": "ed25519 key login",
-  "seconds": 0.67
+  "seconds": 0.66
  },
  "ssh_resize": {
   "pass": true,
   "detail": "window resize 124x39 -> 189x67; the remote pty reports 67 189",
-  "seconds": 0.71
+  "seconds": 0.76
  },
  "ssh_wrong_password": {
   "pass": true,
   "detail": "wrong password ends the session as failed: ssh failed 124x37 6",
-  "seconds": 0.33
+  "seconds": 0.28
  },
  "ssh_unreachable": {
   "pass": true,
@@ -27,37 +27,37 @@
  "vnc": {
   "pass": true,
   "detail": "VncAuth login, 1280x800 desktop; right-click opened the desktop menu and Escape closed it",
-  "seconds": 11.87
+  "seconds": 13.31
  },
  "vnc_wrong_password": {
   "pass": true,
   "detail": "wrong password: vnc failed:The_VNC_server_rejected_the_password._(Authentication_failure) 0x0 0 0",
-  "seconds": 3.94
+  "seconds": 4.08
  },
  "vnc_cancel": {
   "pass": true,
   "detail": "Cancel in the VNC prompt ends the attempt and keeps the tab",
-  "seconds": 4.16
+  "seconds": 3.02
  },
  "notifications": {
   "pass": true,
   "detail": "Opening, state and Disconnecting notifications match the Qt app for a VNC login",
-  "seconds": 4.46
+  "seconds": 5.08
  },
  "rdp": {
   "pass": true,
   "detail": "NLA login, 897x530 desktop; typed keys and a click arrived in the remote app",
-  "seconds": 4.88
+  "seconds": 5.3
  },
  "rdp_wrong_password": {
   "pass": true,
   "detail": "wrong password: xrdp shows its login screen; the user session receives nothing",
-  "seconds": 6.73
+  "seconds": 5.74
  },
  "tabs": {
   "pass": true,
   "detail": "connecting an open profile shows its tab; disconnect closes tabs",
-  "seconds": 0.12
+  "seconds": 0.1
  },
  "tree_menu": {
   "pass": true,
@@ -67,56 +67,61 @@
  "folder_connect": {
   "pass": true,
   "detail": "folder Connect prompts for each connection in turn and opens both sessions",
-  "seconds": 0.44
+  "seconds": 0.34
  },
  "ssh_saved": {
   "pass": true,
   "detail": "the saved SSH password signs in with no prompt",
-  "seconds": 1.25
+  "seconds": 1.22
  },
  "vnc_saved": {
   "pass": true,
   "detail": "the saved VNC password answers the handshake with no prompt: vnc connected 1280x800 2 1",
-  "seconds": 4.2
+  "seconds": 3.91
  },
  "rdp_saved": {
   "pass": true,
   "detail": "the saved RDP password signs in with no prompt: rdp connected 897x530 4 1",
-  "seconds": 1.35
+  "seconds": 1.29
  },
  "review_passwords": {
   "pass": true,
   "detail": "a native file asks to review its passwords: Cancel connects nothing, Yes signs in with the saved password",
-  "seconds": 8.8
+  "seconds": 8.16
  },
  "server_cursors": {
   "pass": true,
   "detail": "vnc bitmap 16x24 shown 22x33@1,1; rdp bitmap 32x32 shown 64x64@0,0",
-  "seconds": 5.68
+  "seconds": 7.05
  },
  "rdp_clipboard": {
   "pass": true,
   "detail": "remote copy (newline, emoji) reaches the host clipboard; host text pastes remotely; a blurred session fetches nothing",
-  "seconds": 15.73
+  "seconds": 18.0
  },
  "vnc_clipboard": {
   "pass": true,
   "detail": "host text reaches the server as ISO 8859-1 cut text; a server copy reaches the host clipboard",
-  "seconds": 4.75
+  "seconds": 4.52
  },
  "session_menu": {
   "pass": true,
   "detail": "items and enablement as Qt; Share clipboard toggles; Disconnect keeps the tab; Reconnect reuses it; Rename tab renames it; Close tab closes it",
-  "seconds": 9.32
+  "seconds": 8.1
  },
  "rdp_keyboard": {
   "pass": true,
   "detail": "k, Shift+K, @ (Unicode) and Return arrive as the Qt app sends them: k Shift_L K at Return",
-  "seconds": 5.06
+  "seconds": 4.81
  },
  "session_fullscreen": {
   "pass": true,
   "detail": "the tab moves to its own window and back; the session draws there; the bar retracts, reveals, stays in reach and when pinned; closing the window closes the session; Connect in fullscreen opens there and Close connection ends it",
-  "seconds": 14.71
+  "seconds": 15.04
+ },
+ "vnc_smart_size": {
+  "pass": true,
+  "detail": "SmartSize on: 898x546 (the panel); off: 1280x800 (the server's own); on again: 898x546",
+  "seconds": 5.77
  }
 }

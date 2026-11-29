@@ -607,6 +607,10 @@ impl Shell {
             "actionTabSmartSize" => {
                 let tab = &mut self.sessions[index];
                 tab.smart_size = !tab.smart_size;
+                let enabled = tab.smart_size;
+                if let crate::sessions::View::Desktop(view) = &tab.view {
+                    view.update(cx, |view, cx| view.set_smart_size(enabled, cx));
+                }
             }
             "actionTabClose" => self.close_session(index, cx),
             // Every other tab of the panel, or those after this one.
@@ -696,6 +700,11 @@ impl Shell {
             screen: self.screen_size,
             // The connection's Clipboard (inheriting Settings' default).
             clipboard: e.get("clipboard").and_then(|v| v.as_bool()).unwrap_or(false),
+            // RdpTarget: smart_size defaults to "aspect" (on); "off" keeps the server's size.
+            view: cmremote_remote_view::ViewOptions {
+                smart_size: e.get("smart_size").and_then(|v| v.as_str()).unwrap_or("aspect") != "off",
+                view_only: e.get("view_only").and_then(|v| v.as_bool()).unwrap_or(false),
+            },
             replace,
             prompt_only,
         };
@@ -919,8 +928,8 @@ impl Shell {
         let mut tab = crate::sessions::SessionTab::open(connect, crate::config::icon_path(&icon, false), &self.data, cx)?;
         match replace {
             Some(index) => {
+                // startVnc takes SmartSize from the profile again.
                 tab.id = self.sessions[index].id;
-                tab.smart_size = self.sessions[index].smart_size;
             }
             None => {
                 tab.id = self.next_session_id;

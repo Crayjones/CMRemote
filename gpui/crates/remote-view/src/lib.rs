@@ -45,6 +45,8 @@ pub struct FrameStats {
 /// six times, until a frame confirms the requested size.
 #[derive(Default)]
 struct DesktopFit {
+    /// RDP dynamic resize; VNC SmartSize on and not view-only (SessionPane's setConnected).
+    enabled: bool,
     viewport: Option<(u32, u32)>,
     desktop: Option<(u32, u32)>,
     connected: bool,
@@ -57,12 +59,34 @@ const FIT_ATTEMPTS: u32 = 6;
 
 impl DesktopFit {
     fn pending(&self) -> bool {
-        self.connected && self.available && self.viewport.is_some() && self.desktop.is_some() && self.desktop != self.viewport
+        self.enabled && self.connected && self.available && self.viewport.is_some() && self.desktop.is_some() && self.desktop != self.viewport
+    }
+}
+
+/// How a session is presented (SessionPane's VNC SmartSize and view-only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewOptions {
+    /// VNC SmartSize (SmartSAspect): the server desktop follows the panel, and a desktop
+    /// that cannot follow is scaled to fit. Off (SmartSNo) shows it at actual size, scaled
+    /// down only when larger than the panel.
+    pub smart_size: bool,
+    /// VNC view-only: no input, and the desktop is never resized.
+    pub view_only: bool,
+}
+
+impl Default for ViewOptions {
+    fn default() -> Self {
+        Self { smart_size: true, view_only: false }
     }
 }
 
 pub struct RemoteDesktopView {
     session: Option<Session>,
+    options: ViewOptions,
+    /// DesktopView::actualSize_ (VNC with SmartSize off).
+    actual_size: bool,
+    /// SessionPane::vncNativeSize_: the size of the connection's first frame.
+    native_size: Option<(u32, u32)>,
     /// RDP sessions follow the panel size (None for VNC).
     fit: Option<DesktopFit>,
     /// The size the desktop surface was last laid out at.
@@ -108,9 +132,11 @@ pub enum RemoteDesktopEvent {
 impl EventEmitter<RemoteDesktopEvent> for RemoteDesktopView {}
 
 impl RemoteDesktopView {
-    pub fn connect(target: Target, cx: &mut Context<Self>) -> Self {
+    pub fn connect(target: Target, options: ViewOptions, cx: &mut Context<Self>) -> Self {
+        let vnc = matches!(target, Target::Vnc { .. });
         let fit = match &target {
-            Target::Rdp { options, .. } if options.dynamic_resize() => Some(DesktopFit::default()),
+            Target::Rdp { options, .. } if options.dynamic_resize() => Some(DesktopFit { enabled: true, ..Default::default() }),
+            Target::Vnc { .. } => Some(DesktopFit { enabled: options.smart_size && !options.view_only, ..Default::default() }),
             _ => None,
         };
         let (frame_tx, mut frame_rx) = futures::channel::mpsc::unbounded::<()>();
@@ -172,7 +198,10 @@ impl RemoteDesktopView {
             vnc_keys: Default::default(),
             last_pointer: (0, 0),
             wheel: [0; 4],
-            input_enabled: true,
+            input_enabled: !(vnc && options.view_only),
+            options,
+            actual_size: vnc && !options.smart_size,
+            native_size: None,
             focus_subscriptions: Vec::new(),
             focus_window: None,
             modifiers: Modifiers::default(),
@@ -201,6 +230,35 @@ impl RemoteDesktopView {
             fit.timer = None;
         }
         self.status = "Disconnected — use Reconnect or close this tab".into();
+    }
+
+    pub fn smart_size(&self) -> bool {
+        self.options.smart_size
+    }
+
+    /// SessionPane::setVncSmartSize: on, the desktop follows the panel; off, it is shown
+    /// at actual size and the server goes back to the resolution it started with.
+    pub fn set_smart_size(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if !self.is_vnc() || self.options.smart_size == enabled {
+            return;
+        }
+        self.options.smart_size = enabled;
+        self.actual_size = !enabled;
+        let view_only = self.options.view_only;
+        let mut restore = None;
+        if let Some(fit) = &mut self.fit {
+            fit.enabled = enabled && !view_only;
+            fit.attempts = 0;
+            fit.timer = None;
+            if !enabled && fit.connected && !view_only && self.native_size.is_some() && fit.desktop != self.native_size {
+                restore = self.native_size;
+            }
+        }
+        if let (Some(session), Some((w, h))) = (&self.session, restore) {
+            session.resize(w, h);
+        }
+        self.schedule_fit(cx);
+        cx.notify();
     }
 
     /// Shows a status text in place of the desktop (SessionPane's status label).
@@ -628,6 +686,17 @@ pub fn fit(bounds: Bounds<Pixels>, (w, h): (u32, u32)) -> Bounds<Pixels> {
     Bounds::new(origin, fitted)
 }
 
+/// DesktopView::presentationRect with actualSize_: the desktop at one point per pixel,
+/// centered (integer division), unless it is larger than `bounds` (then `fit`).
+pub fn actual_size(bounds: Bounds<Pixels>, (w, h): (u32, u32)) -> Bounds<Pixels> {
+    let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    if w as f32 > bw || h as f32 > bh {
+        return fit(bounds, (w, h));
+    }
+    let origin = bounds.origin + point(px(((bw - w as f32) / 2.).floor()), px(((bh - h as f32) / 2.).floor()));
+    Bounds::new(origin, size(px(w as f32), px(h as f32)))
+}
+
 /// Window position → desktop pixel through a fit, clamped to the desktop
 /// (letterbox bars map to the nearest edge pixel).
 pub fn map_to_desktop(image: Bounds<Pixels>, (w, h): (u32, u32), position: Point<Pixels>) -> (u32, u32) {
@@ -668,12 +737,16 @@ impl Render for RemoteDesktopView {
         if let (Some(fit), Some(image)) = (&mut self.fit, &self.image) {
             let size = image.size(0);
             let desktop = Some((size.width.0 as u32, size.height.0 as u32));
+            if self.native_size.is_none() {
+                self.native_size = desktop;
+            }
             if fit.desktop != desktop {
                 fit.desktop = desktop;
                 self.schedule_fit(cx);
             }
         }
         let image = self.image.clone();
+        let actual = self.actual_size;
         let placement = self.placement.clone();
         let laid_out = self.laid_out.clone();
         let view = cx.entity().downgrade();
@@ -692,7 +765,7 @@ impl Render for RemoteDesktopView {
                 let Some(image) = image else { placement.set(None); return };
                 let pixels = image.size(0);
                 let (w, h) = (pixels.width.0 as u32, pixels.height.0 as u32);
-                let target = fit(bounds, (w, h));
+                let target = if actual { actual_size(bounds, (w, h)) } else { fit(bounds, (w, h)) };
                 placement.set(Some(Placement { image: target, desktop: (w, h) }));
                 let _ = window.paint_image(target, target, Corners::default(), image, 0, false);
             },
@@ -747,11 +820,20 @@ impl Render for RemoteDesktopView {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: gpui_kit's `test` macro would shadow the built-in #[test].
-    use super::{fit, map_to_desktop};
+    use super::{actual_size, fit, map_to_desktop};
     use gpui_kit::{point, px, size, Bounds, Pixels};
 
     fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    #[test]
+    fn actual_size_centers_one_point_per_pixel_and_fits_when_larger() {
+        // A 640×480 desktop in a 1129×571 panel: actual size, centered by integer division.
+        let image = actual_size(bounds(0., 32., 1129., 571.), (640, 480));
+        assert_eq!(image, bounds(244., 77., 640., 480.));
+        // Larger than the panel: scaled down like `fit`.
+        assert_eq!(actual_size(bounds(0., 32., 1129., 571.), (1280, 800)), fit(bounds(0., 32., 1129., 571.), (1280, 800)));
     }
 
     #[test]

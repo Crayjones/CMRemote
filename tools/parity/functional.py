@@ -549,6 +549,29 @@ def session_fullscreen(t):
             'and when pinned; closing the window closes the session; Connect in fullscreen opens there and Close connection ends it')
 
 
+def vnc_smart_size(t):
+    # SessionPane::setVncSmartSize: SmartSize (the profile default "aspect") resizes the
+    # server desktop to the panel; turning it off restores the size the server started
+    # with; on again follows the panel. Measured the same in the Qt app (896x546 / 1280x800).
+    fresh_vnc()
+    t.c.send('connect vnc-saved')
+    size = lambda r: r.split()[2] if r.startswith('vnc connected') else ''
+    t.until('the desktop resized to the panel', lambda r: size(r) not in ('', '1280x800'), 'session-state', timeout=20)
+    fitted = size(t.ask('session-state'))
+
+    def toggle():
+        t.c.send('menu session')
+        t.c.send('menu-pick actionTabSmartSize')
+
+    toggle()
+    t.until('the native size back', lambda r: size(r) == '1280x800', 'session-state', timeout=10)
+    toggle()
+    t.until('the panel size again', lambda r: size(r) == fitted, 'session-state', timeout=10)
+    t.c.send('menu session')
+    t.c.send('menu-pick actionTabClose')
+    return f'SmartSize on: {fitted} (the panel); off: 1280x800 (the server\'s own); on again: {fitted}'
+
+
 def rdp_keyboard(t):
     # GPUI key events through the window's dispatch to the desktop view's Qt key handling:
     # letters by Qt key code, Shift as its own key, a symbol with no key code as Unicode.
@@ -690,7 +713,7 @@ def review_passwords(t):
 TESTS = [ssh_password, ssh_key, ssh_resize, ssh_wrong_password, ssh_unreachable, vnc, vnc_wrong_password, vnc_cancel, notifications,
          rdp, rdp_wrong_password, tabs, tree_menu, folder_connect, ssh_saved, vnc_saved, rdp_saved, review_passwords,
          server_cursors, rdp_clipboard, vnc_clipboard, session_menu, rdp_keyboard,
-         session_fullscreen]
+         session_fullscreen, vnc_smart_size]
 
 
 def main():

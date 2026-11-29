@@ -35,6 +35,8 @@ pub struct Connect {
     /// Share the clipboard once connected (the connection's Clipboard, or the RDP
     /// prompt's "Allow text clipboard sharing for this session").
     pub clipboard: bool,
+    /// VNC: SmartSize (the profile's smart_size other than "off") and view-only.
+    pub view: cmremote_remote_view::ViewOptions,
     /// Reconnect: the session tab to reopen in place, and whether to ask for credentials
     /// even when a saved password exists ("Connect with different credentials…").
     pub replace: Option<u64>,
@@ -93,7 +95,7 @@ pub struct SessionTab {
     /// SessionPane::connected_ and the clipboard consent the session started with.
     pub connected: bool,
     pub clipboard_consent: bool,
-    /// SessionPane::vncSmartSize (the tab menu's SmartSize; its resizing is not ported yet).
+    /// SessionPane::vncSmartSize (the tab menu's SmartSize).
     pub smart_size: bool,
 }
 
@@ -140,7 +142,7 @@ impl SessionTab {
                     // RdpConfig::graphicsPolicy's default.
                     gfx: true,
                 };
-                View::Desktop(cx.new(|cx| RemoteDesktopView::connect(target, cx)))
+                View::Desktop(cx.new(|cx| RemoteDesktopView::connect(target, Default::default(), cx)))
             }
             "vnc" => {
                 let target = Target::Vnc {
@@ -149,7 +151,8 @@ impl SessionTab {
                     username: connect.username.clone(),
                     password: connect.password.clone(),
                 };
-                View::Desktop(cx.new(|cx| RemoteDesktopView::connect(target, cx)))
+                let options = connect.view;
+                View::Desktop(cx.new(|cx| RemoteDesktopView::connect(target, options, cx)))
             }
             "ssh" => {
                 let auth = if connect.key_path.is_empty() {
@@ -173,7 +176,7 @@ impl SessionTab {
             subscriptions: Vec::new(),
             connected: false,
             clipboard_consent: connect.clipboard,
-            smart_size: true,
+            smart_size: connect.view.smart_size,
         })
     }
 

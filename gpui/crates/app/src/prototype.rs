@@ -62,7 +62,7 @@ pub fn run(args: &[String]) {
             ..Default::default()
         };
         let started = Instant::now();
-        let (_, view) = gpui_kit::open_window(options, cx, |_, cx| cx.new(|cx| RemoteDesktopView::connect(target, cx)))
+        let (_, view) = gpui_kit::open_window(options, cx, |_, cx| cx.new(|cx| RemoteDesktopView::connect(target, Default::default(), cx)))
             .expect("failed to open window");
         if let Some(seconds) = seconds {
             cx.spawn(async move |cx| {
