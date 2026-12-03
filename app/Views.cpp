@@ -1,5 +1,6 @@
 #include "Views.h"
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <atomic>
 #include <QFile>
 #include <QEnterEvent>
@@ -34,8 +35,14 @@ void DesktopView::prepareWindow(QWidget* window) {
     Q_UNUSED(window);
 #endif
 }
+#ifdef Q_OS_MACOS
+void rmNativeTrackControlClick(); // NativeWindowMac.mm
+#endif
 DesktopView::DesktopView(bool mock, QWidget* parent) : QRhiWidget(parent), mock_(mock) {
     setFocusPolicy(Qt::StrongFocus);
+#ifdef Q_OS_MACOS
+    if (QGuiApplication::platformName() == "cocoa") rmNativeTrackControlClick();
+#endif
     // RDP sends physical scancodes; the remote layout composes text. Without an
     // input method macOS does not show the press-and-hold accent picker.
     setAttribute(Qt::WA_InputMethodEnabled, false);
@@ -376,6 +383,7 @@ quint32 DesktopView::scanCode(int key) {
 }
 #ifdef Q_OS_MACOS
 bool rmNativeIsoKeyboard(); // NativeWindowMac.mm
+bool rmNativeControlClick();
 #endif
 quint32 DesktopView::physicalScanCode(quint32 nativeScanCode, quint32 nativeVirtualKey, bool isoKeyboard) {
 #if defined(Q_OS_MACOS)
@@ -505,14 +513,27 @@ void DesktopView::focusOutEvent(QFocusEvent* e) {
     for (auto flag : heldButtons_) emit pointerInput(flag, quint16(lastPointer_.x()), quint16(lastPointer_.y()));
     heldButtons_.clear(); chordDown_.clear(); chordArmed_ = false; setPointerCaptured(false); refreshRemoteCursor(); QWidget::focusOutEvent(e);
 }
+Qt::MouseButton DesktopView::sessionButton(QMouseEvent* e, bool down) {
+#ifdef Q_OS_MACOS
+    if (e->button() == Qt::RightButton) {
+        // Qt also reports the release of a Control-click as the right button.
+        if (down) controlClick_ = rmNativeControlClick();
+        if (controlClick_) { controlClick_ = down; return Qt::LeftButton; }
+    }
+#else
+    Q_UNUSED(down);
+#endif
+    return e->button();
+}
 void DesktopView::pointer(QMouseEvent* e, bool down, bool button) {
     cursorPosition_ = e->position().toPoint(); cursorInside_ = rect().contains(cursorPosition_); refreshRemoteCursor();
     if (mock_) { emit mockInput(QString("Pointer %1,%2").arg(int(e->position().x())).arg(int(e->position().y()))); return; }
     if (pointerCaptured()) {
         // Captured: motion comes from raw deltas; buttons act at the remote pointer.
         if (!button) { capture_->moved(e->position().toPoint()); return; }
-        if (e->button() != Qt::LeftButton && e->button() != Qt::RightButton && e->button() != Qt::MiddleButton) return;
-        quint16 flags = e->button() == Qt::LeftButton ? 0x1000 : e->button() == Qt::RightButton ? 0x2000 : 0x4000;
+        const auto pressed = sessionButton(e, down);
+        if (pressed != Qt::LeftButton && pressed != Qt::RightButton && pressed != Qt::MiddleButton) return;
+        quint16 flags = pressed == Qt::LeftButton ? 0x1000 : pressed == Qt::RightButton ? 0x2000 : 0x4000;
         if (down) { heldButtons_.insert(flags); flags |= 0x8000; } else heldButtons_.remove(flags);
         if (relativeSupported_) emit relativePointerInput(flags, 0, 0);
         else emit pointerInput(flags, quint16(lastPointer_.x()), quint16(lastPointer_.y()));
@@ -520,12 +541,13 @@ void DesktopView::pointer(QMouseEvent* e, bool down, bool button) {
     }
     const QRect r = presentationRect();
     if (frame_.isNull() || (!r.contains(e->position().toPoint()) && heldButtons_.isEmpty())) return;
-    if (button && e->button() != Qt::LeftButton && e->button() != Qt::RightButton && e->button() != Qt::MiddleButton) return;
+    const auto pressed = button ? sessionButton(e, down) : Qt::NoButton;
+    if (button && pressed != Qt::LeftButton && pressed != Qt::RightButton && pressed != Qt::MiddleButton) return;
     const auto x = quint16(std::clamp(int((e->position().x() - r.x()) * frame_.width() / r.width()), 0, frame_.width() - 1));
     const auto y = quint16(std::clamp(int((e->position().y() - r.y()) * frame_.height() / r.height()), 0, frame_.height() - 1));
     quint16 flags = 0x0800; // PTR_FLAGS_MOVE
     if (button) {
-        flags = e->button() == Qt::LeftButton ? 0x1000 : e->button() == Qt::RightButton ? 0x2000 : 0x4000;
+        flags = pressed == Qt::LeftButton ? 0x1000 : pressed == Qt::RightButton ? 0x2000 : 0x4000;
         if (down) { heldButtons_.insert(flags); flags |= 0x8000; }
         else heldButtons_.remove(flags);
     }

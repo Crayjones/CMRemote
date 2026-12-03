@@ -94,6 +94,10 @@ protected:
     void mousePressEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
     void wheelEvent(QWheelEvent*) override;
+    // The button a press or release sends to the remote. macOS: Qt reports a
+    // Control-click as the right button, but the session gets a left click with
+    // Control held (Control reaches the remote as its own key).
+    Qt::MouseButton sessionButton(QMouseEvent* event, bool down);
     // Shared fit mapping/cursor presentation, not protocol input state.
     QRect presentationRect() const;
     bool mapPointer(QPointF position, QPoint& remote, bool clamp = false) const;
@@ -117,7 +121,7 @@ private:
     bool cursorInside_ = false, pointerDragActive_ = false;
     std::unique_ptr<PointerCapture> capture_;
     bool captureAllowed_ = false, relativeSupported_ = false, chordArmed_ = false, chordClean_ = false;
-    bool actualSize_ = false;
+    bool actualSize_ = false, controlClick_ = false;
     QSet<int> chordDown_;
     double fractionX_ = 0, fractionY_ = 0;
     void refreshRemoteCursor(bool rebuild = false);

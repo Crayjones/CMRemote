@@ -261,7 +261,7 @@ void VncDesktopView::sendPointer(quint8 mask) {
 void VncDesktopView::pointer(QMouseEvent* event, bool down, bool button) {
     event->accept(); trackPointer(event->position());
     if (!inputEnabled_) return;
-    const auto bit = button ? buttonMask(event->button()) : quint8(0);
+    const auto bit = button ? buttonMask(sessionButton(event, down)) : quint8(0);
     if (button && (!bit || (!down && !(heldButtons_ & bit)))) return;
     QPoint remote;
     // A new click must start inside the desktop even when another button is held.

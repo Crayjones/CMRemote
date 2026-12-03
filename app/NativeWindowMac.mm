@@ -56,6 +56,20 @@ QSize rmNativeTitleBarInset(QWidget* widget) {
 // The current hardware keyboard is an ISO layout (Apple swaps two key codes on those).
 bool rmNativeIsoKeyboard() { return KBGetLayoutType(LMGetKbdType()) == kKeyboardISO; }
 
+namespace { bool controlClick = false; }
+// Qt reports a Control-click as the right button. Record whether the latest mouse
+// press was really a left press with Control held; a session view asks this.
+void rmNativeTrackControlClick() {
+    static bool installed = false;
+    if (installed) return;
+    installed = true;
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown handler:^NSEvent*(NSEvent* event) {
+        controlClick = event.type == NSEventTypeLeftMouseDown && (event.modifierFlags & NSEventModifierFlagControl);
+        return event;
+    }];
+}
+bool rmNativeControlClick() { return controlClick; }
+
 namespace {
 // Windows that may not become key while an activation lands on a fullscreen window.
 NSHashTable<NSWindow*>* refusingKey() {
