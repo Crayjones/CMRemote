@@ -112,6 +112,42 @@ void SessionFullscreenController::track() {
     else if (now - awaySince_ >= RetractDelayMs) { awaySince_ = -1; place(false, true); }
 }
 SessionFullscreenController::~SessionFullscreenController() { exit(); }
+bool SessionFullscreenController::hasBar() { return QGuiApplication::platformName() != "cocoa"; }
+void SessionFullscreenController::minimize() {
+    if (!active_) return;
+    ++generation_; minimizing_ = true; minimized_ = false; minimizeChecks_ = 0; window_->showMinimized(); minimizer_->start();
+}
+void SessionFullscreenController::closeSession() {
+    if (!active_) return;
+    const QPointer<SessionPane> target = pane_;
+    exit(); if (target) emit closeRequested(target);
+}
+void SessionFullscreenController::buildBar(SessionPane* pane, const QString& title) {
+    // An overlay, not a layout row: the session keeps the whole screen.
+    auto* row = new QWidget(surface()); row_ = row; row->setObjectName("fullscreenControlsRow");
+    auto* centered = new QHBoxLayout(row); centered->setContentsMargins(0, 0, 0, 0);
+    auto* bar = new QFrame(row); bar_ = bar; bar->setObjectName("fullscreenBar"); bar->setFrameShape(QFrame::StyledPanel);
+    bar->setAutoFillBackground(true); bar->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed); bar->setMaximumWidth(500);
+    auto* controls = new QHBoxLayout(bar); controls->setContentsMargins(8, 3, 8, 3); controls->setSpacing(4);
+    auto* pin = new QToolButton(bar); pin_ = pin; pin->setObjectName("pinFullscreenBar"); pin->setCheckable(true);
+    pin->setIcon(pinIcon(bar->palette().color(QPalette::ButtonText))); pin->setAccessibleName("Pin bar");
+    pin->setFixedSize(28, 26); controls->addWidget(pin);
+    auto* label = new QLabel(title, bar); label->setObjectName("fullscreenTitle"); label->setTextFormat(Qt::PlainText);
+    label->setToolTip(title); label->setFixedWidth(240); controls->addWidget(label, 1);
+    const auto button = [&](const char* name, const QString& text, QStyle::StandardPixmap icon) {
+        auto* control = new QToolButton(bar); control->setObjectName(name); control->setIcon(bar->style()->standardIcon(icon));
+        control->setAccessibleName(text); control->setToolTip(text); control->setFixedSize(28, 26); controls->addWidget(control); return control;
+    };
+    auto* minimize = button("minimizeFullscreenConnection", "Minimize", QStyle::SP_TitleBarMinButton);
+    auto* leave = button("exitSessionFullscreen", "Exit fullscreen", QStyle::SP_TitleBarNormalButton);
+    auto* close = button("closeFullscreenConnection", "Close connection", QStyle::SP_TitleBarCloseButton);
+    centered->addWidget(bar); row->show(); surface()->installEventFilter(this);
+    connect(pin, &QToolButton::toggled, this, &SessionFullscreenController::setPinned);
+    setPinned(pinned_); place(true, false); tracker_->start();
+    connect(minimize, &QToolButton::clicked, this, &SessionFullscreenController::minimize);
+    connect(leave, &QToolButton::clicked, this, &SessionFullscreenController::exit);
+    connect(close, &QToolButton::clicked, this, [this, target = QPointer<SessionPane>(pane)] { if (pane_ == target) closeSession(); });
+}
 // The window's dock manager, which the session's dock fills.
 QWidget* SessionFullscreenController::surface() const { return window_->centralWidget(); }
 SessionPane* SessionFullscreenController::target() const { return pane_.data(); }
@@ -135,36 +171,7 @@ void SessionFullscreenController::enter(SessionPane* pane, const QString& title)
     if (auto* status = window_->findChild<QStatusBar*>(QString(), Qt::FindDirectChildrenOnly)) suppress(status);
     // menuBar() would create an empty bar when the menus live in a toolbar (suppressed above).
     if (auto* menu = qobject_cast<QMenuBar*>(window_->menuWidget()); menu && !menu->isNativeMenuBar()) suppress(menu);
-    // An overlay, not a layout row: the session keeps the whole screen.
-    auto* row = new QWidget(surface()); row_ = row; row->setObjectName("fullscreenControlsRow");
-    auto* centered = new QHBoxLayout(row); centered->setContentsMargins(0, 0, 0, 0);
-    auto* bar = new QFrame(row); bar_ = bar; bar->setObjectName("fullscreenBar"); bar->setFrameShape(QFrame::StyledPanel);
-    bar->setAutoFillBackground(true); bar->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed); bar->setMaximumWidth(500);
-    auto* controls = new QHBoxLayout(bar); controls->setContentsMargins(8, 3, 8, 3); controls->setSpacing(4);
-    auto* pin = new QToolButton(bar); pin_ = pin; pin->setObjectName("pinFullscreenBar"); pin->setCheckable(true);
-    pin->setIcon(pinIcon(bar->palette().color(QPalette::ButtonText))); pin->setAccessibleName("Pin bar");
-    pin->setFixedSize(28, 26); controls->addWidget(pin);
-    auto* label = new QLabel(title, bar); label->setObjectName("fullscreenTitle"); label->setTextFormat(Qt::PlainText);
-    label->setToolTip(title); label->setFixedWidth(240); controls->addWidget(label, 1);
-    const auto button = [&](const char* name, const QString& text, QStyle::StandardPixmap icon) {
-        auto* control = new QToolButton(bar); control->setObjectName(name); control->setIcon(bar->style()->standardIcon(icon));
-        control->setAccessibleName(text); control->setToolTip(text); control->setFixedSize(28, 26); controls->addWidget(control); return control;
-    };
-    auto* minimize = button("minimizeFullscreenConnection", "Minimize", QStyle::SP_TitleBarMinButton);
-    auto* leave = button("exitSessionFullscreen", "Exit fullscreen", QStyle::SP_TitleBarNormalButton);
-    auto* close = button("closeFullscreenConnection", "Close connection", QStyle::SP_TitleBarCloseButton);
-    centered->addWidget(bar); row->show(); surface()->installEventFilter(this);
-    connect(pin, &QToolButton::toggled, this, &SessionFullscreenController::setPinned);
-    setPinned(pinned_); place(true, false); tracker_->start();
-    connect(minimize, &QToolButton::clicked, this, [this] {
-        if (!active_) return;
-        ++generation_; minimizing_ = true; minimized_ = false; minimizeChecks_ = 0; window_->showMinimized(); minimizer_->start();
-    });
-    connect(leave, &QToolButton::clicked, this, &SessionFullscreenController::exit);
-    connect(close, &QToolButton::clicked, this, [this, target = QPointer<SessionPane>(pane)] {
-        if (!active_ || pane_ != target) return;
-        exit(); if (target) emit closeRequested(target);
-    });
+    if (hasBar()) buildBar(pane, title);
     destroyed_ = connect(pane, &QObject::destroyed, this, [this] { pane_.clear(); exit(); });
     window_->showFullScreen();
     if (auto* desktop = pane->findChild<DesktopView*>()) desktop->setFocus(); else pane->setFocus();

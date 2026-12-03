@@ -594,7 +594,8 @@ void MainWindow::updateActions() {
     ui_->actionSaveAsConnection->setEnabled(current && current->profile().isEmpty() && editable);
     const bool tab = current != nullptr;
     ui_->actionTabFullscreen->setEnabled(tab && !transitionPending_);
-    ui_->actionTabFullscreen->setToolTip("Show this session fullscreen in its window; exit using the connection bar");
+    ui_->actionTabFullscreen->setToolTip(SessionFullscreenController::hasBar() ? "Show this session fullscreen in its window; exit using the connection bar"
+        : "Show this session fullscreen in its window; exit using the window's title bar at the top of the screen");
     ui_->actionTabMinimize->setEnabled(tab); ui_->actionTabMinimize->setToolTip("Minimize the window; keep the session connected");
     ui_->actionTabDisconnect->setEnabled(tab && current->active() && !transitionPending_); ui_->actionTabReconnect->setEnabled(tab && !transitionPending_);
     ui_->actionNextSession->setEnabled(tab); ui_->actionPreviousSession->setEnabled(tab);

@@ -34,6 +34,7 @@
 #include <QSignalSpy>
 #include <QTabBar>
 #include "SessionTabs.h"
+#include "FullscreenControls.h"
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
@@ -472,18 +473,18 @@ private slots:
         QVERIFY(sessionFull->isEnabled()); sessionFull->trigger(); QPointer<QMainWindow> full;
         QTRY_VERIFY_WITH_TIMEOUT((full = window.sessionFullscreenWindow()) && full->isFullScreen(), 8000);
         QVERIFY(!window.isFullScreen()); QVERIFY(connections->isVisible()); QVERIFY(config->isHidden()); QVERIFY(full->isAncestorOf(pane)); QCOMPARE(tabs->count(), 0);
-        auto* row = full->findChild<QWidget*>("fullscreenControlsRow"); QVERIFY(row && row->parentWidget() == full->centralWidget());
+        auto* row = full->findChild<QWidget*>("fullscreenControlsRow"); QVERIFY(SessionFullscreenController::hasBar() ? row && row->parentWidget() == full->centralWidget() : !row);
         QVERIFY(!pane->findChild<QWidget*>("fullscreenBar")); QCOMPARE(view->parentWidget(), viewParent);
         QCOMPARE(pane->layout()->contentsMargins(), margins); QCOMPARE(view->frame().size(), QSize(640, 360));
         QVERIFY(presentation(window, pane, client));
-        auto* exit = full->findChild<QToolButton*>("exitSessionFullscreen"); QVERIFY(exit); exit->click();
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit));
         QTRY_VERIFY_WITH_TIMEOUT(!window.sessionFullscreenWindow(), 8000); QCOMPARE(tabs->indexOf(pane), 0); QCOMPARE(pane->parentWidget(), paneParent);
         QCOMPARE(window.geometry(), geometry); QVERIFY(connections->isVisible()); QVERIFY(config->isHidden()); QVERIFY(tabs->tabBarVisible());
         QVERIFY(presentation(window, pane, client));
         // Application fullscreen is independent of session fullscreen.
         appFull->setChecked(true); QTRY_VERIFY_WITH_TIMEOUT(window.isFullScreen(), 8000); QVERIFY(connections->isVisible());
         sessionFull->trigger(); QTRY_VERIFY_WITH_TIMEOUT((full = window.sessionFullscreenWindow()) && full->isFullScreen(), 8000); QVERIFY(connections->isVisible());
-        exit = full->findChild<QToolButton*>("exitSessionFullscreen"); QVERIFY(exit); exit->click();
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit));
         QTRY_VERIFY_WITH_TIMEOUT(!window.sessionFullscreenWindow() && window.isFullScreen() && connections->isVisible(), 8000);
         appFull->setChecked(false); QTRY_VERIFY_WITH_TIMEOUT(!window.isFullScreen(), 8000);
         QTRY_COMPARE_WITH_TIMEOUT(window.geometry(), geometry, 5000);

@@ -17,6 +17,7 @@
 #include "GridDriver.h"
 #include "ClipboardDriver.h"
 #include "FullscreenWindow.h"
+#include "FullscreenControls.h"
 #include "SessionTabs.h"
 #include "DockOverlay.h"
 #include "FloatingDragPreview.h"
@@ -401,22 +402,24 @@ private slots:
         // The session gets its own window; the main window and its docks stay as they were.
         QVERIFY(full != &w); QVERIFY(!w.isFullScreen()); QVERIFY(connections->isVisible()); QCOMPARE(w.geometry(), geometry);
         QVERIFY(full->isAncestorOf(pane)); QCOMPARE(tabs->count(), 1); QVERIFY(!w.findChild<QWidget*>("fullscreenBar"));
-        auto* bar = full->findChild<QWidget*>("fullscreenBar"); QVERIFY(bar && bar->isVisible()); QVERIFY(bar->width() < 650);
-        auto* row = full->findChild<QWidget*>("fullscreenControlsRow"); QVERIFY(row);
-        QTRY_COMPARE(row->height(), bar->height()); QVERIFY(row->height() <= 48); QCOMPARE(row->y(), 0);
-        QCOMPARE(row->parentWidget(), full->centralWidget()); QVERIFY(!pane->findChild<QWidget*>("fullscreenBar"));
+        if (SessionFullscreenController::hasBar()) {
+            auto* bar = full->findChild<QWidget*>("fullscreenBar"); QVERIFY(bar && bar->isVisible()); QVERIFY(bar->width() < 650);
+            auto* row = full->findChild<QWidget*>("fullscreenControlsRow"); QVERIFY(row);
+            QTRY_COMPARE(row->height(), bar->height()); QVERIFY(row->height() <= 48); QCOMPARE(row->y(), 0);
+            QCOMPARE(row->parentWidget(), full->centralWidget()); QVERIFY(!pane->findChild<QWidget*>("fullscreenBar"));
+        } else QVERIFY(!full->findChild<QWidget*>("fullscreenControlsRow")); // macOS: native title bar controls
         QCOMPARE(desktop->parentWidget(), desktopParent); QCOMPARE(pane->findChild<DesktopView*>(), desktop);
         QCOMPARE(pane->layout()->contentsMargins(), margins); QCOMPARE(pane->layout()->spacing(), spacing); QCOMPARE(status->isHidden(), statusHidden);
         // New connections still open in the main window.
         w.quickConnect("third.invalid", true); QCOMPARE(tabs->count(), 2); QVERIFY(full->isAncestorOf(pane)); QCOMPARE(fullscreenWindow(w), full.data());
-        full->findChild<QToolButton*>("exitSessionFullscreen")->click(); QTRY_VERIFY(!w.sessionFullscreenWindow()); QTRY_VERIFY(!full || !full->isVisible());
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit)); QTRY_VERIFY(!w.sessionFullscreenWindow()); QTRY_VERIFY(!full || !full->isVisible());
         QCOMPARE(tabs->indexOf(pane), 0); QCOMPARE(tabs->count(), 3); QCOMPARE(tabs->currentWidget(), pane.data()); QVERIFY(tabs->tabBarVisible());
         QCOMPARE(pane->parentWidget(), paneParent); QCOMPARE(desktop->parentWidget(), desktopParent); QCOMPARE(pane->findChild<DesktopView*>(), desktop);
         QCOMPARE(pane->target(), target); QCOMPARE(w.sessionCount(), size_t(3)); QVERIFY(panelWindows().isEmpty());
         // Application fullscreen is independent of session fullscreen.
         w.findChild<QAction*>("actionFullscreen")->setChecked(true); QTRY_VERIFY(w.isFullScreen());
         action->trigger(); QTRY_VERIFY((full = fullscreenWindow(w))); QVERIFY(connections->isVisible());
-        full->findChild<QToolButton*>("exitSessionFullscreen")->click(); QTRY_VERIFY(!w.sessionFullscreenWindow()); QVERIFY(w.isFullScreen());
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit)); QTRY_VERIFY(!w.sessionFullscreenWindow()); QVERIFY(w.isFullScreen());
         w.findChild<QAction*>("actionFullscreen")->setChecked(false); QTRY_VERIFY(!w.isFullScreen()); QTRY_COMPARE(w.geometry(), geometry);
     }
     void firstSessionKeepsNativeWindowAndHiddenTitle() {
@@ -458,14 +461,14 @@ private slots:
         w.findChild<QAction*>("actionTabFullscreen")->trigger(); QPointer<QMainWindow> full; QTRY_VERIFY((full = fullscreenWindow(w)));
         QTRY_VERIFY_WITH_TIMEOUT(isNativeFullScreen(full), 8000); QTest::qWait(1200);
         // Minimize sends only the session's window to the Dock.
-        full->findChild<QToolButton*>("minimizeFullscreenConnection")->click();
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Minimize));
         QTRY_VERIFY_WITH_TIMEOUT(isNativeMiniaturized(full), 8000); QTest::qWait(1500); QVERIFY(isNativeMiniaturized(full)); QVERIFY(!isNativeMiniaturized(&w)); QVERIFY(isNativeVisible(&w));
         QCOMPARE(w.sessionFullscreenWindow(), full.data()); QVERIFY(full->isAncestorOf(pane));
         // Restoring it from the Dock returns to fullscreen.
         QTest::qWait(800); deminiaturizeNative(full);
         QTRY_VERIFY_WITH_TIMEOUT(isNativeFullScreen(full), 8000); QCOMPARE(fullscreenWindow(w), full.data()); QTest::qWait(1200);
         // Exit fullscreen returns the session and leaves no window behind.
-        full->findChild<QToolButton*>("exitSessionFullscreen")->click(); QTRY_VERIFY(!w.sessionFullscreenWindow());
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit)); QTRY_VERIFY(!w.sessionFullscreenWindow());
         QCOMPARE(sessionTabs(w)->indexOf(pane), 0);
         QTest::qWait(2500); QVERIFY(!full || !isNativeVisible(full)); QVERIFY(!w.isFullScreen());
 #else
@@ -479,7 +482,7 @@ private slots:
         QPointer<SessionPane> second = qobject_cast<SessionPane*>(tabs->widget(1)); tabs->setCurrentIndex(1);
         tabMenuAction(w, tabs, 0, "actionTabFullscreen"); QPointer<QMainWindow> full; QTRY_VERIFY((full = fullscreenWindow(w)));
         QVERIFY(full->isAncestorOf(first)); QCOMPARE(tabs->currentWidget(), second.data());
-        full->findChild<QToolButton*>("closeFullscreenConnection")->click(); QTRY_VERIFY(first.isNull());
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Close)); QTRY_VERIFY(first.isNull());
         QVERIFY(second && second->active()); QCOMPARE(w.sessionCount(), size_t(1)); QTRY_VERIFY(!w.sessionFullscreenWindow());
         QTRY_VERIFY(panelWindows().isEmpty()); QCOMPARE(tabs->count(), 1); QVERIFY(!w.isFullScreen());
     }
@@ -490,7 +493,7 @@ private slots:
         auto* action = w.findChild<QAction*>("actionTabFullscreen"); QVERIFY(action->isEnabled()); action->trigger();
         QPointer<QMainWindow> full; QTRY_VERIFY((full = fullscreenWindow(w)));
         // Minimize hides only the fullscreen session's window.
-        full->findChild<QToolButton*>("minimizeFullscreenConnection")->click(); QTRY_VERIFY(full->isMinimized());
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Minimize)); QTRY_VERIFY(full->isMinimized());
 #ifdef Q_OS_MACOS
         // AppKit leaves fullscreen before the window reaches the Dock.
         QTRY_VERIFY_WITH_TIMEOUT(isNativeMiniaturized(full), 8000);
@@ -502,7 +505,7 @@ private slots:
 #endif
         full->showNormal();
         QTRY_VERIFY_WITH_TIMEOUT(full->isFullScreen() && !full->isMinimized(), 8000); QCOMPARE(fullscreenWindow(w), full.data());
-        QVERIFY(full->findChild<QWidget*>("fullscreenBar")->isVisible()); QVERIFY(full->isAncestorOf(pane));
+        QVERIFY(fullscreenBarShown(full)); QVERIFY(full->isAncestorOf(pane));
         tabMenuAction(w, panelTabs(pane), 0, "actionTabReconnect");
         QTRY_VERIFY(pane.isNull()); QTRY_VERIFY(!w.sessionFullscreenWindow()); QCOMPARE(w.sessionCount(), size_t(1)); QCOMPARE(tabs->count(), 1);
         QVERIFY(w.findChild<ads::CDockWidget*>("connectionsDock")->isVisible());
@@ -519,8 +522,8 @@ private slots:
         auto tabs = sessionTabs(w); auto* first = qobject_cast<SessionPane*>(tabs->widget(0));
         auto* action = w.findChild<QAction*>("actionTabFullscreen"); tabs->setCurrentIndex(0); action->trigger();
         QPointer<QMainWindow> full; QTRY_VERIFY((full = fullscreenWindow(w)));
-        QPointer<QToolButton> stale = full->findChild<QToolButton*>("closeFullscreenConnection"); QVERIFY(stale);
-        QSignalSpy input(first, &SessionPane::input); full->findChild<QToolButton*>("exitSessionFullscreen")->click(); QTRY_VERIFY(!w.sessionFullscreenWindow());
+        QPointer<QToolButton> stale = full->findChild<QToolButton*>("closeFullscreenConnection"); QVERIFY(stale || !SessionFullscreenController::hasBar());
+        QSignalSpy input(first, &SessionPane::input); QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit)); QTRY_VERIFY(!w.sessionFullscreenWindow());
         QCOMPARE(input.size(), 0); QCOMPARE(tabs->currentWidget(), first); action->trigger(); QTRY_VERIFY((full = fullscreenWindow(w)));
         if (stale) stale->click(); QCOMPARE(w.sessionCount(), size_t(2)); QVERIFY(fullscreenWindow(w));
         // The main window's docks and preferences work while a session is fullscreen.
@@ -541,6 +544,7 @@ private slots:
         w.close(); QCOMPARE(w.sessionCount(), size_t(0));
     }
     void fullscreenBarOverlaysAndRetractsUnlessPinned() {
+        if (!SessionFullscreenController::hasBar()) QSKIP("macOS uses the native fullscreen title bar");
         QTemporaryDir dir; MainWindow w(dir.filePath("profiles.json"), true); w.show(); WAIT_STORE(w);
         w.quickConnect("overlay.invalid", true); auto* pane = w.findChild<SessionPane*>(); QVERIFY(pane);
         QCursor::setPos(w.mapToGlobal(QPoint(w.width() / 2, w.height() / 2)));
@@ -560,13 +564,13 @@ private slots:
         QCursor::setPos(full->mapToGlobal(QPoint(full->width() / 2, full->height() / 2))); QTest::qWait(2000);
         QVERIFY(!controller->barRetracted()); QCOMPARE(row->y(), 0);
         controller->setPinned(false);
-        full->findChild<QToolButton*>("exitSessionFullscreen")->click(); QTRY_VERIFY(!w.sessionFullscreenWindow());
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit)); QTRY_VERIFY(!w.sessionFullscreenWindow());
     }
     void fullscreenTargetDestructionRemovesShellControls() {
         QTemporaryDir dir; MainWindow w(dir.filePath("profiles.json"), true); w.show(); WAIT_STORE(w);
         w.quickConnect("destroyed.invalid", true); auto* pane = w.findChild<SessionPane*>(); QVERIFY(pane);
         w.findChild<QAction*>("actionTabFullscreen")->trigger(); QPointer<QMainWindow> full; QTRY_VERIFY((full = fullscreenWindow(w)));
-        QPointer<QWidget> row = full->findChild<QWidget*>("fullscreenControlsRow"); QVERIFY(row);
+        QPointer<QWidget> row = full->findChild<QWidget*>("fullscreenControlsRow"); QVERIFY(row || !SessionFullscreenController::hasBar());
         // Qt ADS deletes the session's dock, and with it the session, outside the shell.
         QPointer<SessionPane> target = pane; sessionDockOf(pane)->deleteDockWidget(); QTRY_VERIFY(target.isNull());
         QTRY_VERIFY(!w.sessionFullscreenWindow()); QTRY_VERIFY(row.isNull()); QTRY_VERIFY(panelWindows().isEmpty());
@@ -589,7 +593,7 @@ private slots:
             }
             QVERIFY(down && up);
         }
-        full->findChild<QToolButton*>("exitSessionFullscreen")->click(); QTRY_VERIFY(!w.sessionFullscreenWindow());
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit)); QTRY_VERIFY(!w.sessionFullscreenWindow());
     }
     void movingSessionToNewWindowAndBackKeepsIt() {
         QTemporaryDir dir; MainWindow w(dir.filePath("profiles.json"), true); w.resize(1000, 700); w.show(); WAIT_STORE(w);
@@ -867,7 +871,7 @@ private slots:
         QPointer<SessionPane> inWindow = moved->widget(0);
         tabMenuAction(w, moved, 0, "actionTabFullscreen"); QPointer<QMainWindow> full; QTRY_VERIFY((full = fullscreenWindow(w)));
         QVERIFY(static_cast<QWidget*>(full.data()) != window); QVERIFY(!window->isFullScreen()); QVERIFY(!w.isFullScreen()); QVERIFY(full->isAncestorOf(inWindow)); QCOMPARE(moved->count(), 1);
-        full->findChild<QToolButton*>("exitSessionFullscreen")->click(); QTRY_VERIFY(!w.sessionFullscreenWindow());
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit)); QTRY_VERIFY(!w.sessionFullscreenWindow());
         QCOMPARE(moved->indexOf(inWindow), 0); QCOMPARE(moved->count(), 2); QVERIFY(window->isAncestorOf(inWindow));
         // Closing the window ends only its sessions.
         window->close(); QTRY_VERIFY(floatingWindows().isEmpty()); QVERIFY(inWindow.isNull()); QVERIFY(kept && kept->active()); QCOMPARE(w.sessionCount(), size_t(2));

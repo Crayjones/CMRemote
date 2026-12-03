@@ -26,6 +26,7 @@
 #include <QSignalSpy>
 #include <QTabBar>
 #include "SessionTabs.h"
+#include "FullscreenControls.h"
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -458,8 +459,8 @@ private slots:
         auto* capturedFullscreen = menu->findChild<QAction*>("actionTabFullscreen"); QVERIFY(capturedFullscreen && capturedFullscreen->isEnabled());
         menu->close(); capturedFullscreen->trigger(); QPointer<QMainWindow> full;
         QTRY_VERIFY((full = window.sessionFullscreenWindow()) && full->isFullScreen()); QVERIFY(full->isAncestorOf(vnc)); QVERIFY(!window.isFullScreen());
-        QCOMPARE(vnc->target().viewOnly, true); QVERIFY(full->findChild<QWidget*>("fullscreenBar"));
-        auto* close = full->findChild<QToolButton*>("closeFullscreenConnection"); QVERIFY(close); close->click();
+        QCOMPARE(vnc->target().viewOnly, true); QVERIFY(fullscreenBarShown(full));
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Close));
         QTRY_VERIFY(!vnc); QTRY_VERIFY(!window.sessionFullscreenWindow()); QVERIFY(ssh && ssh->active()); QCOMPARE(window.sessionCount(), size_t(1)); QCOMPARE(tabs->count(), 1);
     }
 };

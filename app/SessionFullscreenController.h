@@ -10,7 +10,7 @@ class QToolButton;
 class SessionPane;
 
 // Presentation only: shows the one session docked in a FullscreenWindow
-// fullscreen, with a floating bar of window controls over it.
+// fullscreen, with a floating bar of window controls over it (except on macOS).
 class SessionFullscreenController final : public QObject {
     Q_OBJECT
 public:
@@ -20,6 +20,13 @@ public:
     SessionPane* target() const;
     void enter(SessionPane* pane, const QString& title);
     void exit();
+    // Sends only this window to the Dock; restoring it returns to fullscreen.
+    void minimize();
+    // Ends the session shown fullscreen.
+    void closeSession();
+    // macOS fullscreen windows have native close and exit controls in the
+    // title bar that appears at the top edge, so they get no floating bar.
+    static bool hasBar();
     bool pinned() const { return pinned_; }
     void setPinned(bool pinned);
     bool barRetracted() const { return active_ && !shown_; }
@@ -32,6 +39,7 @@ protected:
 private:
     void suppress(QWidget* widget);
     QWidget* surface() const;
+    void buildBar(SessionPane* pane, const QString& title);
     // The bar floats over the session so the desktop reaches every screen
     // edge; unpinned, it slides above the top edge until the pointer returns.
     void place(bool shown, bool animate);

@@ -33,6 +33,7 @@
 #include <QMessageBox>
 #include <QAbstractButton>
 #include "SessionTabs.h"
+#include "FullscreenControls.h"
 #include <QMenu>
 #include <QAction>
 #include <QContextMenuEvent>
@@ -390,7 +391,7 @@ private slots:
         const auto target = pane->target(); const auto session = pane->id(); auto* worker = pane->findChild<RdpWorker*>(); QVERIFY(worker && worker->isRunning());
         auto* fullscreen = window.findChild<QAction*>("actionTabFullscreen"); QVERIFY(fullscreen->isEnabled()); fullscreen->trigger();
         QPointer<QMainWindow> full; QTRY_VERIFY((full = window.sessionFullscreenWindow()) && full->isFullScreen());
-        QTRY_VERIFY(full->findChild<QWidget*>("fullscreenBar")->isVisible()); QVERIFY(window.findChild<ads::CDockWidget*>("connectionsDock")->isVisible());
+        QTRY_VERIFY(fullscreenBarShown(full)); QVERIFY(window.findChild<ads::CDockWidget*>("connectionsDock")->isVisible());
         QVERIFY(!window.isFullScreen()); QVERIFY(full->isAncestorOf(pane));
         if (automatic) QTRY_COMPARE_WITH_TIMEOUT(view->frame().size(), QSize(view->width() & ~1, view->height()), 15000);
         else QCOMPARE(view->frame().size(), QSize(800, 600));
@@ -398,17 +399,17 @@ private slots:
         QVERIFY(!window.findChild<QDialog*>("CredentialsDialog") && !pane->findChild<QMessageBox*>("rdpCertificate") && !window.findChild<ProfileEditor*>()->activeEditor());
         QVERIFY(full->grab().save(qEnvironmentVariable("RM_BUILD_DIR") + (automatic ? "/rdp-fullscreen-automatic.png" : "/rdp-fullscreen-fixed.png")));
         // Minimize hides only the session's window; restoring it returns to fullscreen.
-        QSignalSpy pointers(view, &DesktopView::pointerInput); QTest::mouseClick(full->findChild<QToolButton*>("minimizeFullscreenConnection"), Qt::LeftButton);
+        QSignalSpy pointers(view, &DesktopView::pointerInput); QVERIFY(pressFullscreenControl(full, FullscreenControl::Minimize));
         QTRY_VERIFY(full->isMinimized()); QVERIFY(!window.isMinimized()); QVERIFY(worker->isRunning() && pane->active()); QCOMPARE(pointers.size(), 0);
         full->showNormal(); QTRY_VERIFY(full->isFullScreen()); QTRY_VERIFY(view->isVisible()); full->raise(); full->activateWindow(); view->setFocus(); QTRY_VERIFY(view->hasFocus());
-        QSignalSpy keys(view, &DesktopView::keyInput); QTest::mouseClick(full->findChild<QToolButton*>("exitSessionFullscreen"), Qt::LeftButton);
+        QSignalSpy keys(view, &DesktopView::keyInput); QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit));
         QTRY_VERIFY(!window.sessionFullscreenWindow()); QCOMPARE(tabs->currentWidget(), pane);
         QCOMPARE(keys.size(), 0); QCOMPARE(pane->findChild<RdpWorker*>(), worker); QCOMPARE(pane->findChild<DesktopView*>(), view);
         QTRY_VERIFY(window.findChild<ads::CDockWidget*>("connectionsDock")->isVisible()); QCOMPARE(pane->id(), session); QCOMPARE(pane->target(), target); QCOMPARE(contents(path), saved);
         if (automatic) QTRY_COMPARE_WITH_TIMEOUT(view->frame().size(), QSize(view->width() & ~1, view->height()), 15000);
         else QCOMPARE(view->frame().size(), QSize(800, 600));
         fullscreen->trigger(); QTRY_VERIFY((full = window.sessionFullscreenWindow()) && full->isFullScreen());
-        QTest::mouseClick(full->findChild<QToolButton*>("closeFullscreenConnection"), Qt::LeftButton);
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Close));
         QTRY_COMPARE(window.sessionCount(), size_t(0)); QTRY_VERIFY(!window.sessionFullscreenWindow()); QCOMPARE(tabs->count(), 0); QCOMPARE(window.sessionCount(), size_t(0)); QCOMPARE(contents(path), saved);
         window.close(); QTest::qWait(1000);
     }
