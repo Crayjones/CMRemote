@@ -3,6 +3,7 @@
 #include <QPointer>
 #include <QWidget>
 #include <memory>
+#include <objc/runtime.h>
 
 // Non-ARC. AppKit orders a window hidden during its fullscreen exit animation
 // back on screen when the animation ends; hide it again if Qt still has it hidden.
@@ -54,3 +55,62 @@ QSize rmNativeTitleBarInset(QWidget* widget) {
 
 // The current hardware keyboard is an ISO layout (Apple swaps two key codes on those).
 bool rmNativeIsoKeyboard() { return KBGetLayoutType(LMGetKbdType()) == kKeyboardISO; }
+
+namespace {
+// Windows that may not become key while an activation lands on a fullscreen window.
+NSHashTable<NSWindow*>* refusingKey() {
+    static NSHashTable<NSWindow*>* windows = [[NSHashTable weakObjectsHashTable] retain];
+    return windows;
+}
+// Qt's window classes decide canBecomeKeyWindow; wrap each class once so a
+// window in refusingKey() declines.
+void wrapCanBecomeKey(Class cls) {
+    static NSMutableSet* wrapped = [[NSMutableSet alloc] init];
+    if ([wrapped containsObject:cls]) return;
+    [wrapped addObject:cls];
+    const SEL selector = @selector(canBecomeKeyWindow);
+    const Method method = class_getInstanceMethod(cls, selector);
+    using Original = BOOL (*)(id, SEL);
+    const auto original = reinterpret_cast<Original>(method_getImplementation(method));
+    const IMP replacement = imp_implementationWithBlock(^BOOL(NSWindow* window) {
+        return [refusingKey() containsObject:window] ? NO : original(window, selector);
+    });
+    // Defined on a superclass: add the override here; defined here: replace it.
+    if (!class_addMethod(cls, selector, replacement, method_getTypeEncoding(method))) method_setImplementation(method, replacement);
+}
+// Each activation that refuses key gets a number, so an older timeout cannot end a newer one.
+quint64 refusal = 0;
+void stopRefusingKey() { ++refusal; [refusingKey() removeAllObjects]; }
+}
+
+// Activating the app (Cmd+Tab, a window switcher) when its last key window is
+// fullscreen on another Space first makes a window on the current Space key,
+// then switches to the fullscreen one: the main window briefly took focus and
+// rose above the app the user left, and focus-ordered switchers listed it
+// ahead of that app. While such an activation lands, only the fullscreen
+// window may become key.
+void rmNativeActivateFullscreenDirectly() {
+    static bool installed = false;
+    if (installed) return;
+    installed = true;
+    static NSInteger lastKey = 0;
+    NSNotificationCenter* center = [NSNotificationCenter defaultCenter];
+    [center addObserverForName:NSWindowDidResignKeyNotification object:nil queue:nil usingBlock:^(NSNotification* note) {
+        lastKey = static_cast<NSWindow*>(note.object).windowNumber;
+    }];
+    [center addObserverForName:NSApplicationWillBecomeActiveNotification object:NSApp queue:nil usingBlock:^(NSNotification*) {
+        NSWindow* target = [NSApp windowWithWindowNumber:lastKey];
+        // A click activates the window under the pointer; leave that alone.
+        if (!target || !target.visible || target.miniaturized || !(target.styleMask & NSWindowStyleMaskFullScreen) || target.onActiveSpace
+            || NSEvent.pressedMouseButtons) return;
+        stopRefusingKey(); const quint64 current = refusal;
+        for (NSWindow* window in NSApp.windows) {
+            if (window == target || window.parentWindow == target || window.sheetParent == target || !window.visible) continue;
+            wrapCanBecomeKey(object_getClass(window)); [refusingKey() addObject:window];
+        }
+        // The fullscreen window normally takes key well within this.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ if (refusal == current) stopRefusingKey(); });
+    }];
+    [center addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil usingBlock:^(NSNotification*) { stopRefusingKey(); }];
+    [center addObserverForName:NSApplicationDidResignActiveNotification object:NSApp queue:nil usingBlock:^(NSNotification*) { stopRefusingKey(); }];
+}

@@ -63,6 +63,7 @@ static std::string bytes(const QString& s) { return s.toUtf8().toStdString(); }
 static QIcon originalIcon(const QString& name) { return ThemeIcons::themed(QIcon(":/original/" + name)); }
 #ifdef Q_OS_MACOS
 QSize rmNativeTitleBarInset(QWidget* widget);
+void rmNativeActivateFullscreenDirectly();
 #endif
 
 MainWindow::MainWindow(const QString& dataPath, bool testMode, QWidget* parent, std::shared_ptr<ClipboardEndpoint> clipboard, QString sshHostKeyPath, QString terminalAppearancePath, const QString& preferencesPath)
@@ -259,7 +260,7 @@ MainWindow::MainWindow(const QString& dataPath, bool testMode, QWidget* parent, 
     ui_->configHelpText->setText("Enter or leaving the cell saves it. Escape cancels the cell. Passwords belong to the selected XML file.");
     ui_->configSplitter->setSizes({170, 65}); ui_->notificationSplitter->setSizes({226, 899});
 #ifdef Q_OS_MACOS
-    if (QGuiApplication::platformName() == "cocoa") placeQuickConnectInTitleBar();
+    if (QGuiApplication::platformName() == "cocoa") { placeQuickConnectInTitleBar(); rmNativeActivateFullscreenDirectly(); }
 #endif
     resetLayout(); updateSessionLayout();
     pollTimer_ = new QTimer(this);
