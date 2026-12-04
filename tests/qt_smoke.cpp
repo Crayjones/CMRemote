@@ -85,6 +85,7 @@ class TestDesktop : public DesktopView {
 public:
     using DesktopView::DesktopView;
     using DesktopView::rhi;
+    using DesktopView::presentationRect;
     QByteArray failStage;
     int renders = 0, targetSamples = 0;
     bool msaaWithoutColorTexture = false;
@@ -1915,6 +1916,22 @@ private slots:
             QCOMPARE(px(v[12], sizes.first.width()), expected.right() + 1); QCOMPARE(py(v[13], sizes.first.height()), expected.bottom() + 1);
             QCOMPARE(v[2], 0.0f); QCOMPARE(v[3], 0.0f); QCOMPARE(v[14], 1.0f); QCOMPARE(v[15], 1.0f);
         }
+    }
+    void wholePixelScalesAreCopiedNotSmoothed() {
+        // Retina fit: a 1440x900 desktop in a 1440x900 view is 2 screen pixels per remote pixel.
+        QVERIFY(DesktopView::wholePixelScale({1440, 900}, {0, 0, 1440, 900}, 2.0));
+        QVERIFY(DesktopView::wholePixelScale({800, 600}, {10, 5, 800, 600}, 1.0));
+        QVERIFY(DesktopView::wholePixelScale({800, 600}, {0, 0, 1600, 1200}, 1.0));
+        QVERIFY(!DesktopView::wholePixelScale({1440, 900}, {0, 0, 1441, 900}, 2.0)); // a sliver stretch
+        QVERIFY(!DesktopView::wholePixelScale({1920, 1080}, {0, 0, 1440, 810}, 2.0)); // shrunk to fit
+        QVERIFY(!DesktopView::wholePixelScale({800, 600}, {0, 0, 1600, 600}, 1.0)); // uneven axes
+        QVERIFY(!DesktopView::wholePixelScale({800, 600}, {1, 0, 800, 600}, 1.5)); // starts between screen pixels
+        QVERIFY(DesktopView::wholePixelScale({800, 600}, {0, 0, 400, 300}, 2.0)); // 1:1 in screen pixels
+        // A desktop a pixel smaller than the view (even width) is shown 1:1, not stretched.
+        TestDesktop view(false); QImage frame(1440, 900, QImage::Format_RGB32); frame.fill(Qt::blue);
+        QVERIFY(view.applyUpdate({frame.size(), {1, 1, 100, 100, 0}, true, {{frame.rect(), frame}}}));
+        view.resize(1441, 901); QCOMPARE(view.presentationRect(), QRect(0, 0, 1440, 900));
+        view.resize(1600, 1000); QCOMPARE(view.presentationRect(), QRect(0, 0, 1600, 1000));
     }
     void damageUpdatesRejectIncompatibleGeometry() {
         TestDesktop view(false);

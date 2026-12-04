@@ -188,8 +188,18 @@ void DesktopView::refreshRemoteCursor(bool rebuild) {
 QRect DesktopView::presentationRect() const {
     if (frame_.isNull()) return rect();
     QSize size = frame_.size();
-    if (!actualSize_ || size.width() > width() || size.height() > height()) size.scale(this->size(), Qt::KeepAspectRatio);
+    // A desktop a pixel or two smaller than the view (its width is kept even) stays
+    // 1:1 rather than being stretched by a sliver, which would blur every pixel.
+    const bool nearlyFits = size.width() <= width() && size.height() <= height() && width() - size.width() <= 2 && height() - size.height() <= 2;
+    if ((!actualSize_ && !nearlyFits) || size.width() > width() || size.height() > height()) size.scale(this->size(), Qt::KeepAspectRatio);
     return QRect(QPoint((width() - size.width()) / 2, (height() - size.height()) / 2), size);
+}
+bool DesktopView::wholePixelScale(QSize frame, QRect target, qreal dpr) {
+    if (frame.isEmpty() || target.isEmpty() || dpr <= 0) return false;
+    const auto whole = [](qreal value) { return std::abs(value - std::round(value)) < 1e-6; };
+    const qreal scaleX = target.width() * dpr / frame.width(), scaleY = target.height() * dpr / frame.height();
+    return scaleX >= 1 && whole(scaleX) && whole(scaleY) && std::round(scaleX) == std::round(scaleY) &&
+        whole(target.x() * dpr) && whole(target.y() * dpr);
 }
 bool DesktopView::mapPointer(QPointF position, QPoint& remote, bool clamp) const {
     const auto target = presentationRect();
@@ -225,7 +235,7 @@ bool DesktopView::ensureResources() {
     const QSize desired = frame_.isNull() ? QSize(1, 1) : frame_.size();
     const int samples = renderTarget()->sampleCount();
     auto* targetPass = renderTarget()->renderPassDescriptor();
-    if (resourceRhi_ == rhi() && pipeline_ && bindings_ && texture_ && sampler_ && vertexBuf_ &&
+    if (resourceRhi_ == rhi() && pipeline_ && bindings_ && sharpBindings_ && texture_ && sampler_ && sharpSampler_ && vertexBuf_ &&
         textureSize_ == desired && targetSamples_ == samples && renderPass_ && renderPass_->isCompatible(targetPass)) {
         if (!rendererError_.isEmpty()) { rendererError_.clear(); refreshPlaceholder(); }
         return true;
@@ -242,7 +252,9 @@ bool DesktopView::ensureResources() {
     if (!allowResourceCreation("shaders") || !vert.isValid() || !frag.isValid()) return failed("shaders");
     std::unique_ptr<QRhiSampler> sampler(rhi()->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
                                                         QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
-    if (!allowResourceCreation("sampler") || !sampler || !sampler->create()) return failed("sampler");
+    std::unique_ptr<QRhiSampler> sharpSampler(rhi()->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest, QRhiSampler::None,
+                                                             QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+    if (!allowResourceCreation("sampler") || !sampler || !sampler->create() || !sharpSampler || !sharpSampler->create()) return failed("sampler");
     std::unique_ptr<QRhiBuffer> vertex(rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, 16 * sizeof(float)));
     if (!allowResourceCreation("buffer") || !vertex || !vertex->create()) return failed("buffer");
     std::unique_ptr<QRhiTexture> texture(rhi()->newTexture(QRhiTexture::BGRA8, desired));
@@ -251,6 +263,10 @@ bool DesktopView::ensureResources() {
     if (!bindings) return failed("bindings");
     bindings->setBindings({QRhiShaderResourceBinding::sampledTexture(0, QRhiShaderResourceBinding::FragmentStage, texture.get(), sampler.get())});
     if (!allowResourceCreation("bindings") || !bindings->create()) return failed("bindings");
+    std::unique_ptr<QRhiShaderResourceBindings> sharpBindings(rhi()->newShaderResourceBindings());
+    if (!sharpBindings) return failed("bindings");
+    sharpBindings->setBindings({QRhiShaderResourceBinding::sampledTexture(0, QRhiShaderResourceBinding::FragmentStage, texture.get(), sharpSampler.get())});
+    if (!sharpBindings->create()) return failed("bindings");
     std::unique_ptr<QRhiRenderPassDescriptor> pass(targetPass->newCompatibleRenderPassDescriptor());
     if (!pass) return failed("render pass");
     QRhiVertexInputLayout layout;
@@ -267,8 +283,8 @@ bool DesktopView::ensureResources() {
     if (!allowResourceCreation("pipeline") || !pipeline->create()) return failed("pipeline");
     // Commit a complete cache only. The old frame's GPU work may still be in flight.
     clearResources(true);
-    sampler_ = sampler.release(); vertexBuf_ = vertex.release(); texture_ = texture.release();
-    bindings_ = bindings.release(); pipeline_ = pipeline.release(); renderPass_ = pass.release();
+    sampler_ = sampler.release(); sharpSampler_ = sharpSampler.release(); vertexBuf_ = vertex.release(); texture_ = texture.release();
+    bindings_ = bindings.release(); sharpBindings_ = sharpBindings.release(); pipeline_ = pipeline.release(); renderPass_ = pass.release();
     resourceRhi_ = rhi(); textureSize_ = desired; targetSamples_ = samples; ++resourceEpoch_;
     uploadPending_ = fullUpload_ = !frame_.isNull(); gpuDamage_ = {}; geometryDirty_ = true;
     rendererError_.clear(); refreshPlaceholder(); return true;
@@ -282,7 +298,9 @@ void DesktopView::render(QRhiCommandBuffer* cb) {
     const bool drawable = ready && !frame_.isNull();
     QRhiResourceUpdateBatch* batch = nullptr;
     if (drawable && (uploadPending_ || geometryDirty_)) {
-        auto vertices = letterboxVertices(size(), presentationRect());
+        const QRect target = presentationRect();
+        sharp_ = wholePixelScale(frame_.size(), target, devicePixelRatioF());
+        auto vertices = letterboxVertices(size(), target);
         const QMatrix4x4 corr = rhi()->clipSpaceCorrMatrix();
         for (int i = 0; i < 4; ++i) {
             const QVector4D p = corr * QVector4D(vertices[i * 4], vertices[i * 4 + 1], 0.0f, 1.0f);
@@ -326,7 +344,7 @@ void DesktopView::render(QRhiCommandBuffer* cb) {
         cb->setGraphicsPipeline(pipeline_);
         const QSize pixels = renderTarget()->pixelSize();
         cb->setViewport(QRhiViewport(0, 0, float(pixels.width()), float(pixels.height())));
-        cb->setShaderResources(bindings_);
+        cb->setShaderResources(sharp_ ? sharpBindings_ : bindings_);
         const QRhiCommandBuffer::VertexInput input(vertexBuf_, 0);
         cb->setVertexInput(0, 1, &input); cb->draw(4);
     }
@@ -344,7 +362,8 @@ void DesktopView::clearResources(bool deferred) {
         if (resource && deferred) resource->deleteLater(); else delete resource;
         resource = nullptr;
     };
-    destroy(pipeline_); destroy(bindings_); destroy(vertexBuf_); destroy(sampler_); destroy(texture_); destroy(renderPass_);
+    destroy(pipeline_); destroy(bindings_); destroy(sharpBindings_); destroy(vertexBuf_); destroy(sampler_); destroy(sharpSampler_);
+    destroy(texture_); destroy(renderPass_);
     resourceRhi_ = nullptr; textureSize_ = {}; targetSamples_ = 0;
 }
 void DesktopView::releaseResources() {

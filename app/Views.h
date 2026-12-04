@@ -63,6 +63,10 @@ public:
     static QString captureChordText();
     static std::array<float, 16> letterboxVertices(QSize widgetSize, QSize frameSize);
     static std::array<float, 16> letterboxVertices(QSize widgetSize, QRect target);
+    // The desktop drawn at target (logical pixels, at device pixel ratio dpr) covers a
+    // whole number of screen pixels per remote pixel, starting on a screen pixel. Then
+    // it is copied pixel for pixel; any other scale is smoothed.
+    static bool wholePixelScale(QSize frame, QRect target, qreal dpr);
     // Fit (the default) scales the desktop to the view keeping its aspect ratio. Actual size
     // shows it 1:1, centered, and scales down only when it is larger than the view.
     void setActualSize(bool actual);
@@ -144,9 +148,10 @@ private:
     QRhiRenderPassDescriptor* renderPass_ = nullptr;
     int targetSamples_ = 0;
     QRhiTexture* texture_ = nullptr;
-    QRhiSampler* sampler_ = nullptr;
+    QRhiSampler* sampler_ = nullptr, *sharpSampler_ = nullptr;
     QRhiBuffer* vertexBuf_ = nullptr;
-    QRhiShaderResourceBindings* bindings_ = nullptr;
+    QRhiShaderResourceBindings* bindings_ = nullptr, *sharpBindings_ = nullptr;
+    bool sharp_ = false;
     QRhiGraphicsPipeline* pipeline_ = nullptr;
     QSize textureSize_;
 };
