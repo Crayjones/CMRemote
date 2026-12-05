@@ -71,6 +71,10 @@ public:
     // shows it 1:1, centered, and scales down only when it is larger than the view.
     void setActualSize(bool actual);
     bool actualSize() const { return actualSize_; }
+    // Full resolution: the remote desktop has the screen's pixel density (a Retina screen's
+    // two pixels per point), so its actual size is its pixel size divided by that density.
+    void setFullResolution(bool full);
+    qreal frameDensity() const;
 signals:
     void keyInput(quint32 scan, bool down, bool repeat);
     void textInput(QString text);
@@ -125,7 +129,7 @@ private:
     bool cursorInside_ = false, pointerDragActive_ = false;
     std::unique_ptr<PointerCapture> capture_;
     bool captureAllowed_ = false, relativeSupported_ = false, chordArmed_ = false, chordClean_ = false;
-    bool actualSize_ = false, controlClick_ = false;
+    bool actualSize_ = false, controlClick_ = false, fullResolution_ = false;
     QSet<int> chordDown_;
     double fractionX_ = 0, fractionY_ = 0;
     void refreshRemoteCursor(bool rebuild = false);

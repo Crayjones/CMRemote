@@ -117,6 +117,12 @@ pub struct Overrides {
     pub themes: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_smoothing: Option<bool>,
+    // Request the screen's full pixel size on Retina/HiDPI screens. App attribute RmFullResolution.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_resolution: Option<bool>,
+    // Remote desktop scale percent, 100–500; 0 = automatic. App attribute RmScaleFactor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale_factor: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub security_protocol: Option<RdpSecurity>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -238,6 +244,7 @@ pub fn validate_rdp_security_overrides(o: &Overrides) -> Result<(), String> {
         if info.len() > 4096 || info.chars().any(char::is_control) { return Err("Load Balance Info must be at most 4096 bytes without control characters".into()); }
     }
     if o.gateway_port == Some(0) { return Err("Gateway port must be 1–65535".into()); }
+    if o.scale_factor.is_some_and(|s| s != 0 && !(100..=500).contains(&s)) { return Err("Scale Factor must be Automatic or 100–500%".into()); }
     if let Some(folder) = &o.shared_folder {
         if folder.len() > 4096 || folder.chars().any(char::is_control) { return Err("Shared folder must be at most 4096 bytes without control characters".into()); }
     }
@@ -319,6 +326,8 @@ pub struct Effective {
     pub wallpaper: bool,
     pub themes: bool,
     pub font_smoothing: bool,
+    pub full_resolution: bool,
+    pub scale_factor: u16,
     pub security_protocol: RdpSecurity,
     pub server_auth: ServerAuth,
     pub use_credssp: bool,
@@ -413,13 +422,13 @@ impl Document {
             }
             apply!(protocol); apply!(host); apply!(port); apply!(username); apply!(description); apply!(icon); apply!(domain);
             apply!(console_session); apply!(resolution); apply!(automatic_resize); apply!(color_depth);
-            apply!(cache_bitmaps); apply!(wallpaper); apply!(themes); apply!(font_smoothing);
+            apply!(cache_bitmaps); apply!(wallpaper); apply!(themes); apply!(font_smoothing); apply!(full_resolution); apply!(scale_factor);
             apply!(security_protocol); apply!(server_auth); apply!(use_credssp); apply!(idle_minutes); apply!(load_balance_info);
             apply!(gateway_usage); apply!(gateway_host); apply!(gateway_port); apply!(gateway_username); apply!(gateway_domain); apply!(gateway_credentials); apply!(sound); apply!(clipboard); apply!(shared_folder);
             apply!(ssh_auth); apply!(ssh_key_path); apply!(view_only); apply!(smart_size);
         }
         let protocol = overrides.protocol.unwrap_or(Protocol::Rdp);
-        for field in ["protocol", "host", "port", "username", "description", "icon", "domain", "console_session", "resolution", "automatic_resize", "color_depth", "cache_bitmaps", "wallpaper", "themes", "font_smoothing", "security_protocol", "server_auth", "use_credssp", "idle_minutes", "load_balance_info", "gateway_usage", "gateway_host", "gateway_port", "gateway_username", "gateway_domain", "gateway_credentials", "sound", "clipboard", "shared_folder", "ssh_auth", "ssh_key_path", "view_only", "smart_size"] {
+        for field in ["protocol", "host", "port", "username", "description", "icon", "domain", "console_session", "resolution", "automatic_resize", "color_depth", "cache_bitmaps", "wallpaper", "themes", "font_smoothing", "full_resolution", "scale_factor", "security_protocol", "server_auth", "use_credssp", "idle_minutes", "load_balance_info", "gateway_usage", "gateway_host", "gateway_port", "gateway_username", "gateway_domain", "gateway_credentials", "sound", "clipboard", "shared_folder", "ssh_auth", "ssh_key_path", "view_only", "smart_size"] {
             sources.entry(field.into()).or_insert("default".into());
         }
         Ok(Effective {
@@ -428,6 +437,7 @@ impl Document {
             console_session: overrides.console_session.unwrap_or(false), resolution: overrides.resolution.unwrap_or_default(), automatic_resize: overrides.automatic_resize.unwrap_or(true),
             color_depth: overrides.color_depth.unwrap_or_default(), cache_bitmaps: overrides.cache_bitmaps.unwrap_or(false),
             wallpaper: overrides.wallpaper.unwrap_or(true), themes: overrides.themes.unwrap_or(true), font_smoothing: overrides.font_smoothing.unwrap_or(true),
+            full_resolution: overrides.full_resolution.unwrap_or(false), scale_factor: overrides.scale_factor.unwrap_or(0),
             security_protocol: overrides.security_protocol.unwrap_or_default(), server_auth: overrides.server_auth.unwrap_or_default(),
             use_credssp: overrides.use_credssp.unwrap_or(true), idle_minutes: overrides.idle_minutes.unwrap_or(0),
             load_balance_info: overrides.load_balance_info.unwrap_or_default(), gateway_usage: overrides.gateway_usage.unwrap_or_default(),

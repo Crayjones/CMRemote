@@ -197,6 +197,55 @@ private slots:
         auto letters = ConnectionXml::read(xml("RedirectDiskDrives=\"Custom\" RedirectDiskDrivesCustom=\"D\""), &master); QVERIFY(letters);
         QVERIFY(effective(*letters->projection()).value("unsupported").toArray().contains("redirection"));
     }
+    void fullResolutionRequestsScreenPixelsAndScale() {
+        const auto uint = [](const auto& s, FreeRDP_Settings_Keys_UInt32 key) { return freerdp_settings_get_uint32(s.get(), key); };
+        SessionTarget target{"host.example", 3389, "alice"}; target.options.resolution = "fit";
+        QVERIFY(!target.options.fullResolution); QCOMPARE(target.options.scaleFactor, quint16(0));
+        // Off: the panel in points at 100%, whatever the screen.
+        auto off = fresh(); QVERIFY(RdpWorker::applyProfileSettings(off.get(), target, {720, 480}, {1440, 900}, 2.0));
+        QCOMPARE(uint(off, FreeRDP_DesktopWidth), 720u); QCOMPARE(uint(off, FreeRDP_DesktopHeight), 480u);
+        QCOMPARE(uint(off, FreeRDP_DesktopScaleFactor), 100u); QCOMPARE(uint(off, FreeRDP_DeviceScaleFactor), 100u);
+        // On, Retina: the panel's pixels at 200%, so text and controls keep their size.
+        target.options.fullResolution = true; QVERIFY(normalizeRdpTarget(target));
+        auto retina = fresh(); QVERIFY(RdpWorker::applyProfileSettings(retina.get(), target, {720, 480}, {1440, 900}, 2.0));
+        QCOMPARE(uint(retina, FreeRDP_DesktopWidth), 1440u); QCOMPARE(uint(retina, FreeRDP_DesktopHeight), 960u);
+        QCOMPARE(uint(retina, FreeRDP_DesktopScaleFactor), 200u); QCOMPARE(uint(retina, FreeRDP_DeviceScaleFactor), 180u);
+        // On, a standard screen: nothing changes.
+        auto standard = fresh(); QVERIFY(RdpWorker::applyProfileSettings(standard.get(), target, {720, 480}, {1440, 900}, 1.0));
+        QCOMPARE(uint(standard, FreeRDP_DesktopWidth), 720u); QCOMPARE(uint(standard, FreeRDP_DesktopScaleFactor), 100u);
+        // Screen-sized resolutions use the screen's pixels; a fixed size stays as chosen.
+        target.options.resolution = "fullscreen"; QCOMPARE(target.options.initialSize({720, 480}, {1440, 900}, 2.0), QSize(2880, 1800));
+        target.options.resolution = "1920x1080"; QVERIFY(!target.options.fullResolutionApplies());
+        QCOMPARE(target.options.initialSize({720, 480}, {1440, 900}, 2.0), QSize(1920, 1080)); QCOMPARE(target.options.desktopScale(2.0), 100u);
+        // A chosen scale wins over Automatic, with or without full resolution.
+        target.options.scaleFactor = 150; QCOMPARE(target.options.desktopScale(2.0), 150u); QCOMPARE(RdpOptions::deviceScale(150), 140u);
+        target.options.resolution = "fit";
+        auto chosen = fresh(); QVERIFY(RdpWorker::applyProfileSettings(chosen.get(), target, {720, 480}, {}, 2.0));
+        QCOMPARE(uint(chosen, FreeRDP_DesktopWidth), 1440u); QCOMPARE(uint(chosen, FreeRDP_DesktopScaleFactor), 150u);
+        QCOMPARE(uint(chosen, FreeRDP_DeviceScaleFactor), 140u);
+        target.options.scaleFactor = 99; QVERIFY(!normalizeRdpTarget(target));
+        target.options.scaleFactor = 501; QVERIFY(!normalizeRdpTarget(target));
+    }
+    void fullResolutionRoundTripsXml() {
+        const Secret master(QByteArray("Password"));
+        auto parsed = ConnectionXml::read(xml("RmFullResolution=\"true\" RmFullResolutionInherited=\"false\" RmScaleFactor=\"175\" RmScaleFactorInherited=\"false\""), &master);
+        QVERIFY(parsed); const auto projection = parsed->projection(); QVERIFY(projection);
+        const auto e = effective(*projection); QVERIFY(e.value("unsupported").toArray().isEmpty());
+        QVERIFY(sessionTarget(e).options.fullResolution); QCOMPARE(sessionTarget(e).options.scaleFactor, quint16(175));
+        auto document = QJsonDocument::fromJson(*projection).object(); auto profiles = document.value("profiles").toArray();
+        auto edited = profiles[0].toObject(); auto o = edited.value("overrides").toObject();
+        o["full_resolution"] = false; o["scale_factor"] = 0; edited["overrides"] = o; profiles[0] = edited; document["profiles"] = profiles;
+        QVERIFY(parsed->patch(master, QJsonDocument(document).toJson(QJsonDocument::Compact)));
+        const auto saved = parsed->serialize(master); QVERIFY(saved);
+        QCOMPARE(attribute(*saved, "RmFullResolution"), QByteArray("false")); QCOMPARE(attribute(*saved, "RmScaleFactor"), QByteArray("0"));
+        // Files without the attributes (mRemoteNG's own) read as off and Automatic.
+        auto plain = ConnectionXml::read(xml(""), &master); QVERIFY(plain);
+        const auto options = sessionTarget(effective(*plain->projection())).options;
+        QVERIFY(!options.fullResolution); QCOMPARE(options.scaleFactor, quint16(0));
+        // An impossible scale is preserved but blocks Connect rather than being guessed.
+        auto bad = ConnectionXml::read(xml("RmScaleFactor=\"42\" RmScaleFactorInherited=\"false\""), &master); QVERIFY(bad);
+        QVERIFY(!effective(*bad->projection()).value("unsupported").toArray().isEmpty());
+    }
     void messageChannelAndAutodetectWithoutRdpdr() {
         // B38: KRdp sends message-channel auto-detect PDUs during connect and
         // continuously once active; FreeRDP fails the session on them unless

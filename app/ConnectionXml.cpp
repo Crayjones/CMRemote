@@ -282,7 +282,8 @@ bool rekeyable(const Node& node, bool root, const ConnectionXml::Canceled& cance
         for (const auto& name : names) result.insert("Inherit" + name);
         result.insert("InheritDescription"); result.insert("InheritUseConsoleSession");
         for (const auto& name : {"RmHostInherited", "RmResolution", "RmResolutionInherited", "RmSshAuth", "RmSshKeyPath", "RmSshAuthInherited", "RmSshKeyPathInherited",
-                                 "RmRdpSecurity", "RmRdpSecurityInherited", "RmGatewayPort", "RmGatewayPortInherited", "RmSharedFolder", "RmSharedFolderInherited"}) result.insert(name);
+                                 "RmRdpSecurity", "RmRdpSecurityInherited", "RmGatewayPort", "RmGatewayPortInherited", "RmSharedFolder", "RmSharedFolderInherited",
+                                 "RmFullResolution", "RmFullResolutionInherited", "RmScaleFactor", "RmScaleFactorInherited"}) result.insert(name);
         return result;
     }();
     for (const auto& a : node.attributes) {
@@ -298,7 +299,7 @@ bool rekeyable(const Node& node, bool root, const ConnectionXml::Canceled& cance
 struct Field {
     const char *key, *attribute, *inherit;
     enum Kind { String, Boolean, Protocol, Port, Colors, Resolution, SshAuth, KeyPath,
-        SecurityProtocol, ServerAuth, Minutes, GatewayUsage, GatewayPort, GatewayCredentials, Sound, SmartSize } kind;
+        SecurityProtocol, ServerAuth, Minutes, GatewayUsage, GatewayPort, GatewayCredentials, Sound, SmartSize, ScaleFactor } kind;
 };
 const Field Fields[] = {
     {"protocol", "Protocol", "InheritProtocol", Field::Protocol}, {"host", "Hostname", "RmHostInherited", Field::String},
@@ -310,6 +311,9 @@ const Field Fields[] = {
     {"color_depth", "Colors", "InheritColors", Field::Colors}, {"cache_bitmaps", "CacheBitmaps", "InheritCacheBitmaps", Field::Boolean},
     {"wallpaper", "DisplayWallpaper", "InheritDisplayWallpaper", Field::Boolean}, {"themes", "DisplayThemes", "InheritDisplayThemes", Field::Boolean},
     {"font_smoothing", "EnableFontSmoothing", "InheritEnableFontSmoothing", Field::Boolean},
+    // CMRemote's Retina/HiDPI display settings; mRemoteNG has neither.
+    {"full_resolution", "RmFullResolution", "RmFullResolutionInherited", Field::Boolean},
+    {"scale_factor", "RmScaleFactor", "RmScaleFactorInherited", Field::ScaleFactor},
     {"ssh_auth", "RmSshAuth", "RmSshAuthInherited", Field::SshAuth}, {"ssh_key_path", "RmSshKeyPath", "RmSshKeyPathInherited", Field::KeyPath},
     {"view_only", "VNCViewOnly", "InheritVNCViewOnly", Field::Boolean},
     {"smart_size", "VNCSmartSizeMode", "InheritVNCSmartSizeMode", Field::SmartSize},
@@ -423,6 +427,12 @@ QJsonValue fieldValue(const Node& node, const Field& field, QJsonArray& reasons)
         if (ok && minutes >= 0 && minutes <= 240) return minutes;
         reason(reasons, "idle_timeout"); return 0;
     }
+    case Field::ScaleFactor: {
+        if (trimmed.isEmpty()) return 0;
+        bool ok = false; const auto scale = trimmed.toInt(&ok);
+        if (ok && (scale == 0 || (scale >= 100 && scale <= 500))) return scale;
+        reason(reasons, "preferences"); return 0;
+    }
     case Field::GatewayPort: {
         if (trimmed.isEmpty()) return 443;
         bool ok = false; const auto port = trimmed.toInt(&ok);
@@ -495,7 +505,8 @@ bool inactiveSshAttribute(QString name) {
         "LoadBalanceInfo", "RdpVersion", "RedirectPrinters", "RedirectPorts", "RedirectSmartCards", "RedirectAudioCapture", "RedirectKeys",
         "RedirectDiskDrives", "RedirectDiskDrivesCustom", "RedirectSound", "SoundQuality", "RedirectClipboard", "EnableDesktopComposition",
         "DisableFullWindowDrag", "DisableMenuAnimations", "DisableCursorShadow", "DisableCursorBlinking", "RDPMinutesToIdleTimeout", "RDPAlertIdleTimeout",
-        "RmRdpSecurity", "RmRdpSecurityInherited", "RmGatewayPort", "RmGatewayPortInherited", "RmSharedFolder", "RmSharedFolderInherited"
+        "RmRdpSecurity", "RmRdpSecurityInherited", "RmGatewayPort", "RmGatewayPortInherited", "RmSharedFolder", "RmSharedFolderInherited",
+        "RmFullResolution", "RmFullResolutionInherited", "RmScaleFactor", "RmScaleFactorInherited"
     };
     return names.contains(name);
 }
@@ -639,7 +650,7 @@ QJsonValue defaultValue(const Field& field, const QJsonObject& overrides) {
     case Field::Protocol: return "rdp";
     case Field::SecurityProtocol: case Field::ServerAuth: case Field::GatewayUsage: case Field::GatewayCredentials: case Field::Sound: case Field::SmartSize:
         return QString::fromLatin1(nativeChoices(field.kind).front().model);
-    case Field::Minutes: return 0;
+    case Field::Minutes: case Field::ScaleFactor: return 0;
     case Field::GatewayPort: return 443;
     case Field::Port: {
         const auto protocol = overrides.value("protocol").toString("rdp"); return protocol == "ssh" ? 22 : protocol == "vnc" ? 5900 : 3389;
@@ -684,7 +695,7 @@ void patchField(Node& node, const Field& field, const QJsonValue& requested, boo
             for (const auto& name : option.native) if (!name.isEmpty() && !name.front().isDigit()) { native = name; break; }
         }
         break;
-    case Field::Minutes: case Field::GatewayPort: native = QString::number(value.toInt()); break;
+    case Field::Minutes: case Field::GatewayPort: case Field::ScaleFactor: native = QString::number(value.toInt()); break;
     }
     node.setAttribute(field.attribute, native);
 }

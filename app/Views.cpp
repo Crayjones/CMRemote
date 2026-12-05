@@ -94,7 +94,8 @@ void DesktopView::rendererUnavailable(const QString& reason) {
 bool DesktopView::event(QEvent* event) {
     // Never leave the local pointer locked when this view stops receiving input.
     if (event->type() == QEvent::WindowDeactivate || event->type() == QEvent::Hide || event->type() == QEvent::ApplicationDeactivate) setPointerCaptured(false);
-    if (event->type() == QEvent::DevicePixelRatioChange) { geometryDirty_ = true; refreshRemoteCursor(true); update(); }
+    // A new density changes the full-resolution desktop size the panel asks for.
+    if (event->type() == QEvent::DevicePixelRatioChange) { geometryDirty_ = true; refreshRemoteCursor(true); update(); emit viewportChanged(size()); }
     if (event->type() == QEvent::Enter) {
         cursorPosition_ = static_cast<QEnterEvent*>(event)->position().toPoint(); cursorInside_ = true; refreshRemoteCursor();
     }
@@ -187,7 +188,8 @@ void DesktopView::refreshRemoteCursor(bool rebuild) {
 }
 QRect DesktopView::presentationRect() const {
     if (frame_.isNull()) return rect();
-    QSize size = frame_.size();
+    const qreal density = frameDensity();
+    QSize size = density > 1 ? QSize(qRound(frame_.width() / density), qRound(frame_.height() / density)) : frame_.size();
     // A desktop a pixel or two smaller than the view (its width is kept even) stays
     // 1:1 rather than being stretched by a sliver, which would blur every pixel.
     const bool nearlyFits = size.width() <= width() && size.height() <= height() && width() - size.width() <= 2 && height() - size.height() <= 2;
@@ -370,6 +372,11 @@ void DesktopView::releaseResources() {
     clearResources(false);
     uploadPending_ = fullUpload_ = !frame_.isNull(); gpuDamage_ = {}; geometryDirty_ = true;
     submissionPending_ = false; submittedSize_ = {}; presentedRevision_ = 0;
+}
+qreal DesktopView::frameDensity() const { return fullResolution_ ? qMax<qreal>(1, devicePixelRatioF()) : 1; }
+void DesktopView::setFullResolution(bool full) {
+    if (fullResolution_ == full) return;
+    fullResolution_ = full; geometryDirty_ = true; refreshRemoteCursor(true); update();
 }
 void DesktopView::setActualSize(bool actual) {
     if (actualSize_ == actual) return;

@@ -164,14 +164,21 @@ void SessionPane::startRdp(RdpConfig config) {
     desktop_->setPerformanceTrace(config.performance);
     layout()->activate(); config.panelSize = desktop_->size();
     if (const auto* screen = desktop_->screen()) config.screenSize = screen->size();
+    config.devicePixelRatio = desktop_->devicePixelRatioF();
     const auto options = config.options;
+    desktop_->setFullResolution(options.fullResolutionApplies());
+    // The desktop size to ask for, in remote pixels: the panel at the screen's density.
+    const auto remoteSize = [this, options](QSize panel) {
+        const auto density = options.pixelDensity(desktop_->devicePixelRatioF());
+        return QSize(qRound(panel.width() * density), qRound(panel.height() * density));
+    };
     worker_ = new RdpWorker(std::move(config), this);
     QPointer<RdpWorker> worker = worker_;
     auto current = [this, worker, generation] {
         return active_ && worker && worker_ == worker && generation == connectionGeneration_;
     };
     auto* desktopFit = new RdpDesktopFit(worker_);
-    desktopFit->setViewport(desktop_->size());
+    desktopFit->setViewport(remoteSize(desktop_->size()));
     connect(worker_, &RdpWorker::frameAvailable, this, [this, worker, current, desktopFit] {
         if (!current() || !acceptingFrames_ || !worker->isRunning()) return;
         const auto update = worker->takeUpdate();
@@ -205,9 +212,9 @@ void SessionPane::startRdp(RdpConfig config) {
             [worker](std::optional<TransientCredentials> credentials) { if (worker) worker->provideCredentials(std::move(credentials)); });
         if (dialog) dialog->setObjectName(gateway ? "rdpGatewayCredentials" : "rdpServerCredentials");
     }, Qt::QueuedConnection);
-    connect(desktop_, &DesktopView::viewportChanged, desktopFit, &RdpDesktopFit::setViewport);
-    connect(desktopFit, &RdpDesktopFit::resizeRequested, this, [this, current](QSize size) {
-        if (current()) worker_->resizeDesktop(size);
+    connect(desktop_, &DesktopView::viewportChanged, desktopFit, [desktopFit, remoteSize](QSize size) { desktopFit->setViewport(remoteSize(size)); });
+    connect(desktopFit, &RdpDesktopFit::resizeRequested, this, [this, current, options](QSize size) {
+        if (current()) worker_->resizeDesktop(size, options.desktopScale(desktop_->devicePixelRatioF()));
     });
     connect(worker_, &RdpWorker::resizeAvailable, this, [current, desktopFit](bool ready) {
         if (current()) desktopFit->setAvailable(ready);

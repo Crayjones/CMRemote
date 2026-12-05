@@ -23,6 +23,7 @@ struct RdpConfig {
     QString domain;
     RdpOptions options;
     QSize panelSize{1024, 768}, screenSize;
+    qreal devicePixelRatio = 1; // the panel's screen, for full resolution and the automatic scale
     std::shared_ptr<PerformanceTrace> performance;
     RdpGraphicsPolicy graphicsPolicy = RdpGraphicsPolicy::Gfx;
 };
@@ -42,7 +43,8 @@ public:
     void pointer(quint16 flags, quint16 x, quint16 y);
     // Sent only when the server advertised relative mouse input.
     void relativePointer(quint16 flags, qint16 dx, qint16 dy);
-    void resizeDesktop(QSize size);
+    // size in remote pixels; scale: the desktop scale percent (RdpOptions::desktopScale), 0 keeps the current one.
+    void resizeDesktop(QSize size, quint32 scale = 0);
     void localClipboard(QString text);
     void clipboardText(QString text, ClipboardStamp stamp);
     void configureClipboard(ClipboardControl control);
@@ -59,7 +61,7 @@ public:
     std::optional<ClipboardDelivery> takeClipboard();
     FrameStamp takenFrameStamp();
     static QImage copyFramebuffer(const uchar* bytes, int width, int height, int stride);
-    static bool applyProfileSettings(rdp_settings* settings, const SessionTarget& target, QSize panelSize, QSize screenSize = {});
+    static bool applyProfileSettings(rdp_settings* settings, const SessionTarget& target, QSize panelSize, QSize screenSize = {}, qreal devicePixelRatio = 1);
 signals:
     void frameAvailable();
     void cursorAvailable();
@@ -91,6 +93,7 @@ private:
     std::atomic_bool stopping_{false};
     std::atomic<quint64> negotiated_{0}; // width << 32 | height, set before desktopNegotiated
     std::atomic<quint32> negotiatedDepth_{0};
+    std::atomic<quint32> desktopScale_{100}; // sent with each display-control resize
     std::mutex lifetimeMutex_, frameMutex_, credentialsMutex_;
     rdp_context* context_ = nullptr;
     RdpInputQueue input_;

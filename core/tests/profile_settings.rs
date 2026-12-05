@@ -95,3 +95,26 @@ fn sharedFolderInheritsAndRejectsControlCharacters() {
     edit["overrides"]["shared_folder"] = json!("x".repeat(4097));
     assert!(core.prepare_profile(ProfileChange::Update, &edit.to_string()).is_err());
 }
+#[test]
+fn fullResolutionAndScaleFactorInheritAndValidate() {
+    let core = { let mut core = Core::detached(); core.load_document(&document().to_string()).unwrap(); core };
+    let e = effective(&core, ID); assert_eq!(e["full_resolution"], false); assert_eq!(e["scale_factor"], 0);
+    const FOLDER: &str = "b2f3c1d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+    let mut doc = document();
+    doc["profiles"][0]["parent"] = json!(FOLDER);
+    doc["profiles"].as_array_mut().unwrap().insert(0, json!({"id":FOLDER,"name":"Folder","kind":"folder","parent":null,
+        "overrides":{"full_resolution":true,"scale_factor":200}}));
+    let mut core = Core::detached(); core.load_document(&doc.to_string()).unwrap();
+    let e = effective(&core, ID); assert_eq!(e["full_resolution"], true); assert_eq!(e["scale_factor"], 200);
+    assert_eq!(e["sources"]["scale_factor"], FOLDER);
+    let mut edit = profile(&core, ID);
+    for valid in [0, 100, 125, 500] {
+        edit["overrides"]["scale_factor"] = json!(valid);
+        let candidate = core.prepare_profile(ProfileChange::Update, &edit.to_string()).unwrap(); core.finish_profile(&candidate.token, true).unwrap();
+        assert_eq!(effective(&core, ID)["scale_factor"], valid);
+    }
+    for invalid in [1, 99, 501] {
+        edit["overrides"]["scale_factor"] = json!(invalid);
+        assert!(core.prepare_profile(ProfileChange::Update, &edit.to_string()).is_err(), "{invalid}");
+    }
+}

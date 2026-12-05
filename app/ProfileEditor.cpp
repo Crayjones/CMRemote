@@ -61,6 +61,8 @@ const std::vector<Field> fields = {
     {"wallpaper", "Display wallpaper", "Appearance", "bool", "Allow remote wallpaper. The server may ignore this preference.", true, "rdp"},
     {"themes", "Display themes", "Appearance", "bool", "Allow remote themes. The server may ignore this preference.", true, "rdp"},
     {"font_smoothing", "Font smoothing", "Appearance", "bool", "Request font smoothing. The server may ignore this preference.", true, "rdp"},
+    {"full_resolution", "Full resolution", "Appearance", "bool", "On a Retina or HiDPI screen, ask for the screen's full pixel size so the remote desktop is drawn at the screen's own sharpness instead of being enlarged. Sends up to four times as many pixels. Applies to Fit to Panel, Smart Size and Fullscreen, not to fixed sizes. Combine with Scale Factor Automatic to keep text and controls their usual size.", true, "rdp"},
+    {"scale_factor", "Scale factor", "Appearance", "choice", "How large the remote computer draws text and controls. Automatic matches Full resolution: 200% on a Retina screen, 100% otherwise. The server may ignore this preference; Windows 8.1 and Windows Server 2012 R2 or later honor it.", true, "rdp"},
     {"smart_size", "SmartSize Mode", "Appearance", "choice", "On (the default) fills the panel: the server desktop is resized to the panel, like RDP automatic resize; servers that cannot resize, and view-only sessions, are scaled to fit with their aspect ratio. Off keeps the server's own resolution and shows it at actual size, scaled down only when it is larger than the panel. The tab menu's SmartSize toggles it for one session.", true, "vnc"},
     {"view_only", "View Only", "Appearance", "bool", "VNC only. Yes suppresses all remote keyboard and pointer input; No permits input. Inheritance follows the parent view-only setting. The default is No.", true, "vnc"}
 };
@@ -347,6 +349,10 @@ void ProfileEditor::render() {
                 for (const auto& name : rdpResolutions().mid(3)) options << choice(QString(name).replace('x', " × "), name);
             }
             if (key == "color_depth") options = {choice("16-bit", 16), choice("24-bit", 24), choice("32-bit", 32)};
+            if (key == "scale_factor") {
+                options = {choice("Automatic", 0)};
+                for (const int percent : {100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500}) options << choice(QString::number(percent) + "%", percent);
+            }
             if (key == "security_protocol") options = {choice("Automatic", "auto"), choice("NLA / CredSSP", "nla"), choice("Extended NLA", "ext"), choice("TLS", "tls"), choice("Legacy RDP Security", "rdp")};
             if (key == "server_auth") options = {choice("Always connect, even if authentication fails", "always"), choice("Don't connect if authentication fails", "required"), choice("Accept unverified certificates for this session", "warn")};
             if (key == "smart_size") options = {choice("On (fill the panel)", "aspect"), choice("Off (actual size)", "off")};

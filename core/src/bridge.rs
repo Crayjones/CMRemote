@@ -14,6 +14,8 @@ pub mod ffi {
         wallpaper: bool,
         themes: bool,
         font_smoothing: bool,
+        full_resolution: bool,
+        scale_factor: u16,
         security_protocol: String,
         server_auth: String,
         use_credssp: bool,
@@ -137,6 +139,7 @@ impl Default for ffi::RdpOptions {
     fn default() -> Self {
         Self { resolution: "1024x768".into(), automatic_resize: true, color_depth: 32,
             console_session: false, cache_bitmaps: false, wallpaper: true, themes: true, font_smoothing: true,
+            full_resolution: false, scale_factor: 0,
             security_protocol: "auto".into(), server_auth: "warn".into(), use_credssp: true, idle_minutes: 0, load_balance_info: String::new(),
             gateway_usage: "never".into(), gateway_host: String::new(), gateway_port: 443, gateway_username: String::new(),
             gateway_domain: String::new(), gateway_credentials: "same".into(), sound: "local".into(), clipboard: false,
@@ -157,6 +160,7 @@ impl ffi::RdpOptions {
             gateway_port: Some(self.gateway_port), gateway_username: Some(self.gateway_username.clone()),
             gateway_domain: Some(self.gateway_domain.clone()), gateway_credentials: Some(GatewayCredentials::parse(&self.gateway_credentials)?),
             sound: Some(Sound::parse(&self.sound)?), clipboard: Some(self.clipboard), shared_folder: Some(self.shared_folder.clone()),
+            scale_factor: Some(self.scale_factor),
             ..Default::default()
         })
     }
@@ -171,6 +175,7 @@ impl ffi::RdpOptions {
             resolution: self.resolution()?, color_depth: self.colors()?, automatic_resize: self.automatic_resize,
             console_session: self.console_session, cache_bitmaps: self.cache_bitmaps, wallpaper: self.wallpaper,
             themes: self.themes, font_smoothing: self.font_smoothing,
+            full_resolution: self.full_resolution, scale_factor: self.scale_factor,
             security_protocol: crate::model::RdpSecurity::parse(&self.security_protocol)?, server_auth: crate::model::ServerAuth::parse(&self.server_auth)?,
             use_credssp: self.use_credssp, idle_minutes: self.idle_minutes, load_balance_info: self.load_balance_info.clone(),
             gateway_usage: crate::model::GatewayUsage::parse(&self.gateway_usage)?, gateway_host: self.gateway_host.clone(), gateway_port: self.gateway_port,
@@ -186,6 +191,7 @@ impl From<&crate::model::Effective> for ffi::RdpOptions {
     fn from(e: &crate::model::Effective) -> Self {
         Self { resolution: e.resolution.name().into(), automatic_resize: e.automatic_resize, color_depth: e.color_depth.into(),
             console_session: e.console_session, cache_bitmaps: e.cache_bitmaps, wallpaper: e.wallpaper, themes: e.themes, font_smoothing: e.font_smoothing,
+            full_resolution: e.full_resolution, scale_factor: e.scale_factor,
             security_protocol: e.security_protocol.name().into(), server_auth: e.server_auth.name().into(), use_credssp: e.use_credssp,
             idle_minutes: e.idle_minutes, load_balance_info: e.load_balance_info.clone(), gateway_usage: e.gateway_usage.name().into(),
             gateway_host: e.gateway_host.clone(), gateway_port: e.gateway_port, gateway_username: e.gateway_username.clone(),

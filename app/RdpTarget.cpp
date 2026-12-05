@@ -3,13 +3,18 @@
 #include "remotemanager-core/src/bridge.rs.h"
 static QString qstr(const rust::String& s) { return QString::fromUtf8(s.data(), qsizetype(s.size())); }
 bool RdpOptions::operator==(const RdpOptions& other) const { return json() == other.json(); }
-QSize RdpOptions::initialSize(QSize panel, QSize screen) const {
-    if (resolution == "fit") return QSize(qBound(200, panel.width(), 4096), qBound(200, panel.height(), 4096));
+quint32 RdpOptions::desktopScale(qreal devicePixelRatio) const {
+    const auto automatic = quint32(qRound(pixelDensity(devicePixelRatio) * 100));
+    return qBound(100u, scaleFactor ? quint32(scaleFactor) : automatic, 500u);
+}
+QSize RdpOptions::initialSize(QSize panel, QSize screen, qreal devicePixelRatio) const {
+    const auto density = pixelDensity(devicePixelRatio);
+    const auto pixels = [density](QSize size, int limit) {
+        return QSize(qBound(200, qRound(size.width() * density), limit), qBound(200, qRound(size.height() * density), limit));
+    };
+    if (resolution == "fit") return pixels(panel, density > 1 ? 8192 : 4096);
     // Like mRemoteNG: SmartSize and Fullscreen connect at the screen's resolution.
-    if (resolution == "smart_size" || resolution == "fullscreen") {
-        const auto size = screen.isValid() ? screen : panel;
-        return QSize(qBound(200, size.width(), 8192), qBound(200, size.height(), 8192));
-    }
+    if (resolution == "smart_size" || resolution == "fullscreen") return pixels(screen.isValid() ? screen : panel, 8192);
     const auto parts = resolution.split('x');
     if (parts.size() == 2 && rdpResolutions().contains(resolution)) return {parts[0].toInt(), parts[1].toInt()};
     return {1024, 768};
@@ -20,7 +25,7 @@ QJsonObject RdpOptions::json() const {
         {"security_protocol", securityProtocol}, {"server_auth", serverAuth}, {"use_credssp", useCredSsp}, {"idle_minutes", int(idleMinutes)},
         {"load_balance_info", loadBalanceInfo}, {"gateway_usage", gatewayUsage}, {"gateway_host", gatewayHost}, {"gateway_port", int(gatewayPort)},
         {"gateway_username", gatewayUsername}, {"gateway_domain", gatewayDomain}, {"gateway_credentials", gatewayCredentials}, {"sound", sound}, {"clipboard", clipboard},
-        {"shared_folder", sharedFolder}};
+        {"shared_folder", sharedFolder}, {"full_resolution", fullResolution}, {"scale_factor", int(scaleFactor)}};
 }
 QJsonObject SessionTarget::overrides() const {
     auto result = protocol == "vnc" ? QJsonObject{{"view_only", viewOnly}, {"smart_size", smartSize ? "aspect" : "off"}} :
@@ -33,7 +38,7 @@ QJsonObject SessionTarget::overrides() const {
 rm::RdpOptions bridgeOptions(const RdpOptions& o) {
     const auto utf8 = [](const QString& text) { return text.toUtf8().toStdString(); };
     return {o.resolution.toStdString(), o.automaticResize, o.colorDepth, o.consoleSession, o.cacheBitmaps, o.wallpaper, o.themes, o.fontSmoothing,
-        utf8(o.securityProtocol), utf8(o.serverAuth), o.useCredSsp, o.idleMinutes, utf8(o.loadBalanceInfo), utf8(o.gatewayUsage),
+        o.fullResolution, o.scaleFactor, utf8(o.securityProtocol), utf8(o.serverAuth), o.useCredSsp, o.idleMinutes, utf8(o.loadBalanceInfo), utf8(o.gatewayUsage),
         utf8(o.gatewayHost), o.gatewayPort, utf8(o.gatewayUsername), utf8(o.gatewayDomain), utf8(o.gatewayCredentials), utf8(o.sound), o.clipboard,
         utf8(o.sharedFolder)};
 }
@@ -52,7 +57,7 @@ SessionTarget sessionTarget(const rm::SessionInfo& info) {
         {qstr(o.resolution), o.automatic_resize, o.color_depth, o.console_session, o.cache_bitmaps, o.wallpaper, o.themes, o.font_smoothing,
          qstr(o.security_protocol), qstr(o.server_auth), o.use_credssp, o.idle_minutes, qstr(o.load_balance_info), qstr(o.gateway_usage),
          qstr(o.gateway_host), o.gateway_port, qstr(o.gateway_username), qstr(o.gateway_domain), qstr(o.gateway_credentials), qstr(o.sound), o.clipboard,
-         qstr(o.shared_folder)},
+         qstr(o.shared_folder), o.full_resolution, o.scale_factor},
         qstr(info.protocol), qstr(info.ssh_auth), qstr(info.ssh_key_path), info.view_only};
 }
 SessionTarget sessionTarget(const QJsonObject& e) {
@@ -63,7 +68,7 @@ SessionTarget sessionTarget(const QJsonObject& e) {
          quint16(qBound(0, e.value("idle_minutes").toInt(0), 240)), e.value("load_balance_info").toString(), e.value("gateway_usage").toString("never"),
          e.value("gateway_host").toString(), quint16(e.value("gateway_port").toInt(443)), e.value("gateway_username").toString(),
          e.value("gateway_domain").toString(), e.value("gateway_credentials").toString("same"), e.value("sound").toString("local"), e.value("clipboard").toBool(),
-         e.value("shared_folder").toString()},
+         e.value("shared_folder").toString(), e.value("full_resolution").toBool(), quint16(qBound(0, e.value("scale_factor").toInt(0), 500))},
          e.value("protocol").toString("rdp"), e.value("ssh_auth").toString("password"), e.value("ssh_key_path").toString(), e.value("view_only").toBool(),
          e.value("smart_size").toString("aspect") != "off"};
 }

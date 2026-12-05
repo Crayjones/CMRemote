@@ -471,6 +471,7 @@ struct RdpWorker::Context {
 };
 
 RdpWorker::RdpWorker(RdpConfig config, QObject* parent) : QThread(parent), config_(std::move(config)) {
+    desktopScale_ = config_.options.desktopScale(config_.devicePixelRatio);
     if (config_.performance && !config_.performance->enabled()) config_.performance.reset();
     qRegisterMetaType<ClipboardDelivery>(); qRegisterMetaType<ClipboardStamp>();
     input_.clipboardControl({config_.clipboard, config_.clipboard, {1, 0, 0}});
@@ -549,8 +550,9 @@ void RdpWorker::key(quint32 scan, bool down, bool repeat) { Command c{0}; c.scan
 void RdpWorker::text(QString text) { if (text.size() > 4096) return; Command c{1}; c.text = std::move(text); enqueue(std::move(c)); }
 void RdpWorker::pointer(quint16 flags, quint16 x, quint16 y) { Command c{2}; c.flags = flags; c.x = x; c.y = y; enqueue(std::move(c)); }
 void RdpWorker::relativePointer(quint16 flags, qint16 dx, qint16 dy) { Command c{3}; c.flags = flags; c.x = quint16(dx); c.y = quint16(dy); enqueue(std::move(c)); }
-void RdpWorker::resizeDesktop(QSize size) {
+void RdpWorker::resizeDesktop(QSize size, quint32 scale) {
     if (stopping_ || !config_.options.dynamicResize()) return;
+    if (scale) desktopScale_ = qBound(100u, scale, 500u);
     checkInputResult(input_.resize(size));
 }
 void RdpWorker::localClipboard(QString text) {
@@ -577,15 +579,18 @@ std::optional<ClipboardDelivery> RdpWorker::takeClipboard() {
     auto delivery = std::move(pendingClipboard_); pendingClipboard_.reset(); clipboardNotificationPending_ = false; return delivery;
 }
 
-bool RdpWorker::applyProfileSettings(rdp_settings* settings, const SessionTarget& target, QSize panelSize, QSize screenSize) {
+bool RdpWorker::applyProfileSettings(rdp_settings* settings, const SessionTarget& target, QSize panelSize, QSize screenSize, qreal devicePixelRatio) {
     const auto normalized = normalizeRdpTarget(target); if (!settings || !normalized) return false;
-    const auto& o = target.options; const auto size = o.initialSize(panelSize, screenSize);
+    const auto& o = target.options; const auto size = o.initialSize(panelSize, screenSize, devicePixelRatio);
+    const auto scale = o.desktopScale(devicePixelRatio);
     return freerdp_settings_set_string(settings, FreeRDP_ServerHostname, normalized->host.toUtf8().constData()) &&
         freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, target.port) &&
         freerdp_settings_set_string(settings, FreeRDP_Username, target.username.toUtf8().constData()) &&
         freerdp_settings_set_string(settings, FreeRDP_Domain, target.domain.toUtf8().constData()) &&
         freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, size.width()) &&
         freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, size.height()) &&
+        freerdp_settings_set_uint32(settings, FreeRDP_DesktopScaleFactor, scale) &&
+        freerdp_settings_set_uint32(settings, FreeRDP_DeviceScaleFactor, RdpOptions::deviceScale(scale)) &&
         freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, o.colorDepth) &&
         applyRdpSecurity(settings, o) && applyRdpAudio(settings, o.sound) &&
         freerdp_settings_set_bool(settings, FreeRDP_ConsoleSession, o.consoleSession) &&
@@ -631,7 +636,7 @@ void RdpWorker::run() {
     auto* settings = instance->context->settings;
     bool configured = QDir().mkpath(config_.configDirectory) &&
         freerdp_settings_set_string(settings, FreeRDP_ActionScript, nullptr) &&
-        applyProfileSettings(settings, {config_.host, config_.port, config_.username, config_.domain, config_.options}, config_.panelSize, config_.screenSize) &&
+        applyProfileSettings(settings, {config_.host, config_.port, config_.username, config_.domain, config_.options}, config_.panelSize, config_.screenSize, config_.devicePixelRatio) &&
         freerdp_settings_set_string(settings, FreeRDP_Password, config_.password.constData()) &&
         freerdp_settings_set_string(settings, FreeRDP_ConfigPath, config_.configDirectory.toUtf8().constData()) &&
         freerdp_settings_set_uint32(settings, FreeRDP_KeyboardLayout, 0x0409) &&
@@ -690,7 +695,7 @@ void RdpWorker::run() {
             DISPLAY_CONTROL_MONITOR_LAYOUT monitor{}; monitor.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
             monitor.Width = std::clamp(size.width(), 200, 8192) & ~1;
             monitor.Height = std::clamp(size.height(), 200, 8192);
-            monitor.PhysicalWidth = 300; monitor.PhysicalHeight = 200; monitor.DesktopScaleFactor = 100; monitor.DeviceScaleFactor = 100;
+            monitor.PhysicalWidth = 300; monitor.PhysicalHeight = 200; monitor.DesktopScaleFactor = desktopScale_; monitor.DeviceScaleFactor = RdpOptions::deviceScale(monitor.DesktopScaleFactor);
             if (quint64(monitor.Width) * monitor.Height <= channels.maxArea && quint64(monitor.Width) * monitor.Height <= 16 * 1024 * 1024)
                 channels.display->SendMonitorLayout(channels.display, 1, &monitor);
         }

@@ -20,12 +20,25 @@ struct RdpOptions {
     QString sound = "local"; // local | remote | none
     bool clipboard = false; // share the clipboard with the remote computer from the start
     QString sharedFolder; // host folder redirected as a drive; empty shares nothing
+    // Retina/HiDPI: request the screen's full pixel size instead of its size in points.
+    bool fullResolution = false;
+    quint16 scaleFactor = 0; // remote scale percent, 100–500; 0 = automatic
     bool gatewayEnabled() const { return gatewayUsage != "never"; }
     // mRemoteNG SmartSize scales a screen-sized desktop and never resizes the session.
     bool dynamicResize() const { return automaticResize && resolution != "smart_size"; }
     bool operator==(const RdpOptions& other) const;
+    // Full resolution applies to the panel- and screen-sized resolutions, not a fixed size.
+    bool fullResolutionApplies() const { return fullResolution && (resolution == "fit" || resolution == "smart_size" || resolution == "fullscreen"); }
+    // Remote desktop pixels per panel point on a screen with this device pixel ratio.
+    qreal pixelDensity(qreal devicePixelRatio) const { return fullResolutionApplies() ? qMax<qreal>(1, devicePixelRatio) : 1; }
+    // The scale the remote desktop draws at, percent: the chosen factor, or automatically
+    // the pixel density (200% at full resolution on a Retina screen, otherwise 100%).
+    quint32 desktopScale(qreal devicePixelRatio) const;
+    // RDP's device scale for that desktop scale: 100, 140 or 180 (MS-RDPBCGR 2.2.1.3.2).
+    static quint32 deviceScale(quint32 desktopScale) { return desktopScale >= 180 ? 180 : desktopScale >= 140 ? 140 : 100; }
     // screen: the display the session opens on (SmartSize and Fullscreen use its size).
-    QSize initialSize(QSize panel, QSize screen = {}) const;
+    // devicePixelRatio: that display's pixels per point, for full resolution.
+    QSize initialSize(QSize panel, QSize screen = {}, qreal devicePixelRatio = 1) const;
     QJsonObject json() const;
 };
 struct SessionTarget {
