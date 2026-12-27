@@ -35,6 +35,9 @@ DesktopView::DesktopView(bool mock, QWidget* parent) : QRhiWidget(parent), mock_
     placeholder_->setAttribute(Qt::WA_TransparentForMouseEvents);
     placeholder_->setObjectName("desktopPlaceholder");
     placeholder_->setGeometry(rect());
+    captureCursor_ = new QLabel(this);
+    captureCursor_->setAttribute(Qt::WA_TransparentForMouseEvents); captureCursor_->setAttribute(Qt::WA_TranslucentBackground);
+    captureCursor_->setObjectName("desktopCaptureCursor"); captureCursor_->hide();
     placeholder_->setText(placeholderText());
     placeholder_->setVisible(frame_.isNull());
     connect(this, &QRhiWidget::renderFailed, this, [this] {
@@ -155,16 +158,42 @@ void DesktopView::resetRemoteCursor() { setRemoteCursor({}); }
 void DesktopView::refreshRemoteCursor(bool rebuild) {
     if (rebuild) {
         nativeCursor_ = QCursor(Qt::ArrowCursor);
+        QPixmap overlay;
         if (remoteCursor_.kind == RemoteCursor::Kind::Hidden) nativeCursor_ = QCursor(Qt::BlankCursor);
         else if (remoteCursor_.kind == RemoteCursor::Kind::Bitmap && !frame_.isNull()) {
             const auto scaled = scaleRemoteCursor(remoteCursor_, frame_.size(), presentationRect().size(), devicePixelRatioF());
-            if (!scaled.image.isNull()) nativeCursor_ = QCursor(QPixmap::fromImage(scaled.image), scaled.hotspot.x(), scaled.hotspot.y());
+            if (!scaled.image.isNull()) {
+                overlay = QPixmap::fromImage(scaled.image); captureHotspot_ = scaled.hotspot;
+                nativeCursor_ = QCursor(overlay, scaled.hotspot.x(), scaled.hotspot.y());
+            }
         }
+        if (overlay.isNull() && remoteCursor_.kind != RemoteCursor::Kind::Hidden) {
+            // Default system pointer: Qt cannot render a shaped cursor to a pixmap.
+            const qreal dpr = devicePixelRatioF();
+            overlay = QPixmap(QSize(13, 20) * dpr); overlay.setDevicePixelRatio(dpr); overlay.fill(Qt::transparent);
+            QPainter painter(&overlay); painter.setRenderHint(QPainter::Antialiasing);
+            const QPointF arrow[] = {{0.5, 0.5}, {0.5, 16.5}, {4.5, 12.5}, {7.5, 19}, {9.5, 18}, {6.5, 11.5}, {12, 11.5}};
+            painter.setPen(QPen(Qt::white, 1)); painter.setBrush(Qt::black); painter.drawPolygon(arrow, 7);
+            captureHotspot_ = {};
+        }
+        captureCursor_->setPixmap(overlay);
+        if (!overlay.isNull()) captureCursor_->resize(overlay.deviceIndependentSize().toSize());
     }
     const bool remote = !frame_.isNull() && ((cursorInside_ && presentationRect().contains(cursorPosition_)) ||
         !heldButtons_.isEmpty() || pointerDragActive_);
     if (pointerCaptured()) setCursor(Qt::BlankCursor);
     else if (remote) setCursor(nativeCursor_); else unsetCursor();
+    placeCaptureCursor();
+}
+void DesktopView::placeCaptureCursor() {
+    const auto target = presentationRect();
+    const bool visible = pointerCaptured() && !frame_.isNull() && !target.isEmpty() && !captureCursor_->pixmap().isNull();
+    if (visible) {
+        const QPoint at(target.x() + int((lastPointer_.x() + 0.5) * target.width() / frame_.width()),
+                        target.y() + int((lastPointer_.y() + 0.5) * target.height() / frame_.height()));
+        captureCursor_->move(at - captureHotspot_); captureCursor_->raise();
+    }
+    captureCursor_->setVisible(visible);
 }
 QRect DesktopView::presentationRect() const {
     if (frame_.isNull()) return rect();
@@ -380,6 +409,7 @@ void DesktopView::setPointerCaptured(bool captured) {
 void DesktopView::setRemotePointerPosition(QPoint position) {
     if (frame_.isNull()) return;
     lastPointer_ = QPoint(std::clamp(position.x(), 0, frame_.width() - 1), std::clamp(position.y(), 0, frame_.height() - 1));
+    placeCaptureCursor();
 }
 void DesktopView::captureMotion(double dx, double dy) {
     if (!pointerCaptured() || frame_.isNull()) return;
@@ -389,9 +419,11 @@ void DesktopView::captureMotion(double dx, double dy) {
     const int rx = int(std::trunc(fractionX_)), ry = int(std::trunc(fractionY_));
     if (!rx && !ry) return;
     fractionX_ -= rx; fractionY_ -= ry;
-    if (relativeSupported_) { emit relativePointerInput(0x0800, qint16(std::clamp(rx, -32768, 32767)), qint16(std::clamp(ry, -32768, 32767))); return; }
-    // Absolute fallback: a virtual pointer that follows server re-centring.
+    // A virtual pointer that follows server re-centring. Relative input only
+    // estimates the remote position (acceleration may differ) for the overlay.
     lastPointer_ = QPoint(std::clamp(lastPointer_.x() + rx, 0, frame_.width() - 1), std::clamp(lastPointer_.y() + ry, 0, frame_.height() - 1));
+    placeCaptureCursor();
+    if (relativeSupported_) { emit relativePointerInput(0x0800, qint16(std::clamp(rx, -32768, 32767)), qint16(std::clamp(ry, -32768, 32767))); return; }
     emit pointerInput(0x0800, quint16(lastPointer_.x()), quint16(lastPointer_.y()));
 }
 bool DesktopView::captureChord(QKeyEvent* e, bool down) {

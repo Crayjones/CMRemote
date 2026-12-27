@@ -35,8 +35,10 @@ SessionPane::SessionPane(const rm::SessionInfo& info, QString profile, QWidget* 
     status_->setObjectName("sessionStatus"); layout->addWidget(status_);
     idle_ = new IdleTimeout(this); idle_->setObjectName("rdpIdleTimeout");
     captureHint_ = new QLabel(this); captureHint_->setObjectName("sessionCaptureHint");
-    captureHint_->setStyleSheet("QLabel { background: #1f4e8c; color: white; padding: 3px 6px; }");
-    captureHint_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed); captureHint_->hide(); layout->addWidget(captureHint_);
+    captureHint_->setStyleSheet("QLabel { background: rgba(31, 78, 140, 220); color: white; padding: 6px 12px; border-radius: 6px; }");
+    captureHint_->setAttribute(Qt::WA_TransparentForMouseEvents); captureHint_->hide();
+    captureHintTimer_ = new QTimer(this); captureHintTimer_->setSingleShot(true); captureHintTimer_->setInterval(3000);
+    connect(captureHintTimer_, &QTimer::timeout, captureHint_, &QWidget::hide);
     if (info.graphical) {
         if (target_.protocol == "vnc") {
             vncDesktop_ = new VncDesktopView(info.mock, this); desktop_ = vncDesktop_;
@@ -186,7 +188,9 @@ void SessionPane::startRdp(RdpConfig config) {
     disconnect(desktop_, &DesktopView::pointerCaptureChanged, this, nullptr);
     connect(desktop_, &DesktopView::pointerCaptureChanged, this, [this](bool captured) {
         captureHint_->setText(QString("Mouse captured — press %1 to release").arg(DesktopView::captureChordText()));
-        captureHint_->setVisible(captured);
+        if (!captured) { captureHintTimer_->stop(); captureHint_->hide(); return; }
+        captureHint_->adjustSize(); captureHint_->move((width() - captureHint_->width()) / 2, 12);
+        captureHint_->show(); captureHint_->raise(); captureHintTimer_->start();
     });
     connect(worker_, &RdpWorker::relativePointerAvailable, this, [this, current](bool available) {
         if (current()) desktop_->setRelativePointerSupported(available);
