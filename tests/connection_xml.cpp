@@ -238,6 +238,8 @@ private slots:
                 QCOMPARE(parsed->version(), QString::fromLatin1(version)); QCOMPARE(parsed->iterations(), quint32(1000));
                 QCOMPARE(parsed->profileIds(), QStringList{QString::fromLatin1(Id)});
                 const auto saved = parsed->serialize(master); QVERIFY(saved);
+                // mRemoteNG matches this declaration case-sensitively; anything else is read as a legacy encrypted file.
+                QVERIFY(saved->startsWith("<?xml version=\"1.0\" encoding=\"utf-8\"?><Connections "));
                 auto reopened = ConnectionXml::read(*saved, &master); QVERIFY(reopened);
                 QCOMPARE(reopened->version(), parsed->version()); QCOMPARE(reopened->profileIds(), parsed->profileIds());
                 QXmlStreamReader reader(*saved); QVERIFY(reader.readNextStartElement());

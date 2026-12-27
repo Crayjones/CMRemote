@@ -116,11 +116,14 @@ void write(QXmlStreamWriter& writer, const Node& n) {
     writer.writeEndElement();
 }
 std::optional<QByteArray> encode(const Tree& tree) {
-    QByteArray out; QXmlStreamWriter writer(&out); writer.setAutoFormatting(false); writer.writeStartDocument();
+    // mRemoteNG treats a file as whole-file legacy ciphertext unless it contains this exact,
+    // case-sensitive declaration. Qt's writeStartDocument() writes encoding="UTF-8".
+    QByteArray body; QXmlStreamWriter writer(&body); writer.setAutoFormatting(false);
     for (const auto& n : tree.before) write(writer, n);
     write(writer, tree.root);
     for (const auto& n : tree.after) write(writer, n);
     writer.writeEndDocument();
+    const auto out = QByteArray("<?xml version=\"1.0\" encoding=\"utf-8\"?>") + body;
     if (writer.hasError() || out.size() > ConnectionXml::MaxFile) return std::nullopt;
     return out;
 }
