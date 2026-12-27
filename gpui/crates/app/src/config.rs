@@ -228,7 +228,11 @@ mod tests {
     #[test]
     fn tables_come_from_qt() {
         assert_eq!(DOCUMENT_FIELDS.iter().map(|f| f.label).collect::<Vec<_>>(), ["Name", "Password protect", "Encrypt entire file"]);
-        assert_eq!(FIELDS.len(), 37);
+        assert_eq!(FIELDS.len(), 39);
+        for (key, kind) in [("full_resolution", "bool"), ("scale_factor", "choice")] {
+            let field = FIELDS.iter().find(|f| f.key == key).unwrap();
+            assert_eq!((field.kind, field.protocol), (kind, Some("rdp")));
+        }
         let domain = FIELDS.iter().find(|f| f.key == "domain").unwrap();
         assert_eq!((domain.category, domain.inherited, domain.protocol), ("Connection", true, Some("rdp")));
         assert_eq!(description("name"), Some("This is the name that will be displayed in the connections tree."));
