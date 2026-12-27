@@ -87,7 +87,9 @@ VNC_API = {
     'include/rfb/rfbclient.h': ['GetCredentialProc', 'rfbCredentialTypeX509', 'rfbCredentialTypeUser',
         'MallocFrameBufferProc', 'GotFrameBufferUpdateProc', 'FinishedFrameBufferUpdateProc', 'GotCursorShapeProc',
         'GotXCutTextProc', 'InitialiseRFBConnection', 'SetFormatAndEncodings', 'HandleRFBServerMessage',
-        'SendKeyEvent', 'SendPointerEvent', 'SendClientCutText', 'SendExtDesktopSize', 'rfbClientCleanup'],
+        'SendKeyEvent', 'SendPointerEvent', 'SendClientCutText', 'SendExtDesktopSize', 'rfbClientCleanup',
+        'ReadFromRFBServer', 'WriteToRFBServer'],
+    'src/libvncclient/rfbclient.c': ['HandleARDAuth', 'rfbHandleAuthResult'],
     'src/libvncclient/tls_openssl.c': ['HandleVeNCryptAuth', 'X509_VERIFY_PARAM_set1_host', 'SSL_CTX_load_verify_locations'],
 }
 

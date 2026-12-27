@@ -62,7 +62,7 @@ add_library(rm_frontend STATIC
     app/Credentials.cpp app/Credentials.h app/ui/CredentialsDialog.ui
     app/SshCredentialsDialog.cpp app/SshCredentialsDialog.h app/ui/SshCredentialsDialog.ui
     app/SshWorker.cpp app/SshWorker.h core/include/SshEventSink.h
-    app/VncWorker.cpp app/VncWorker.h app/VncSocket.cpp app/VncSocket.h app/VncCertificates.cpp app/VncCertificates.h app/VncCertificateDialog.cpp app/VncCertificateDialog.h
+    app/VncWorker.cpp app/VncWorker.h app/VncArdAuthentication.cpp app/VncArdAuthentication.h app/VncSocket.cpp app/VncSocket.h app/VncCertificates.cpp app/VncCertificates.h app/VncCertificateDialog.cpp app/VncCertificateDialog.h
     app/VncGraphics.cpp app/VncGraphics.h app/VncDesktopView.cpp app/VncDesktopView.h
     app/VncAuthentication.cpp app/VncAuthentication.h app/VncCredentialsDialog.cpp app/VncCredentialsDialog.h app/ui/VncCredentialsDialog.ui
     app/SshHostKeyStore.cpp app/SshHostKeyStore.h app/SshHostKeyService.cpp app/SshHostKeyService.h app/SshHostKeyDialog.cpp app/SshHostKeyDialog.h
@@ -112,7 +112,7 @@ install(TARGETS RemoteManager BUNDLE DESTINATION . RUNTIME DESTINATION bin)
 if(RM_BUILD_TESTS)
     enable_testing()
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    foreach(test vnc_graphics vnc_input vnc_sessions vnc_credentials vnc_certificates vnc_worker)
+    foreach(test vnc_graphics vnc_input vnc_sessions vnc_credentials vnc_certificates vnc_ard vnc_worker)
         add_executable(${test}_test tests/${test}.cpp)
         target_link_libraries(${test}_test PRIVATE rm_frontend Qt6::Test)
         add_test(NAME ${test} COMMAND ${test}_test)

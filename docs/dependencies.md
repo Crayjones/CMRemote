@@ -131,7 +131,8 @@ VNC uses **LibVNCClient 0.9.15**, the client library of LibVNCServer, licensed *
 - an ExtendedDesktopSize reply with screen id 0 is accepted, and SetDesktopSize sends the server's screen layout with zeroed padding;
 - a hidden (0×0) cursor shape is reported instead of dropped;
 - X509 verification matches an IP-literal host against the certificate's IP addresses;
-- an application hook (`rfbClientTlsVerify`) becomes OpenSSL's verify callback for the X509 types, so CMRemote can apply the platform trust store, imported authorities, pinned certificates and the user's review.
+- an application hook (`rfbClientTlsVerify`) becomes OpenSSL's verify callback for the X509 types, so CMRemote can apply the platform trust store, imported authorities, pinned certificates and the user's review;
+- an application hook (`rfbClientArdAuth`) answers Apple Remote Desktop (type 30) authentication. The built-in crypto has no Diffie-Hellman, MD5 or AES, so `app/VncArdAuthentication.cpp` does the exchange with OpenSSL's default provider; LibVNCClient still reads the SecurityResult.
 
 The bootstrap checks the generated `rfbconfig.h`, installs the headers, the static library, `COPYING` and a CMake package (`LibVNCClient::vncclient`), and records the installed files. `scripts/verify-dependencies.py` checks the pinned archive and the client API the app uses. Packages carry `LibVNCClient-COPYING.txt` and a source/version line in the third-party `README.txt`.
 

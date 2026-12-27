@@ -13,7 +13,7 @@
 
 struct VncCommand;
 // GUI-affine facade over one LibVNCClient connection on its own native thread.
-// Supports None, VncAuth and VeNCrypt (Plain, TLSNone/Vnc/Plain, X509None/Vnc/Plain),
+// Supports None, VncAuth, Apple Remote Desktop and VeNCrypt (Plain, TLSNone/Vnc/Plain, X509None/Vnc/Plain),
 // server cursor shapes, text clipboard and client-requested desktop resize.
 class VncWorker final : public QObject {
     Q_OBJECT
@@ -30,8 +30,8 @@ public:
         QList<QByteArray> authorities;
         // The server certificate the user chose to always trust for this host and port.
         std::optional<VncCertificate> pinned;
-        // Username for the VeNCrypt Plain types, used without asking when a password is
-        // also available.
+        // Username for Apple Remote Desktop and the VeNCrypt Plain types, used without asking
+        // when a password is also available.
         QString username;
     };
     VncWorker(SessionTarget target, VncAuthentication authentication, quint64 generation, Options options = {}, QObject* parent = nullptr);

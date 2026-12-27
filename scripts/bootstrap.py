@@ -370,7 +370,27 @@ LIBVNCCLIENT_PATCHES = [
      '/* CMRemote: OpenSSL verify callback for the X509 types; NULL keeps OpenSSL\'s own result.\n'
      '   The SSL_CTX app data is the rfbClient. */\n'
      'struct x509_store_ctx_st;\n'
-     'extern int (*rfbClientTlsVerify)(int preverify_ok, struct x509_store_ctx_st *ctx);\n'),
+     'extern int (*rfbClientTlsVerify)(int preverify_ok, struct x509_store_ctx_st *ctx);\n'
+     '/* CMRemote: answers Apple Remote Desktop (type 30) authentication up to, not including,\n'
+     '   the SecurityResult; NULL keeps the built-in handler. */\n'
+     'extern rfbBool (*rfbClientArdAuth)(struct _rfbClient *client);\n'
+     '/* CMRemote: sees each framebuffer rectangle header (diagnostic statistics only). */\n'
+     'extern void (*rfbClientRectHook)(struct _rfbClient *client, uint32_t encoding, int w, int h);\n'),
+    ('src/libvncclient/rfbclient.c',
+     '      /* rfbEncodingUltraZip is a collection of subrects.   x = # of subrects, and h is always 0 */\n',
+     '      if (rfbClientRectHook) rfbClientRectHook(client, rect.encoding, rect.r.w, rect.r.h); /* CMRemote */\n\n'
+     '      /* rfbEncodingUltraZip is a collection of subrects.   x = # of subrects, and h is always 0 */\n'),
+    # Apple Remote Desktop (macOS Screen Sharing) needs Diffie-Hellman, MD5 and AES, which the builtin
+    # crypto stubs out. The application answers it with OpenSSL's default provider instead.
+    ('src/libvncclient/rfbclient.c',
+     'static rfbBool\nHandleARDAuth(rfbClient *client)\n',
+     'rfbBool (*rfbClientArdAuth)(rfbClient *client) = NULL; /* CMRemote */\n'
+     'void (*rfbClientRectHook)(rfbClient *client, uint32_t encoding, int w, int h) = NULL; /* CMRemote */\n\n'
+     'static rfbBool\nHandleARDAuth(rfbClient *client)\n'),
+    ('src/libvncclient/rfbclient.c',
+     '  case rfbARD:\n    if (!HandleARDAuth(client)) return FALSE;\n',
+     '  case rfbARD: /* CMRemote: application handler, then the SecurityResult */\n'
+     '    if (rfbClientArdAuth ? !(rfbClientArdAuth(client) && rfbHandleAuthResult(client)) : !HandleARDAuth(client)) return FALSE;\n'),
     ('src/libvncclient/cursor.c',
      '  if (width * height == 0)\n    return TRUE;\n',
      '  if (width * height == 0) {\n    /* CMRemote: report the empty (hidden) cursor */\n'

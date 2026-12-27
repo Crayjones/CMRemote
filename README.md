@@ -34,7 +34,7 @@ Builds are not yet signed with Apple or Microsoft certificates. See the release 
 2. Add a connection, choose RDP, SSH or VNC, and enter its host and account details.
 3. Connect to open a session tab, or use **Quick Connect** for a temporary session.
 
-H.264 uses Cisco OpenH264, downloaded separately on first launch. Control it under **Options → Remote Desktop**. VncAuth and VeNCrypt Plain traffic is unencrypted; prefer the VeNCrypt TLS/X509 types or use a trusted network or secure tunnel.
+H.264 uses Cisco OpenH264, downloaded separately on first launch. Control it under **Options → Remote Desktop**. VNC to a Mac (Screen Sharing or Remote Management) signs in with the macOS account name and password through Apple Remote Desktop authentication. VncAuth, Apple Remote Desktop and VeNCrypt Plain sessions are unencrypted; prefer the VeNCrypt TLS/X509 types or use a trusted network or secure tunnel.
 
 ## Build from source
 

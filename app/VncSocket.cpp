@@ -199,3 +199,19 @@ void closeVncSocket(VncSocketHandle socket) {
     close(socket);
 #endif
 }
+
+VncSocketStats vncSocketStats(VncSocketHandle socket) {
+    VncSocketStats stats;
+#if defined(__APPLE__)
+    tcp_connection_info info{}; socklen_t size = sizeof(info);
+    if (getsockopt(socket, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &size) == 0) {
+        stats.receivedBytes = info.tcpi_rxbytes; stats.rttMs = info.tcpi_srtt;
+    }
+#elif defined(__linux__)
+    tcp_info info{}; socklen_t size = sizeof(info);
+    if (getsockopt(socket, IPPROTO_TCP, TCP_INFO, &info, &size) == 0) stats.rttMs = info.tcpi_rtt / 1000;
+#else
+    (void)socket;
+#endif
+    return stats;
+}
