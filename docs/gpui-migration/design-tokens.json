@@ -1,0 +1,64 @@
+{
+ "_about": "CMRemote design tokens extracted from the Qt reference (v0.2.3, commit 9aa9340). Sources: app/Appearance.cpp (palette), app/ui/theme.qss (metrics), app/Shell.cpp + app/MainWindow.cpp (layout), AX geometry of the running macOS build (tools/parity/axdump.swift, 1x points), and tools/parity fontprobe (resolved fonts). Units are logical pixels (macOS points). The GPUI theme module (gpui/src/theme.rs) must equal these values; gpui/tests check it.",
+ "colors": {
+  "light": {
+   "window": "#f0f0f0", "windowText": "#202020", "base": "#ffffff", "alternateBase": "#f7f7f7", "text": "#202020",
+   "button": "#e5e5e5", "buttonText": "#202020", "light": "#ffffff", "midlight": "#cce8ff", "mid": "#ababab",
+   "dark": "#a0a0a0", "shadow": "#696969", "brightText": "#ffffff", "toolTipBase": "#ffffe1", "toolTipText": "#202020",
+   "placeholderText": "#6d6d6d", "link": "#0066cc", "highlight": "#0078d7", "highlightedText": "#ffffff", "accent": "#0078d7",
+   "disabledText": "#808080", "disabledBase": "#ffffff"
+  },
+  "dark": {
+   "window": "#252526", "windowText": "#f1f1f1", "base": "#1e1e1e", "alternateBase": "#252526", "text": "#f1f1f1",
+   "button": "#2d2d30", "buttonText": "#f1f1f1", "light": "#d0d0d0", "midlight": "#3e3e40", "mid": "#3f3f46",
+   "dark": "#2d2d30", "shadow": "#121212", "brightText": "#ffffff", "toolTipBase": "#424245", "toolTipText": "#f1f1f1",
+   "placeholderText": "#999999", "link": "#3794ff", "highlight": "#0078d7", "highlightedText": "#ffffff", "accent": "#007acc",
+   "disabledText": "#6d6d6d", "disabledBase": "#252526"
+  },
+  "fixed": {
+   "sessionSurface": "#191919", "sessionMessage": "#dddddd", "captureHintBackground": "#1f4e8c", "captureHintText": "#ffffff",
+   "questionIconFill": "#0078d7", "titleBarSeparator": "window.darker(118) — light #cbcbcb, dark #1f1f20"
+  },
+  "iconDarkening": {
+   "_about": "ThemeIcons::dark recolors Visual Studio-style PNGs in the dark theme: neutral grays <= #9c become 312-level, grays >= #e8 become #25+(#f6-level); accent swaps below (±3 per channel).",
+   "accentSwaps": {"#00539c": "#3794ff", "#a1260d": "#f48771", "#388a34": "#89d185"}
+  }
+ },
+ "typography": {
+  "ui": {"family": ".AppleSystemUIFont (SF Pro) — Qt's macOS default; the .ui Arial 9pt is NOT what renders", "sizePx": 13, "ascent": 13, "descent": 3, "lineHeight": 16, "advance_Production": 65},
+  "uiBold": {"family": ".AppleSystemUIFont", "sizePx": 13, "weight": "bold", "uses": ["configHelpTitle", "title bar title", "property grid local (non-inherited) values"]},
+  "menu": {"family": "native NSMenu", "sizePx": 13},
+  "tooltip": {"family": ".AppleSystemUIFont", "sizePx": 11},
+  "notificationDate": {"style": "italic", "color": "placeholderText"},
+  "terminalDefault": {"family": "Menlo", "sizePt": 12, "_note": "TerminalAppearance defaults; see app/TerminalAppearance.cpp"},
+  "otherPlatforms": {"windows": "Segoe UI 9pt (Qt default)", "linux": "Qt default sans (Fusion)"}
+ },
+ "metrics": {
+  "window": {"initialSize": [1129, 603], "_initialSizeNote": "1129 x 571 client + 32 title row on macOS (ExpandedClientArea)", "minimumSize": [640, 480]},
+  "titleBar": {"height": 32, "trafficLights": {"x": [8, 31, 54], "y": 8, "size": 16}, "toolbarStartX": "NSMaxX(zoom)+12 = 82", "separator": "1px window.darker(118) at y=height-1", "title": "bold ui font centered; hidden when it would come within 16px of the last toolbar control"},
+  "quickConnect": {"label": {"text": "Connect:", "x": 85, "y": 3, "w": 55, "h": 25}, "combo": {"x": 144, "y": 3, "w": 180, "h": 24, "placeholder": "Hostname or IP"}, "protocolButton": {"x": 328, "w": 56, "h": 25, "style": "QToolButton MenuButtonPopup, Run_16x icon + protocol text"}, "savedConnections": {"x": 388, "w": 25, "h": 25, "icon": "ASPWebSite_16x + menu arrow"}},
+  "toolbar": {"spacing": 1, "padding": 1, "buttonSize": 25, "iconSize": 16, "buttonPadding": 2, "separatorWidth": 7},
+  "menuBarItem": {"padding": [3, 8], "_note": "non-macOS only; macOS uses the native menu bar"},
+  "field": {"border": "1px mid", "focusBorder": "highlight", "padding": 2, "height": 24},
+  "dock": {
+   "titleBarHeight": 21, "titleTextX": 14, "titleTabPadding": [0, 2, 0, 5], "buttons": {"w": 25, "h": 21, "padding": 2, "margin": [0, 1], "glyphSize": 10, "glyphStroke": 1.2},
+   "areaBorder": "1px button", "splitterHandle": 4,
+   "titleBackground": {"inactive": "button", "focused": "accent"},
+   "titleText": {"active": "buttonText", "inactiveTab": "placeholderText", "focused": "highlightedText"},
+   "buttonHover": "midlight", "buttonPressed": "mid",
+   "sessionPanel": {"titleBackground": "window", "bottomBorder": "2px mid; accent when focused", "tabPadding": [0, 2, 0, 8], "activeTab": "mid; accent when focused", "closeButton": {"max": 16, "padding": 1, "iconSize": 10}}
+  },
+  "autoHide": {"sideBarSpacing": 10, "tabPadding": [3, 6], "tabIndicator": "4px mid; accent on hover/active", "sideBarBorder": "1px button"},
+  "layout": {"leftColumnWidth": 226, "connectionsConfigSplit": "21:46 / 25:46 of dock height", "notificationsHeight": 95, "notificationsInitiallyHidden": true},
+  "connections": {"toolbarY": 55, "toolbarButtons": ["actionAddConnection", "actionAddFolder", "actionExpandAll", "actionSort"], "tree": {"rowHeight": 19, "indentation": 16, "iconSize": 16, "minItemHeight": 19}, "search": {"height": 24, "placeholder": "Search", "leadingIcon": "Search_16x (disabled action)"}},
+  "config": {"toolbar": [["actionCategorized", "actionAlphabetical"], ["actionProperties", "actionInheritance", "actionDefaultProperties", "actionDefaultInheritance"], ["actionConnectionIcon", "actionHostStatus"]], "grid": {"rowHeight": 23, "categoryIndent": 15, "nameIndent": 29, "nameColumnWidth": 112, "categoryBackground": "gray header (QtTreePropertyBrowser)"}, "help": {"minHeight": 60, "borderTop": "1px button", "titleBold": true, "splitterHandle": 4}},
+  "scrollBar": {"extent": 14, "handleMargin": [2, 3], "handleRadius": 4, "minHandle": 24, "handle": "placeholderText", "handleHover": "windowText", "track": "window", "arrows": "none"},
+  "tabs": {"padding": [4, 12], "border": "1px mid", "selected": "highlight / highlightedText", "normal": "button / buttonText"},
+  "treeItem": {"minHeight": 19, "selected": "highlight / highlightedText"},
+  "emptySessions": {"background": "base", "text": "placeholderText", "message": "Double-click a connection to open it here."},
+  "captureHint": {"padding": [3, 6]}
+ },
+ "radii": {"scrollHandle": 4, "everythingElse": 0},
+ "shadows": {"_note": "No application-drawn shadows. Native window shadow (macOS) and native menu/popup shadows only."},
+ "animation": {"fullscreenBar": "slides up out of view when unpinned and pointer leaves; slides back when pointer touches top edge (SessionFullscreenController.cpp)", "other": "none (Fusion has no widget animations; ADS uses opaque docking)"}
+}

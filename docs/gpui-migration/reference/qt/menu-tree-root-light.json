@@ -1,0 +1,33 @@
+{
+ "scale": 2.0,
+ "windows": [
+  {
+   "x": 290,
+   "y": 253,
+   "w": 1129,
+   "h": 603,
+   "layer": 0
+  },
+  {
+   "x": 411,
+   "y": 343,
+   "w": 270,
+   "h": 468,
+   "layer": 101
+  }
+ ],
+ "masks": [],
+ "scenario": "menu-tree-root-light",
+ "theme": "light",
+ "size": [
+  1129,
+  603
+ ],
+ "steps": [
+  "menu tree Connections \u2014 confCons.xml"
+ ],
+ "platform": "macOS 27.0 arm64",
+ "app": "qt",
+ "description": "File root context menu",
+ "time": "2026-11-28T00:33:39"
+}

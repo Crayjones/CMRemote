@@ -1,0 +1,21 @@
+[package]
+name = "cmremote-connections"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "mRemoteNG confCons.xml: the core projection and saved passwords (rules of app/ConnectionXml.cpp)"
+
+[dependencies]
+roxmltree = "=0.21.2"
+serde_json = "=1.0.151"
+# Native value codec (app/ConnectionCrypto.cpp): PBKDF2-HMAC-SHA1 and AES-256-GCM.
+aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc"] }
+pbkdf2 = "=0.13.0"
+sha1 = "=0.11.0"
+sha2 = "=0.11.2"
+base64 = "=0.22.1"
+getrandom = "=0.3.4"
+zeroize = "=1.9.2"
+uuid = { version = "=1.27.0", features = ["v4"] }
+# Account validation (normalizeSessionTarget).
+remotemanager-core = { path = "../../../core" }

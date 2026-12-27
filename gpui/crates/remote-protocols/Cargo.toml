@@ -1,0 +1,11 @@
+[package]
+name = "cmremote-remote-protocols"
+description = "RDP (FreeRDP 3) and VNC (LibVNCClient) sessions behind a small C ABI, without UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+links = "cmremote_remote_shim"
+
+[build-dependencies]
+cc = "=1.12.0"

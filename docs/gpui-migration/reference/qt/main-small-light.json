@@ -1,0 +1,24 @@
+{
+ "scale": 2.0,
+ "windows": [
+  {
+   "x": 290,
+   "y": 253,
+   "w": 640,
+   "h": 480,
+   "layer": 0
+  }
+ ],
+ "masks": [],
+ "scenario": "main-small-light",
+ "theme": "light",
+ "size": [
+  640,
+  480
+ ],
+ "steps": [],
+ "platform": "macOS 27.0 arm64",
+ "app": "qt",
+ "description": "Minimum window size",
+ "time": "2026-11-28T00:33:31"
+}

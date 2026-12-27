@@ -1,0 +1,28 @@
+{
+ "scale": 2.0,
+ "grab": "OptionsDialog",
+ "windows": [
+  {
+   "x": 0,
+   "y": 0,
+   "w": 831.0,
+   "h": 738.0,
+   "layer": 0
+  }
+ ],
+ "masks": [],
+ "active": false,
+ "scenario": "dialog-options-light",
+ "theme": "light",
+ "size": [
+  1129,
+  603
+ ],
+ "steps": [
+  "action actionOptions"
+ ],
+ "platform": "macOS 27.0 arm64",
+ "app": "qt",
+ "description": "Settings dialog, Appearance page",
+ "time": "2026-11-28T09:52:20"
+}
