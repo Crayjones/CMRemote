@@ -1,7 +1,5 @@
 [workspace]
 members = ["core"]
-# The GPUI port is its own workspace (gpui/Cargo.toml) with its own lock file.
-exclude = ["gpui"]
 resolver = "2"
 
 # The app links the dev (debug) core. Optimize third-party crates so SSH crypto
