@@ -1,0 +1,551 @@
+{
+ "_about": "Deterministic UI states captured from both implementations by tools/parity/capture.py. Steps use the shared control protocol (see tools/parity/qt-driver/parity_driver.cpp). Windows are captured inactive (background) so both apps show the same unfocused chrome. Every scenario launches fresh. 'capture' is main (default), popups (main window plus its popups composed at screen positions) or dialog (the dialog window alone). 'masks' are [x,y,w,h] point rects excluded from comparison (wall-clock text).",
+ "scenarios": [
+  {
+   "name": "main-default-light",
+   "description": "Startup layout, root selected, default size",
+   "steps": []
+  },
+  {
+   "name": "main-folder-expanded-light",
+   "description": "Production expanded, rdp-01 selected (connection Config)",
+   "steps": [
+    "select rdp-01"
+   ]
+  },
+  {
+   "name": "main-folder-selected-light",
+   "description": "Folder selected",
+   "steps": [
+    "select Production"
+   ]
+  },
+  {
+   "name": "main-ssh-selected-light",
+   "description": "SSH connection Config fields",
+   "steps": [
+    "select ssh-gateway"
+   ]
+  },
+  {
+   "name": "main-vnc-selected-light",
+   "description": "VNC connection Config fields",
+   "steps": [
+    "select kiosk"
+   ]
+  },
+  {
+   "name": "main-notifications-light",
+   "description": "Notifications pane shown",
+   "steps": [
+    "action actionViewNotifications"
+   ],
+   "masks": [
+    [
+     0,
+     500,
+     300,
+     103
+    ],
+    [
+     294,
+     505,
+     835,
+     22
+    ]
+   ]
+  },
+  {
+   "name": "main-small-light",
+   "description": "Minimum window size",
+   "size": [
+    640,
+    480
+   ],
+   "steps": []
+  },
+  {
+   "name": "main-large-light",
+   "description": "Large window",
+   "size": [
+    1600,
+    1000
+   ],
+   "steps": [
+    "select rdp-01"
+   ]
+  },
+  {
+   "name": "menu-tree-connection-light",
+   "description": "Connection context menu",
+   "popups": true,
+   "steps": [
+    "menu tree rdp-01"
+   ]
+  },
+  {
+   "name": "menu-tree-root-light",
+   "description": "File root context menu",
+   "popups": true,
+   "steps": [
+    "menu tree Connections — confCons.xml"
+   ]
+  },
+  {
+   "name": "dialog-options-light",
+   "description": "Settings dialog, Appearance page",
+   "steps": [
+    "action actionOptions"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "OptionsDialog"
+  },
+  {
+   "name": "dialog-options-panels-light",
+   "description": "Settings dialog, Tabs & Panels page",
+   "steps": [
+    "action actionOptions",
+    "row categories 2"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "OptionsDialog"
+  },
+  {
+   "name": "dialog-options-rdp-light",
+   "description": "Settings dialog, Remote Desktop page",
+   "steps": [
+    "action actionOptions",
+    "row categories 3"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "OptionsDialog"
+  },
+  {
+   "name": "dialog-options-updates-light",
+   "description": "Settings dialog, Updates page",
+   "steps": [
+    "action actionOptions",
+    "row categories 4"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "OptionsDialog"
+  },
+  {
+   "name": "main-default-dark",
+   "theme": "dark",
+   "description": "Startup layout, dark theme",
+   "steps": []
+  },
+  {
+   "name": "main-folder-expanded-dark",
+   "theme": "dark",
+   "description": "rdp-01 selected, dark",
+   "steps": [
+    "select rdp-01"
+   ]
+  },
+  {
+   "name": "main-notifications-dark",
+   "theme": "dark",
+   "description": "Notifications pane shown, dark",
+   "steps": [
+    "action actionViewNotifications"
+   ],
+   "masks": [
+    [
+     0,
+     500,
+     300,
+     103
+    ],
+    [
+     294,
+     505,
+     835,
+     22
+    ]
+   ]
+  },
+  {
+   "name": "menu-tree-connection-dark",
+   "theme": "dark",
+   "description": "Connection context menu, dark",
+   "popups": true,
+   "steps": [
+    "menu tree rdp-01"
+   ]
+  },
+  {
+   "name": "dialog-options-dark",
+   "theme": "dark",
+   "description": "Settings dialog, dark",
+   "steps": [
+    "action actionOptions"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "OptionsDialog"
+  },
+  {
+   "name": "dialog-credentials-rdp-light",
+   "description": "RDP credentials prompt for a saved connection (username prefilled)",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect rdp-desktop"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
+   "name": "dialog-credentials-ssh-light",
+   "description": "SSH credentials prompt, password method",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect ssh-shell"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "SshCredentialsDialog"
+  },
+  {
+   "name": "dialog-credentials-rdp-dark",
+   "description": "RDP credentials prompt for a saved connection (username prefilled)",
+   "theme": "dark",
+   "fixture": "sessions",
+   "steps": [
+    "connect rdp-desktop"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
+   "name": "dialog-credentials-ssh-dark",
+   "description": "SSH credentials prompt, password method",
+   "theme": "dark",
+   "fixture": "sessions",
+   "steps": [
+    "connect ssh-shell"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "SshCredentialsDialog"
+  },
+  {
+   "name": "dialog-credentials-ssh-key-light",
+   "description": "SSH credentials prompt, private-key method (key file and passphrase)",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect ssh-key"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "SshCredentialsDialog"
+  },
+  {
+   "name": "dialog-credentials-vnc-light",
+   "description": "VNC password prompt, opened by the server's VncAuth challenge (needs the VNC fixture: fixtures.py up)",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop"
+   ],
+   "settle": 2.0,
+   "capture": "grab",
+   "grab": "VncCredentialsDialog",
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "dialog-credentials-vnc-dark",
+   "description": "VNC password prompt, opened by the server's VncAuth challenge (needs the VNC fixture: fixtures.py up)",
+   "theme": "dark",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop"
+   ],
+   "settle": 2.0,
+   "capture": "grab",
+   "grab": "VncCredentialsDialog",
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "dialog-credentials-vnc-error-light",
+   "description": "VNC password prompt after OK with an empty password: the error label (needs the VNC fixture)",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-accept"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "VncCredentialsDialog",
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "session-vnc-password-light",
+   "description": "Main window with a VNC session waiting at the password prompt: session tab, status strip and state notifications (needs the VNC fixture)",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2"
+   ],
+   "settle": 0.5,
+   "capture": "main",
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "session-vnc-password-dark",
+   "description": "Main window with a VNC session waiting at the password prompt: session tab, status strip and state notifications (needs the VNC fixture)",
+   "theme": "dark",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2"
+   ],
+   "settle": 0.5,
+   "capture": "main",
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "dialog-review-passwords-light",
+   "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
+   "theme": "light",
+   "fixture": "native-saved",
+   "steps": [
+    "connect ssh-gateway"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QMessageBox"
+  },
+  {
+   "name": "dialog-review-passwords-dark",
+   "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
+   "theme": "dark",
+   "fixture": "native-saved",
+   "steps": [
+    "connect ssh-gateway"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QMessageBox"
+  },
+  {
+   "name": "dialog-vnc-certificate-light",
+   "description": "Unverified VNC server certificate: a VeNCrypt X509 certificate neither the system nor an imported authority verifies (VncCertificateDialog, Question); a fixed certificate, since the fixture makes a new one at each start",
+   "theme": "light",
+   "steps": [
+    "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "VncCertificateDialog"
+  },
+  {
+   "name": "dialog-vnc-certificate-dark",
+   "description": "Unverified VNC server certificate: a VeNCrypt X509 certificate neither the system nor an imported authority verifies (VncCertificateDialog, Question); a fixed certificate, since the fixture makes a new one at each start",
+   "theme": "dark",
+   "steps": [
+    "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "VncCertificateDialog"
+  },
+  {
+   "name": "dialog-vnc-certificate-changed-light",
+   "description": "VNC server certificate changed: a VeNCrypt X509 server presenting another certificate than the pinned one (VncCertificateDialog, Warning); a fixed certificate, since the fixture makes a new one at each start",
+   "theme": "light",
+   "steps": [
+    "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905 {root}/tools/parity/fixtures/vnc-review-previous.der"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "VncCertificateDialog"
+  },
+  {
+   "name": "dialog-vnc-certificate-changed-dark",
+   "description": "VNC server certificate changed: a VeNCrypt X509 server presenting another certificate than the pinned one (VncCertificateDialog, Warning); a fixed certificate, since the fixture makes a new one at each start",
+   "theme": "dark",
+   "steps": [
+    "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905 {root}/tools/parity/fixtures/vnc-review-previous.der"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "VncCertificateDialog"
+  },
+  {
+   "name": "dialog-credentials-rdp-gateway-light",
+   "description": "RDP session credentials for an RD Gateway, asked during the connection (RdpWorker::credentialsRequired): no clipboard option, so the dialog takes its minimum width",
+   "theme": "light",
+   "steps": [
+    "credential-request gateway-user RDP gateway 127.0.0.1:34443"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
+   "name": "dialog-file-unlock-light",
+   "description": "Unlock connection file: a file with its own master password asks for it when opened (reopened with Unlock passwords…, as the harness closes dialogs first) (FilePasswordDialog; the hint set after sizing is clipped as in Qt)",
+   "theme": "light",
+   "fixture": "protected",
+   "steps": [
+    "action actionUnlockPasswords",
+    "sleep 0.5"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
+   "name": "dialog-file-unlock-dark",
+   "description": "Unlock connection file: a file with its own master password asks for it when opened (reopened with Unlock passwords…, as the harness closes dialogs first) (FilePasswordDialog; the hint set after sizing is clipped as in Qt)",
+   "theme": "dark",
+   "fixture": "protected",
+   "steps": [
+    "action actionUnlockPasswords",
+    "sleep 0.5"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
+   "name": "dialog-file-unlock-retry-light",
+   "description": "Unlock connection file after a wrong password: attempt 2 of 3 with the error (FilePasswordDialog; the hint set after sizing is clipped as in Qt)",
+   "theme": "light",
+   "fixture": "protected",
+   "steps": [
+    "action actionUnlockPasswords",
+    "sleep 0.5",
+    "dialog-password {root}/tools/parity/fixtures/wrong-master"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
+   "name": "dialog-credentials-rdp-gateway-dark",
+   "description": "RDP session credentials for an RD Gateway, asked during the connection (RdpWorker::credentialsRequired): no clipboard option, so the dialog takes its minimum width",
+   "theme": "dark",
+   "steps": [
+    "credential-request gateway-user RDP gateway 127.0.0.1:34443"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QDialog"
+  },
+  {
+   "name": "menu-session-vnc-light",
+   "description": "Session tab context menu of a VNC session whose password prompt was cancelled (needs the VNC fixture)",
+   "theme": "light",
+   "fixture": "sessions",
+   "popups": true,
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-cancel",
+    "sleep 0.5",
+    "menu session"
+   ],
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "menu-session-vnc-dark",
+   "description": "Session tab context menu of a VNC session whose password prompt was cancelled (needs the VNC fixture)",
+   "theme": "dark",
+   "fixture": "sessions",
+   "popups": true,
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-cancel",
+    "sleep 0.5",
+    "menu session"
+   ],
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "dialog-rename-tab-light",
+   "description": "Rename tab (QInputDialog) for a VNC session tab (needs the VNC fixture)",
+   "theme": "light",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-cancel",
+    "sleep 0.5",
+    "menu session",
+    "sleep 0.3",
+    "menu-pick actionTabRename"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QInputDialog",
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "dialog-rename-tab-dark",
+   "description": "Rename tab (QInputDialog) for a VNC session tab (needs the VNC fixture)",
+   "theme": "dark",
+   "fixture": "sessions",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-cancel",
+    "sleep 0.5",
+    "menu session",
+    "sleep 0.3",
+    "menu-pick actionTabRename"
+   ],
+   "settle": 1.0,
+   "capture": "grab",
+   "grab": "QInputDialog",
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "fullscreen-session-vnc-light",
+   "description": "A session in its own fullscreen window (Fullscreen on the session tab), with its connection bar; the window is kept off screen and grabbed (needs the VNC fixture)",
+   "theme": "light",
+   "fixture": "sessions",
+   "capture": "grab",
+   "widget": "fullscreenWindow",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-cancel",
+    "sleep 0.5",
+    "action actionTabFullscreen"
+   ],
+   "recreate": "cmremote-gpui-vnc"
+  },
+  {
+   "name": "fullscreen-session-vnc-dark",
+   "description": "A session in its own fullscreen window (Fullscreen on the session tab), with its connection bar; the window is kept off screen and grabbed (needs the VNC fixture)",
+   "theme": "dark",
+   "fixture": "sessions",
+   "capture": "grab",
+   "widget": "fullscreenWindow",
+   "steps": [
+    "connect vnc-desktop",
+    "sleep 2",
+    "dialog-cancel",
+    "sleep 0.5",
+    "action actionTabFullscreen"
+   ],
+   "recreate": "cmremote-gpui-vnc"
+  }
+ ]
+}

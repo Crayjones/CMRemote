@@ -1,0 +1,38 @@
+{
+ "scale": 2.0,
+ "windows": [
+  {
+   "x": 290,
+   "y": 253,
+   "w": 1129,
+   "h": 603,
+   "layer": 0
+  },
+  {
+   "x": 611,
+   "y": 296,
+   "w": 318,
+   "h": 340,
+   "layer": 101
+  }
+ ],
+ "masks": [],
+ "active": false,
+ "scenario": "menu-session-vnc-dark",
+ "theme": "dark",
+ "size": [
+  1129,
+  603
+ ],
+ "steps": [
+  "connect vnc-desktop",
+  "sleep 2",
+  "dialog-cancel",
+  "sleep 0.5",
+  "menu session"
+ ],
+ "platform": "macOS 27.0 arm64",
+ "app": "qt",
+ "description": "Session tab context menu of a VNC session whose password prompt was cancelled (needs the VNC fixture)",
+ "time": "2026-11-28T21:50:49"
+}

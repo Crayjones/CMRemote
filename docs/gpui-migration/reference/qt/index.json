@@ -1,0 +1,1354 @@
+{
+ "dialog-credentials-rdp-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "RDP credentials prompt for a saved connection (username prefilled)",
+  "grab": "QDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-rdp-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect rdp-desktop"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T11:57:16",
+  "windows": [
+   {
+    "h": 223.0,
+    "layer": 0,
+    "w": 306.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-credentials-rdp-gateway-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "RDP session credentials for an RD Gateway, asked during the connection (RdpWorker::credentialsRequired): no clipboard option, so the dialog takes its minimum width",
+  "grab": "QDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-rdp-gateway-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "credential-request gateway-user RDP gateway 127.0.0.1:34443"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T22:00:33",
+  "windows": [
+   {
+    "h": 212.0,
+    "layer": 0,
+    "w": 200.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-credentials-rdp-gateway-light": {
+  "active": false,
+  "app": "qt",
+  "description": "RDP session credentials for an RD Gateway, asked during the connection (RdpWorker::credentialsRequired): no clipboard option, so the dialog takes its minimum width",
+  "grab": "QDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-rdp-gateway-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "credential-request gateway-user RDP gateway 127.0.0.1:34443"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T22:00:29",
+  "windows": [
+   {
+    "h": 212.0,
+    "layer": 0,
+    "w": 200.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-credentials-rdp-light": {
+  "active": false,
+  "app": "qt",
+  "description": "RDP credentials prompt for a saved connection (username prefilled)",
+  "grab": "QDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-rdp-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect rdp-desktop"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T11:57:10",
+  "windows": [
+   {
+    "h": 223.0,
+    "layer": 0,
+    "w": 306.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-credentials-ssh-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "SSH credentials prompt, password method",
+  "grab": "SshCredentialsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-ssh-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect ssh-shell"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T11:57:19",
+  "windows": [
+   {
+    "h": 234.0,
+    "layer": 0,
+    "w": 334.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-credentials-ssh-key-light": {
+  "active": false,
+  "app": "qt",
+  "description": "SSH credentials prompt, private-key method (key file and passphrase)",
+  "grab": "SshCredentialsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-ssh-key-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect ssh-key"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T11:57:21",
+  "windows": [
+   {
+    "h": 264.0,
+    "layer": 0,
+    "w": 334.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-credentials-ssh-light": {
+  "active": false,
+  "app": "qt",
+  "description": "SSH credentials prompt, password method",
+  "grab": "SshCredentialsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-ssh-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect ssh-shell"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T11:57:13",
+  "windows": [
+   {
+    "h": 234.0,
+    "layer": 0,
+    "w": 334.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-credentials-vnc-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "VNC password prompt, opened by the server's VncAuth challenge (needs the VNC fixture: fixtures.py up)",
+  "grab": "VncCredentialsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-vnc-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T14:34:08",
+  "windows": [
+   {
+    "h": 76.0,
+    "layer": 0,
+    "w": 328.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-credentials-vnc-error-light": {
+  "active": false,
+  "app": "qt",
+  "description": "VNC password prompt after OK with an empty password: the error label (needs the VNC fixture)",
+  "grab": "VncCredentialsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-vnc-error-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-accept"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T14:35:14",
+  "windows": [
+   {
+    "h": 106.0,
+    "layer": 0,
+    "w": 328.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-credentials-vnc-light": {
+  "active": false,
+  "app": "qt",
+  "description": "VNC password prompt, opened by the server's VncAuth challenge (needs the VNC fixture: fixtures.py up)",
+  "grab": "VncCredentialsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-credentials-vnc-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T14:34:04",
+  "windows": [
+   {
+    "h": 76.0,
+    "layer": 0,
+    "w": 328.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-file-unlock-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Unlock connection file: a file with its own master password asks for it when opened (reopened with Unlock passwords…, as the harness closes dialogs first) (FilePasswordDialog; the hint set after sizing is clipped as in Qt)",
+  "grab": "QDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-file-unlock-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionUnlockPasswords",
+   "sleep 0.5"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T22:10:36",
+  "windows": [
+   {
+    "h": 168.0,
+    "layer": 0,
+    "w": 342.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-file-unlock-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Unlock connection file: a file with its own master password asks for it when opened (reopened with Unlock passwords…, as the harness closes dialogs first) (FilePasswordDialog; the hint set after sizing is clipped as in Qt)",
+  "grab": "QDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-file-unlock-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionUnlockPasswords",
+   "sleep 0.5"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T22:10:32",
+  "windows": [
+   {
+    "h": 168.0,
+    "layer": 0,
+    "w": 342.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-file-unlock-retry-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Unlock connection file after a wrong password: attempt 2 of 3 with the error (FilePasswordDialog; the hint set after sizing is clipped as in Qt)",
+  "grab": "QDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-file-unlock-retry-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionUnlockPasswords",
+   "sleep 0.5",
+   "dialog-password {root}/tools/parity/fixtures/wrong-master"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T22:10:40",
+  "windows": [
+   {
+    "h": 168.0,
+    "layer": 0,
+    "w": 342.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-options-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Settings dialog, dark",
+  "grab": "OptionsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-options-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionOptions"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T09:52:32",
+  "windows": [
+   {
+    "h": 738.0,
+    "layer": 0,
+    "w": 831.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-options-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Settings dialog, Appearance page",
+  "grab": "OptionsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-options-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionOptions"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T09:52:20",
+  "windows": [
+   {
+    "h": 738.0,
+    "layer": 0,
+    "w": 831.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-options-panels-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Settings dialog, Tabs & Panels page",
+  "grab": "OptionsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-options-panels-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionOptions",
+   "row categories 2"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T09:52:23",
+  "windows": [
+   {
+    "h": 738.0,
+    "layer": 0,
+    "w": 831.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-options-rdp-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Settings dialog, Remote Desktop page",
+  "grab": "OptionsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-options-rdp-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionOptions",
+   "row categories 3"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T09:52:26",
+  "windows": [
+   {
+    "h": 738.0,
+    "layer": 0,
+    "w": 831.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-options-updates-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Settings dialog, Updates page",
+  "grab": "OptionsDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-options-updates-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionOptions",
+   "row categories 4"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T09:52:30",
+  "windows": [
+   {
+    "h": 738.0,
+    "layer": 0,
+    "w": 831.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-rename-tab-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Rename tab (QInputDialog) for a VNC session tab (needs the VNC fixture)",
+  "grab": "QInputDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-rename-tab-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-cancel",
+   "sleep 0.5",
+   "menu session",
+   "sleep 0.3",
+   "menu-pick actionTabRename"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T20:38:43",
+  "windows": [
+   {
+    "h": 98.0,
+    "layer": 0,
+    "w": 200.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-rename-tab-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Rename tab (QInputDialog) for a VNC session tab (needs the VNC fixture)",
+  "grab": "QInputDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-rename-tab-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-cancel",
+   "sleep 0.5",
+   "menu session",
+   "sleep 0.3",
+   "menu-pick actionTabRename"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T20:38:26",
+  "windows": [
+   {
+    "h": 98.0,
+    "layer": 0,
+    "w": 200.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-review-passwords-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
+  "grab": "QMessageBox",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-review-passwords-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect ssh-gateway"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T15:59:29",
+  "windows": [
+   {
+    "h": 395.0,
+    "layer": 0,
+    "w": 420.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-review-passwords-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Review imported passwords: a native file's saved password before its first use (MainWindow::reviewFilePasswords)",
+  "grab": "QMessageBox",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-review-passwords-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect ssh-gateway"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T15:59:27",
+  "windows": [
+   {
+    "h": 395.0,
+    "layer": 0,
+    "w": 420.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-vnc-certificate-changed-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "VNC server certificate changed: a VeNCrypt X509 server presenting another certificate than the pinned one (VncCertificateDialog, Warning); a fixed certificate, since the fixture makes a new one at each start",
+  "grab": "VncCertificateDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-vnc-certificate-changed-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905 {root}/tools/parity/fixtures/vnc-review-previous.der"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T21:44:53",
+  "windows": [
+   {
+    "h": 299.0,
+    "layer": 0,
+    "w": 745.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-vnc-certificate-changed-light": {
+  "active": false,
+  "app": "qt",
+  "description": "VNC server certificate changed: a VeNCrypt X509 server presenting another certificate than the pinned one (VncCertificateDialog, Warning); a fixed certificate, since the fixture makes a new one at each start",
+  "grab": "VncCertificateDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-vnc-certificate-changed-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905 {root}/tools/parity/fixtures/vnc-review-previous.der"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T21:44:49",
+  "windows": [
+   {
+    "h": 299.0,
+    "layer": 0,
+    "w": 745.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-vnc-certificate-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Unverified VNC server certificate: a VeNCrypt X509 certificate neither the system nor an imported authority verifies (VncCertificateDialog, Question); a fixed certificate, since the fixture makes a new one at each start",
+  "grab": "VncCertificateDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-vnc-certificate-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T21:44:45",
+  "windows": [
+   {
+    "h": 235.0,
+    "layer": 0,
+    "w": 745.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "dialog-vnc-certificate-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Unverified VNC server certificate: a VeNCrypt X509 certificate neither the system nor an imported authority verifies (VncCertificateDialog, Question); a fixed certificate, since the fixture makes a new one at each start",
+  "grab": "VncCertificateDialog",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "dialog-vnc-certificate-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "certificate-review {root}/tools/parity/fixtures/vnc-review-leaf.der 127.0.0.1 35905"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T21:44:40",
+  "windows": [
+   {
+    "h": 235.0,
+    "layer": 0,
+    "w": 745.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "fullscreen-session-vnc-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "A session in its own fullscreen window (Fullscreen on the session tab), with its connection bar; the window is kept off screen and grabbed (needs the VNC fixture)",
+  "grab": "fullscreenWindow",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "fullscreen-session-vnc-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-cancel",
+   "sleep 0.5",
+   "action actionTabFullscreen"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T21:04:57",
+  "windows": [
+   {
+    "h": 603.0,
+    "layer": 0,
+    "w": 1129.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "fullscreen-session-vnc-light": {
+  "active": false,
+  "app": "qt",
+  "description": "A session in its own fullscreen window (Fullscreen on the session tab), with its connection bar; the window is kept off screen and grabbed (needs the VNC fixture)",
+  "grab": "fullscreenWindow",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "fullscreen-session-vnc-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-cancel",
+   "sleep 0.5",
+   "action actionTabFullscreen"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T21:04:44",
+  "windows": [
+   {
+    "h": 603.0,
+    "layer": 0,
+    "w": 1129.0,
+    "x": 0,
+    "y": 0
+   }
+  ]
+ },
+ "main-default-dark": {
+  "app": "qt",
+  "description": "Startup layout, dark theme",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-default-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [],
+  "theme": "dark",
+  "time": "2026-11-28T00:33:44",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-default-light": {
+  "app": "qt",
+  "description": "Startup layout, root selected, default size",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-default-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [],
+  "theme": "light",
+  "time": "2026-11-28T00:33:17",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-folder-expanded-dark": {
+  "app": "qt",
+  "description": "rdp-01 selected, dark",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-folder-expanded-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select rdp-01"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T00:33:47",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-folder-expanded-light": {
+  "app": "qt",
+  "description": "Production expanded, rdp-01 selected (connection Config)",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-folder-expanded-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select rdp-01"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:19",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-folder-selected-light": {
+  "app": "qt",
+  "description": "Folder selected",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-folder-selected-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select Production"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:22",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-large-light": {
+  "app": "qt",
+  "description": "Large window",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-large-light",
+  "size": [
+   1600,
+   1000
+  ],
+  "steps": [
+   "select rdp-01"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:34",
+  "windows": [
+   {
+    "h": 1000,
+    "layer": 0,
+    "w": 1600,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-notifications-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Notifications pane shown, dark",
+  "masks": [
+   [
+    0,
+    500,
+    300,
+    103
+   ],
+   [
+    294,
+    505,
+    835,
+    22
+   ]
+  ],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-notifications-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionViewNotifications"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T00:34:37",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-notifications-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Notifications pane shown",
+  "masks": [
+   [
+    0,
+    500,
+    300,
+    103
+   ],
+   [
+    294,
+    505,
+    835,
+    22
+   ]
+  ],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-notifications-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "action actionViewNotifications"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:34:35",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-small-light": {
+  "app": "qt",
+  "description": "Minimum window size",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-small-light",
+  "size": [
+   640,
+   480
+  ],
+  "steps": [],
+  "theme": "light",
+  "time": "2026-11-28T00:33:31",
+  "windows": [
+   {
+    "h": 480,
+    "layer": 0,
+    "w": 640,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-ssh-selected-light": {
+  "app": "qt",
+  "description": "SSH connection Config fields",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-ssh-selected-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select ssh-gateway"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:24",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "main-vnc-selected-light": {
+  "app": "qt",
+  "description": "VNC connection Config fields",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "main-vnc-selected-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "select kiosk"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:27",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "menu-session-vnc-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Session tab context menu of a VNC session whose password prompt was cancelled (needs the VNC fixture)",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-session-vnc-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-cancel",
+   "sleep 0.5",
+   "menu session"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T21:50:49",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   },
+   {
+    "h": 340,
+    "layer": 101,
+    "w": 318,
+    "x": 611,
+    "y": 296
+   }
+  ]
+ },
+ "menu-session-vnc-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Session tab context menu of a VNC session whose password prompt was cancelled (needs the VNC fixture)",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-session-vnc-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2",
+   "dialog-cancel",
+   "sleep 0.5",
+   "menu session"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T16:44:50",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   },
+   {
+    "h": 340,
+    "layer": 101,
+    "w": 318,
+    "x": 611,
+    "y": 296
+   }
+  ]
+ },
+ "menu-tree-connection-dark": {
+  "app": "qt",
+  "description": "Connection context menu, dark",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-tree-connection-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "menu tree rdp-01"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T00:33:52",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   },
+   {
+    "h": 370,
+    "layer": 101,
+    "w": 242,
+    "x": 427,
+    "y": 381
+   }
+  ]
+ },
+ "menu-tree-connection-light": {
+  "app": "qt",
+  "description": "Connection context menu",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-tree-connection-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "menu tree rdp-01"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:36",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   },
+   {
+    "h": 370,
+    "layer": 101,
+    "w": 242,
+    "x": 427,
+    "y": 381
+   }
+  ]
+ },
+ "menu-tree-root-light": {
+  "app": "qt",
+  "description": "File root context menu",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "menu-tree-root-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "menu tree Connections — confCons.xml"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T00:33:39",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   },
+   {
+    "h": 468,
+    "layer": 101,
+    "w": 270,
+    "x": 411,
+    "y": 343
+   }
+  ]
+ },
+ "session-vnc-password-dark": {
+  "active": false,
+  "app": "qt",
+  "description": "Main window with a VNC session waiting at the password prompt: session tab, status strip and state notifications (needs the VNC fixture)",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "session-vnc-password-dark",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2"
+  ],
+  "theme": "dark",
+  "time": "2026-11-28T21:50:41",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ },
+ "session-vnc-password-light": {
+  "active": false,
+  "app": "qt",
+  "description": "Main window with a VNC session waiting at the password prompt: session tab, status strip and state notifications (needs the VNC fixture)",
+  "masks": [],
+  "platform": "macOS 27.0 arm64",
+  "scale": 2.0,
+  "scenario": "session-vnc-password-light",
+  "size": [
+   1129,
+   603
+  ],
+  "steps": [
+   "connect vnc-desktop",
+   "sleep 2"
+  ],
+  "theme": "light",
+  "time": "2026-11-28T15:32:58",
+  "windows": [
+   {
+    "h": 603,
+    "layer": 0,
+    "w": 1129,
+    "x": 290,
+    "y": 253
+   }
+  ]
+ }
+}

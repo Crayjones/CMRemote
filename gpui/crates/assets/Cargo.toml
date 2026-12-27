@@ -1,0 +1,10 @@
+[package]
+name = "cmremote-assets"
+description = "The Qt app's original images (vendor/mremoteng-assets, app/assets/branding), embedded unchanged."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true

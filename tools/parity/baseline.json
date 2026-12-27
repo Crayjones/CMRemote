@@ -1,0 +1,232 @@
+{
+ "dialog-credentials-rdp-dark": {
+  "exact": 0.982609,
+  "near": 0.999275,
+  "ssim": 0.999768
+ },
+ "dialog-credentials-rdp-gateway-dark": {
+  "exact": 0.977547,
+  "near": 0.998962,
+  "ssim": 0.999641
+ },
+ "dialog-credentials-rdp-gateway-light": {
+  "exact": 0.983255,
+  "near": 0.999092,
+  "ssim": 0.999692
+ },
+ "dialog-credentials-rdp-light": {
+  "exact": 0.985957,
+  "near": 0.999399,
+  "ssim": 0.999789
+ },
+ "dialog-credentials-ssh-dark": {
+  "exact": 0.983299,
+  "near": 0.999757,
+  "ssim": 0.999945
+ },
+ "dialog-credentials-ssh-key-light": {
+  "exact": 0.99044,
+  "near": 0.99987,
+  "ssim": 0.999976
+ },
+ "dialog-credentials-ssh-light": {
+  "exact": 0.98979,
+  "near": 0.999853,
+  "ssim": 0.999973
+ },
+ "dialog-credentials-vnc-dark": {
+  "exact": 0.993321,
+  "near": 0.999238,
+  "ssim": 0.999832
+ },
+ "dialog-credentials-vnc-error-light": {
+  "exact": 0.985015,
+  "near": 0.999669,
+  "ssim": 0.999941
+ },
+ "dialog-credentials-vnc-light": {
+  "exact": 0.993321,
+  "near": 0.999539,
+  "ssim": 0.999919
+ },
+ "dialog-file-unlock-dark": {
+  "exact": 0.976987,
+  "near": 0.9994,
+  "ssim": 0.998296
+ },
+ "dialog-file-unlock-light": {
+  "exact": 0.984893,
+  "near": 0.99953,
+  "ssim": 0.998308
+ },
+ "dialog-file-unlock-retry-light": {
+  "exact": 0.982421,
+  "near": 0.99953,
+  "ssim": 0.998308
+ },
+ "dialog-options-dark": {
+  "exact": 0.99833,
+  "near": 0.999946,
+  "ssim": 0.999988
+ },
+ "dialog-options-light": {
+  "exact": 0.998639,
+  "near": 0.999658,
+  "ssim": 0.999942
+ },
+ "dialog-options-panels-light": {
+  "exact": 0.998724,
+  "near": 0.999636,
+  "ssim": 0.99994
+ },
+ "dialog-options-rdp-light": {
+  "exact": 0.991056,
+  "near": 0.999395,
+  "ssim": 0.999907
+ },
+ "dialog-options-updates-light": {
+  "exact": 0.996809,
+  "near": 0.999746,
+  "ssim": 0.999959
+ },
+ "dialog-rename-tab-dark": {
+  "exact": 0.988865,
+  "near": 0.998622,
+  "ssim": 0.998596
+ },
+ "dialog-rename-tab-light": {
+  "exact": 0.972883,
+  "near": 0.985064,
+  "ssim": 0.995962
+ },
+ "dialog-review-passwords-dark": {
+  "exact": 0.965588,
+  "near": 0.999769,
+  "ssim": 0.999919
+ },
+ "dialog-review-passwords-light": {
+  "exact": 0.976239,
+  "near": 0.999815,
+  "ssim": 0.999928
+ },
+ "dialog-vnc-certificate-changed-dark": {
+  "exact": 0.974098,
+  "near": 0.999334,
+  "ssim": 0.999759
+ },
+ "dialog-vnc-certificate-changed-light": {
+  "exact": 0.981514,
+  "near": 0.999411,
+  "ssim": 0.999753
+ },
+ "dialog-vnc-certificate-dark": {
+  "exact": 0.978246,
+  "near": 0.999259,
+  "ssim": 0.999729
+ },
+ "dialog-vnc-certificate-light": {
+  "exact": 0.985309,
+  "near": 0.999352,
+  "ssim": 0.999727
+ },
+ "fullscreen-session-vnc-dark": {
+  "exact": 0.997773,
+  "near": 0.998807,
+  "ssim": 0.99858
+ },
+ "fullscreen-session-vnc-light": {
+  "exact": 0.998195,
+  "near": 0.998863,
+  "ssim": 0.998582
+ },
+ "main-default-dark": {
+  "exact": 0.994185,
+  "near": 0.998986,
+  "ssim": 0.999456
+ },
+ "main-default-light": {
+  "exact": 0.993834,
+  "near": 0.997656,
+  "ssim": 0.999437
+ },
+ "main-folder-expanded-dark": {
+  "exact": 0.992823,
+  "near": 0.998504,
+  "ssim": 0.998839
+ },
+ "main-folder-expanded-light": {
+  "exact": 0.993588,
+  "near": 0.997527,
+  "ssim": 0.998695
+ },
+ "main-folder-selected-light": {
+  "exact": 0.992845,
+  "near": 0.996699,
+  "ssim": 0.997633
+ },
+ "main-large-light": {
+  "exact": 0.99695,
+  "near": 0.998666,
+  "ssim": 0.99909
+ },
+ "main-notifications-dark": {
+  "exact": 0.993585,
+  "near": 0.998884,
+  "ssim": 0.999654
+ },
+ "main-notifications-light": {
+  "exact": 0.993197,
+  "near": 0.997416,
+  "ssim": 0.99957
+ },
+ "main-small-light": {
+  "exact": 0.986548,
+  "near": 0.99486,
+  "ssim": 0.999153
+ },
+ "main-ssh-selected-light": {
+  "exact": 0.993538,
+  "near": 0.997398,
+  "ssim": 0.999018
+ },
+ "main-vnc-selected-light": {
+  "exact": 0.993381,
+  "near": 0.997404,
+  "ssim": 0.998446
+ },
+ "menu-session-vnc-dark": {
+  "exact": 0.987548,
+  "near": 0.998019,
+  "ssim": 0.998397
+ },
+ "menu-session-vnc-light": {
+  "exact": 0.989347,
+  "near": 0.996433,
+  "ssim": 0.998253
+ },
+ "menu-tree-connection-dark": {
+  "exact": 0.989916,
+  "near": 0.998513,
+  "ssim": 0.99959
+ },
+ "menu-tree-connection-light": {
+  "exact": 0.991675,
+  "near": 0.997482,
+  "ssim": 0.999618
+ },
+ "menu-tree-root-light": {
+  "exact": 0.990504,
+  "near": 0.996865,
+  "ssim": 0.9994
+ },
+ "session-vnc-password-dark": {
+  "exact": 0.993062,
+  "near": 0.998913,
+  "ssim": 0.998437
+ },
+ "session-vnc-password-light": {
+  "exact": 0.993758,
+  "near": 0.99769,
+  "ssim": 0.998252
+ }
+}

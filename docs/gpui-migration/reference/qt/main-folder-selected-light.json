@@ -1,0 +1,26 @@
+{
+ "scale": 2.0,
+ "windows": [
+  {
+   "x": 290,
+   "y": 253,
+   "w": 1129,
+   "h": 603,
+   "layer": 0
+  }
+ ],
+ "masks": [],
+ "scenario": "main-folder-selected-light",
+ "theme": "light",
+ "size": [
+  1129,
+  603
+ ],
+ "steps": [
+  "select Production"
+ ],
+ "platform": "macOS 27.0 arm64",
+ "app": "qt",
+ "description": "Folder selected",
+ "time": "2026-11-28T00:33:22"
+}
