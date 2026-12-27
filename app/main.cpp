@@ -57,6 +57,10 @@ int main(int argc,char** argv) {
             MainWindow window(path, false, nullptr, {}, applicationSshHostKeyPath(directory), applicationTerminalAppearancePath(directory), QDir(directory).filePath("preferences.json"));
             if (parser.isSet("demo") && parser.isSet("dev-root"))
                 QObject::connect(&window, &MainWindow::documentReady, &window, &MainWindow::seedDemo);
+#ifdef Q_OS_MACOS
+            // Like other Mac apps, closing the window keeps CMRemote and its sessions running.
+            if (!parser.isSet("smoke")) window.keepRunningWhenClosed();
+#endif
             window.show();
             // Packaged runs only; development and smoke runs never update themselves.
             if (!parser.isSet("dev-root") && !parser.isSet("smoke")) window.enableAutomaticUpdates(directory);

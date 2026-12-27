@@ -14,6 +14,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
+#include <QJsonObject>
 #include <QTest>
 #include <QTreeWidget>
 #include <QAction>
@@ -98,6 +99,18 @@ private slots:
         }
         MainWindow window(a, true, nullptr, {}, {}, {}, prefs); window.show();
         QTRY_COMPARE(paths(window), QStringList({"a.xml"})); QTest::qWait(100); QCOMPARE(window.connectionFiles().size(), 1);
+    }
+    void deletedFilesAreForgottenAndUnreachableOnesKept() {
+        QTemporaryDir dir; const auto a = dir.filePath("a.xml"), b = dir.filePath("b.xml"), list = dir.filePath("open-files.json"), prefs = dir.filePath("preferences.json");
+        QVERIFY(fixture(a, "127.0.0.1")); QVERIFY(fixture(b, "127.0.0.2"));
+        const auto deleted = dir.filePath("deleted.xml"), unplugged = dir.filePath("unplugged/c.xml");
+        QFile file(list); QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(QJsonObject{{"version", 1}, {"files", QJsonArray{deleted, unplugged, b}}}).toJson()); file.close();
+        MainWindow window(a, true, nullptr, {}, {}, {}, prefs); window.show();
+        // Only the file that exists opens, without an error.
+        QTRY_COMPARE(window.connectionFiles().size(), 2); QTRY_VERIFY(!contents(list).contains("deleted.xml"));
+        QVERIFY(contents(list).contains("unplugged/c.xml")); QVERIFY(contents(list).contains("b.xml"));
+        QTest::qWait(100); QCOMPARE(window.connectionFiles().size(), 2); QVERIFY2(window.lastError().isEmpty(), qPrintable(window.lastError()));
     }
     void xmlAutoSavePreservesConfigViewport() {
         QTemporaryDir dir; const auto path = dir.filePath("viewport.xml"); QVERIFY(fixture(path, "127.0.0.1"));

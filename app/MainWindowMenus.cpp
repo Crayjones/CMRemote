@@ -6,6 +6,7 @@
 #include "SessionPane.h"
 #include "Views.h"
 #include "FullscreenWindow.h"
+#include "ReconnectOverlay.h"
 #include "DockAreaWidget.h"
 #include "DockAreaTitleBar.h"
 #include "DockContainerWidget.h"
@@ -104,6 +105,20 @@ void MainWindow::exitFullscreenFor(SessionPane* pane) {
     // Exiting returns the session and retires its window, so walk a copy.
     const auto windows = fullscreenWindows_;
     for (const auto& entry : windows) if (entry.window && entry.window->fullscreen()->target() == pane) entry.window->fullscreen()->exit();
+}
+void MainWindow::offerReconnect(QPointer<SessionPane> pane) {
+    // Later: the session is still stopping and settling its status line.
+    QTimer::singleShot(0, this, [this, pane] {
+        if (!pane || closeApproved_ || !pane->disconnected() || !fullscreenWindowOf(pane)) return;
+        auto* overlay = pane->findChild<ReconnectOverlay*>(QString(), Qt::FindDirectChildrenOnly);
+        if (!overlay) {
+            overlay = new ReconnectOverlay(pane);
+            // Queued: reconnecting deletes this pane, and the clicked button with it.
+            connect(overlay, &ReconnectOverlay::reconnectRequested, this, [this, pane] { reconnectPane(pane); }, Qt::QueuedConnection);
+        }
+        overlay->setReason(pane->statusDetail()); pane->setStatusVisible(false);
+        overlay->show(); overlay->raise(); overlay->setFocus();
+    });
 }
 bool MainWindow::isFullscreenWindow(const QWidget* window) const {
     return std::any_of(fullscreenWindows_.begin(), fullscreenWindows_.end(), [window](const FullscreenEntry& entry) { return window && entry.window == window; });
@@ -287,6 +302,7 @@ void MainWindow::fullscreenPane(QPointer<SessionPane> pane) {
         if (lastSession_ == dock) lastSession_.clear();
         updateSessionLayout();
         window->setGeometry(host->geometry()); window->show(); window->fullscreen()->enter(pane, dock->windowTitle());
+        offerReconnect(pane);
         updateActions();
     });
 }
@@ -296,12 +312,17 @@ void MainWindow::returnFromFullscreen(QPointer<FullscreenWindow> window, QPointe
     const auto origin = entry->origin; const int index = entry->index; fullscreenWindows_.erase(entry);
     const bool closing = !pane || pane->property("closingPane").toBool();
     if (!closing && window && window->isAncestorOf(pane)) {
+        // Its credential and unlock prompts belong to the window that is going away.
+        if (credentialPage_ == pane) cancelCredentials();
+        for (auto* dialog : window->findChildren<QDialog*>(QString(), Qt::FindDirectChildrenOnly)) dialog->reject();
+        if (auto* overlay = pane->findChild<ReconnectOverlay*>(QString(), Qt::FindDirectChildrenOnly)) { delete overlay; pane->setStatusVisible(true); }
         // The panel it left may have closed meanwhile; General always exists.
         auto* dock = dockOf(pane); window->dockManager()->removeDockWidget(dock);
         auto* destination = origin && origin->dockManager() == ui_->dockManager ? origin.data() : currentPanel();
         ui_->dockManager->addDockWidgetTabToArea(dock, destination, index);
         updateSessionLayout(); focusPane(pane);
-        auto* host = dock->window(); host->raise(); host->activateWindow();
+        auto* host = dock->window(); if (host == this) showFromBackground();
+        host->raise(); host->activateWindow();
     }
     // A closing or destroyed session is still leaving the window; retire it after.
     auto retire = [this, window] { if (window) retireWindow(window); };

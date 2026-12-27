@@ -2,6 +2,8 @@
 #include "Branding.h"
 #include <algorithm>
 #include <functional>
+#include <QDialog>
+#include <QScopedValueRollback>
 #include "Credentials.h"
 #include "ProfileEditor.h"
 #include "ConnectionIcons.h"
@@ -65,6 +67,9 @@ static QIcon originalIcon(const QString& name) { return ThemeIcons::themed(QIcon
 #ifdef Q_OS_MACOS
 QSize rmNativeTitleBarInset(QWidget* widget);
 void rmNativeActivateFullscreenDirectly();
+void rmNativeKeepHiddenAfterFullScreen(QWidget* widget);
+void rmNativeHideOnThisSpace(QWidget* widget);
+void rmNativeOnReopen(std::function<bool()> handler);
 #endif
 
 MainWindow::MainWindow(const QString& dataPath, bool testMode, QWidget* parent, std::shared_ptr<ClipboardEndpoint> clipboard, QString sshHostKeyPath, QString terminalAppearancePath, const QString& preferencesPath)
@@ -151,7 +156,7 @@ MainWindow::MainWindow(const QString& dataPath, bool testMode, QWidget* parent, 
     connect(ui_->actionTabReconnect, &QAction::triggered, this, &MainWindow::reconnectCurrent);
     connect(ui_->actionTreeDelete, &QAction::triggered, this, &MainWindow::deleteSelected);
     setupTreeActions();
-    connect(ui_->actionExit, &QAction::triggered, this, &QWidget::close);
+    connect(ui_->actionExit, &QAction::triggered, this, &MainWindow::quit);
     connect(ui_->actionAbout, &QAction::triggered, this, [this] {
         const QString repository = Updates::Repository;
         auto* dialog = new QMessageBox(QMessageBox::NoIcon, "About CMRemote", "CMRemote — Cross-platform Multi Remote<br>"
@@ -287,7 +292,7 @@ MainWindow::MainWindow(const QString& dataPath, bool testMode, QWidget* parent, 
     if (const auto loaded = vncTrust_->load(); !loaded.ok) notification(loaded.error, Notice::Warning);
     if (!preferencesPath.isEmpty()) {
         openFiles_ = new OpenFileList(QFileInfo(preferencesPath).absoluteDir().filePath("open-files.json"), this);
-        openFiles_->load([this](QStringList paths) { restoreOpenFiles(paths); });
+        openFiles_->load([this](QStringList paths, QStringList deleted) { restoreOpenFiles(paths, deleted); });
     }
     // Only the real application downloads Cisco's decoder, beside its preferences.
     if (!testMode_ && !preferencesPath.isEmpty()) openh264_ = new OpenH264Codec(QFileInfo(preferencesPath).absolutePath(), this);
@@ -375,6 +380,7 @@ void MainWindow::changeEvent(QEvent* event) {
     }
 }
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if (keepRunning_ && !quitting_ && !closeApproved_) { event->ignore(); hideToBackground(); return; }
     if (!closeApproved_) editor_->flush();
     if (!closeApproved_ && (autoSaveQueued_ || autoSaveInFlight_ || editor_->dirty())) {
         // A close the guard drops or the user cancels (e.g. save recovery) also cancels Restart & Update.
@@ -383,7 +389,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
             if (!*closed && self && !self->closeApproved_) self->relaunchAfterUpdate_ = false;
             delete closed;
         });
-        event->ignore(); guard([this, attempt] { *attempt = true; close(); }); return;
+        event->ignore(); guard([this, attempt] { *attempt = true; quit(); }); return;
     }
     if (!closeApproved_) for (const auto& doc : documents_) {
         if (doc->status().busy || !doc->status().warning.isEmpty() || doc->pending()) { closeRequested_ = true; event->ignore(); return; }
@@ -412,9 +418,57 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         if (!updater_->commit(relaunchAfterUpdate_, &error)) notification("Update not installed: " + error);
     }
     event->accept();
+    // Closing the last window no longer ends the app. Not QApplication::quit(): that comes back as a quit request.
+    if (keepRunning_) QTimer::singleShot(0, qApp, [] { QCoreApplication::exit(0); });
+}
+namespace {
+// Application events a window kept in the background must handle itself.
+class BackgroundEvents final : public QObject {
+public:
+    explicit BackgroundEvents(MainWindow* window) : QObject(window), window_(window) { qApp->installEventFilter(this); }
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        // Dock > Quit and logging out. Qt would skip the hidden window, and with it saving and session shutdown.
+        if (watched == qApp && event->type() == QEvent::Quit) { event->ignore(); window_->quit(); return true; }
+        // A sheet needs its window, e.g. Options or an unsaved change while quitting.
+        if (event->type() == QEvent::Show && window_->isHidden())
+            if (auto* dialog = qobject_cast<QDialog*>(watched); dialog && dialog->windowModality() == Qt::WindowModal &&
+                dialog->parentWidget() && dialog->parentWidget()->window() == window_) window_->showFromBackground();
+        return QObject::eventFilter(watched, event);
+    }
+private:
+    MainWindow* window_;
+};
+}
+void MainWindow::keepRunningWhenClosed() {
+    if (keepRunning_) return;
+    keepRunning_ = true; QApplication::setQuitOnLastWindowClosed(false); new BackgroundEvents(this);
+}
+void MainWindow::hideToBackground() {
+    editor_->flush();
+    [[maybe_unused]] const bool fullscreen = isFullScreen();
+    if (fullscreen) ui_->actionFullscreen->setChecked(false);
+#ifdef Q_OS_MACOS
+    if (QGuiApplication::platformName() == "cocoa") {
+        rmNativeOnReopen([self = QPointer<MainWindow>(this)] { return self && !self->closeApproved_ && self->showFromBackground(); });
+        rmNativeHideOnThisSpace(this);
+        if (fullscreen) rmNativeKeepHiddenAfterFullScreen(this);
+        return;
+    }
+#endif
+    hide();
+}
+bool MainWindow::showFromBackground() {
+    if (!isHidden()) return false;
+    show(); raise(); return true;
+}
+void MainWindow::quit() {
+    // Only this attempt: a quit the user cancels leaves the close button hiding the window.
+    const QScopedValueRollback attempt(quitting_, true);
+    close();
 }
 void MainWindow::finishSshShutdown() {
-    if (closeApproved_ && sshWorkers_.isEmpty() && vncWorkers_.isEmpty() && VncWorker::activeWorkers() == 0 && sshTrustStopped_ && appearanceStopped_) QTimer::singleShot(0, this, [this] { close(); });
+    if (closeApproved_ && sshWorkers_.isEmpty() && vncWorkers_.isEmpty() && VncWorker::activeWorkers() == 0 && sshTrustStopped_ && appearanceStopped_) QTimer::singleShot(0, this, [this] { quit(); });
 }
 void MainWindow::showTerminalAppearance() {
     if (closeApproved_) return;
@@ -424,7 +478,7 @@ void MainWindow::showTerminalAppearance() {
 void MainWindow::finishTransition() {
     transitionPending_ = false; updateActions();
     if (closeRequested_ && !autoSaveInFlight_ && !closeApproved_) {
-        closeRequested_ = false; QTimer::singleShot(0, this, [this] { close(); });
+        closeRequested_ = false; QTimer::singleShot(0, this, [this] { quit(); });
     }
 }
 void MainWindow::guard(std::function<void()> next) {
@@ -812,8 +866,8 @@ void MainWindow::attachSession(const QString& profile, SessionTarget target, boo
                                QPointer<SessionPane> replacement, std::optional<TransientCredentials> credentials, DocumentId document,
                                std::optional<rust::Box<rm::ssh::Authentication>> sshAuthentication,
                                std::optional<VncAuthentication> vncAuthentication) {
-    // A fullscreen session returns to its tab before it is replaced there.
-    if (replacement) { exitFullscreenFor(replacement); if (!isOpenPane(replacement)) return; owner = panelOf(replacement); }
+    // The new session takes the old one's place, in its panel or its fullscreen window.
+    if (replacement) { if (!isOpenPane(replacement)) return; owner = panelOf(replacement); }
     // A panel that closed meanwhile opens the session where new sessions go.
     if (!owner || !owner->dockManager()) owner = currentPanel();
     if (closeApproved_ || !owner) return;
@@ -862,7 +916,9 @@ void MainWindow::attachSession(const QString& profile, SessionTarget target, boo
             // The new tab takes the old one's place before the old one closes, so its panel stays.
             replacement->shutdown(); sessionCore(replacement->document()).close_session(bytes(replacement->id()));
             if (lastSession_ == previous) lastSession_ = dock;
+            auto* full = fullscreenWindowOf(replacement);
             if (auto* manager = previous->dockManager()) manager->removeDockWidget(previous);
+            if (full) full->fullscreen()->retarget(pane);
             delete previous;
         }
         dock->setAsCurrentTab();
@@ -882,7 +938,7 @@ void MainWindow::attachSession(const QString& profile, SessionTarget target, boo
         });
         connect(pane, &SessionPane::state, this, [this, guarded, document](const QString& session, const QString& state) {
             if (!guarded || guarded->id() != session || !guarded->active()) return;
-            if (state == "failed" || state == "disconnected") exitFullscreenFor(guarded);
+            if (state == "failed" || state == "disconnected") offerReconnect(guarded);
             if (guarded->mock()) return;
             try { sessionCore(document).session_state(bytes(session), bytes(state)); } catch (const rust::Error&) {}
             const auto detail = guarded->statusDetail().trimmed();
@@ -925,7 +981,7 @@ void MainWindow::attachSession(const QString& profile, SessionTarget target, boo
         focusPane(pane); notification(mock ? "Opened mock session " + describeSession(pane) : "Opening " + describeSession(pane) + (replacement ? " (reconnect)" : ""));
         // Connect in full screen, or an RDP connection whose mRemoteNG resolution is Fullscreen.
         const bool requestedFullscreen = fullscreenOnOpen_.removeAll(ProfileReference{document, profile});
-        if (requestedFullscreen || (!mock && target.protocol == "rdp" && target.options.resolution == "fullscreen")) fullscreenPane(pane);
+        if (!fullscreenWindowOf(pane) && (requestedFullscreen || (!mock && target.protocol == "rdp" && target.options.resolution == "fullscreen"))) fullscreenPane(pane);
         if (!reconnectQueue_.isEmpty()) QTimer::singleShot(0, this, [this] { continueReconnectAll(); });
         updateActions();
     } catch (const rust::Error& e) { fail(QString::fromUtf8(e.what())); }
@@ -941,11 +997,13 @@ void MainWindow::closeTab(int index) {
 }
 void MainWindow::disconnectPane(SessionPane* pane) {
     if (!pane) return;
-    exitFullscreenFor(pane);
+    // Closing leaves fullscreen; a session that only disconnects stays and offers Reconnect.
+    if (pane->property("closingPane").toBool()) exitFullscreenFor(pane);
     if (credentialPage_ == pane) cancelCredentials();
     if (pane->active() && !pane->mock()) notification("Disconnecting " + describeSession(pane));
     pane->shutdown();
     try { sessionCore(pane->document()).session_state(bytes(pane->id()), "disconnected"); } catch (const rust::Error&) {}
+    offerReconnect(pane);
     updateActions();
 }
 void MainWindow::disconnectCurrent() {
@@ -1129,7 +1187,7 @@ void MainWindow::promptUpdateInstall(const QString& version, bool again) {
         if (button != restart || !updater_->installOnExit()) return;
         relaunchAfterUpdate_ = true;
         notification("Update: restarting to install CMRemote " + version + ".");
-        QTimer::singleShot(0, this, [this] { close(); });
+        QTimer::singleShot(0, this, [this] { quit(); });
     });
     dialog->show();
 }
@@ -1147,7 +1205,7 @@ void MainWindow::showUpdateProgress() {
 void MainWindow::finishUpdatePreparation(bool ok, const QString& error) {
     if (auto* progress = findChild<QProgressDialog*>("updateProgress")) { progress->setObjectName({}); progress->close(); }
     if (closeApproved_) return;
-    if (ok) { QTimer::singleShot(0, this, [this] { close(); }); return; }
+    if (ok) { QTimer::singleShot(0, this, [this] { quit(); }); return; }
     const bool restart = std::exchange(relaunchAfterUpdate_, false);
     if (restart) {
         // Restart & Update could not be prepared: CMRemote stays open and usable.
@@ -1165,7 +1223,7 @@ void MainWindow::finishUpdatePreparation(bool ok, const QString& error) {
     dialog->setAttribute(Qt::WA_DeleteOnClose); dialog->setWindowModality(Qt::WindowModal);
     connect(dialog, &QMessageBox::buttonClicked, this, [this, quit](QAbstractButton* button) {
         if (button != quit) return;
-        skipUpdateOnExit_ = true; QTimer::singleShot(0, this, [this] { close(); });
+        skipUpdateOnExit_ = true; QTimer::singleShot(0, this, &MainWindow::quit);
     });
     dialog->open();
 }

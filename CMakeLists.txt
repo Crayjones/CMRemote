@@ -58,7 +58,7 @@ add_library(rm_frontend STATIC
     app/TerminalAppearancePage.cpp app/TerminalAppearancePage.h app/ui/TerminalAppearancePage.ui
     app/SessionClipboard.cpp app/SessionClipboard.h app/ClipboardTransfer.cpp app/ClipboardTransfer.h app/ClipboardFiles.cpp app/ClipboardFiles.h app/RemoteCursor.h
     app/PerformanceTrace.cpp app/PerformanceTrace.h app/DesktopUpdate.cpp app/DesktopUpdate.h
-    app/SessionFullscreenController.cpp app/SessionFullscreenController.h app/FullscreenWindow.cpp app/FullscreenWindow.h
+    app/SessionFullscreenController.cpp app/SessionFullscreenController.h app/FullscreenWindow.cpp app/FullscreenWindow.h app/ReconnectOverlay.cpp app/ReconnectOverlay.h
     app/Credentials.cpp app/Credentials.h app/ui/CredentialsDialog.ui
     app/SshCredentialsDialog.cpp app/SshCredentialsDialog.h app/ui/SshCredentialsDialog.ui
     app/SshWorker.cpp app/SshWorker.h core/include/SshEventSink.h

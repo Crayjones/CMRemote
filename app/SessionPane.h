@@ -42,6 +42,8 @@ public:
     bool disconnected() const { return !active_ || ended_; }
     // The pane's current status line (connection phase or failure reason).
     QString statusDetail() const;
+    // The fullscreen reconnect overlay shows the status itself and hides the line above the desktop.
+    void setStatusVisible(bool visible);
     bool graphicalDesktop() const { return desktop_ && (target_.protocol == "rdp" || target_.protocol == "vnc"); }
     void event(const QString& kind, const QString& text);
     void startRdp(RdpConfig config);

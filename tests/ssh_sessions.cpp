@@ -1,5 +1,7 @@
 #include "MainWindow.h"
 #include "SessionPane.h"
+#include "SessionFullscreenController.h"
+#include <QMainWindow>
 #include "SshCredentialsDialog.h"
 #include "SshWorker.h"
 #include "ConnectionXml.h"
@@ -225,6 +227,34 @@ private slots:
         elapsed.restart(); window.close(); QVERIFY(elapsed.elapsed() < 100);
         QTRY_COMPARE_WITH_TIMEOUT(SshWorker::activeWorkers(), 0, 3000);
         QTRY_VERIFY(!window.isVisible()); QCOMPARE(window.sessionCount(), size_t(0));
+    }
+    void fullscreenReconnectAsksForCredentialsOverTheSession() {
+        QTemporaryDir directory(fixtureDirectory()); QVERIFY(directory.isValid());
+        QTcpServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        const auto path = directory.filePath("connections.xml"); QVERIFY(fixture(path, server.serverPort()));
+        MainWindow window(path, true, nullptr, {}, directory.filePath("ssh-host-keys.json")); window.show();
+        QTRY_VERIFY(window.selectConnectionProfile({window.connectionFiles().first(), profileId})); window.connectSelected();
+        QTRY_VERIFY(window.findChild<SshCredentialsDialog*>()); acceptSyntheticCredentials(window.findChild<SshCredentialsDialog*>());
+        QTRY_VERIFY(server.hasPendingConnections()); auto* socket = server.nextPendingConnection(); QVERIFY(socket);
+        window.findChild<QAction*>("actionTabFullscreen")->trigger(); QPointer<QMainWindow> full;
+        QTRY_VERIFY((full = window.sessionFullscreenWindow())); QPointer<SessionPane> pane = full->findChild<SessionPane*>(); QVERIFY(pane && !pane->mock());
+        // The server drops the connection: the session stays fullscreen under the overlay.
+        socket->disconnectFromHost(); QTRY_VERIFY(full->findChild<QPushButton*>("reconnectButton")); QCOMPARE(window.sessionFullscreenWindow(), full.data());
+        full->findChild<QPushButton*>("reconnectButton")->click();
+        QTRY_VERIFY(full->findChild<SshCredentialsDialog*>()); QVERIFY(!window.findChild<SshCredentialsDialog*>());
+        // Cancel keeps the overlay; leaving fullscreen takes an open prompt with it.
+        full->findChild<SshCredentialsDialog*>()->reject(); QTRY_VERIFY(!full->findChild<SshCredentialsDialog*>());
+        QVERIFY(pane && full->findChild<QPushButton*>("reconnectButton")->isVisible());
+        full->findChild<QPushButton*>("reconnectButton")->click(); QTRY_VERIFY(full->findChild<SshCredentialsDialog*>());
+        full->findChild<SessionFullscreenController*>()->exit(); QTRY_VERIFY(!window.sessionFullscreenWindow());
+        QTRY_VERIFY(!full || !full->findChild<SshCredentialsDialog*>()); QCOMPARE(window.sessionCount(), size_t(1));
+        // Fullscreen again, reconnecting this time.
+        window.findChild<QAction*>("actionTabFullscreen")->trigger(); QTRY_VERIFY((full = window.sessionFullscreenWindow()));
+        QTRY_VERIFY(full->findChild<QPushButton*>("reconnectButton")); full->findChild<QPushButton*>("reconnectButton")->click();
+        QTRY_VERIFY(full->findChild<SshCredentialsDialog*>()); acceptSyntheticCredentials(full->findChild<SshCredentialsDialog*>());
+        QTRY_VERIFY(server.hasPendingConnections()); QTRY_VERIFY(pane.isNull()); QCOMPARE(window.sessionFullscreenWindow(), full.data());
+        QVERIFY(full->findChild<SessionPane*>()->active()); QVERIFY(!full->findChild<QPushButton*>("reconnectButton"));
+        window.close(); QTRY_COMPARE_WITH_TIMEOUT(SshWorker::activeWorkers(), 0, 3000); QTRY_VERIFY(!window.isVisible());
     }
 };
 QTEST_MAIN(SshSessionsTest)

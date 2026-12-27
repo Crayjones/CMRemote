@@ -51,6 +51,12 @@ public:
     bool inheritanceAvailable() const;
     QString lastError() const { return lastError_; }
     size_t sessionCount() const;
+    // Closing the window hides it and leaves sessions running; quit() ends the
+    // app. macOS only: the Dock icon brings the window back.
+    void keepRunningWhenClosed();
+    // Shows the window again after it was closed; false if it is already shown.
+    bool showFromBackground();
+    void quit();
     // The window showing a session fullscreen, if any.
     QMainWindow* sessionFullscreenWindow() const;
     // Where Check for Updates asks for the latest release (tests use a local file).
@@ -249,6 +255,11 @@ private:
     bool isFullscreenWindow(const QWidget* window) const;
     FullscreenWindow* fullscreenWindowOf(const SessionPane* pane) const;
     void exitFullscreenFor(SessionPane* pane);
+    // Covers a session that ended while fullscreen with a Reconnect button.
+    void offerReconnect(QPointer<SessionPane> pane);
+    // Where a connection's prompts belong: its fullscreen window, else this one.
+    QWidget* credentialHost();
+    void hideToBackground();
     // A fullscreen session's own window and the panel position it returns to.
     struct FullscreenEntry { QPointer<FullscreenWindow> window; QPointer<ads::CDockAreaWidget> origin; int index = -1; };
     QList<FullscreenEntry> fullscreenWindows_;
@@ -304,7 +315,7 @@ private:
     // Imported VNC certificate authorities and always-trusted server certificates.
     std::unique_ptr<class VncTrustStore> vncTrust_;
     OpenFileList* openFiles_ = nullptr;
-    void restoreOpenFiles(const QStringList& paths);
+    void restoreOpenFiles(const QStringList& paths, const QStringList& deleted);
     void rememberOpenFiles();
     class OpenH264Codec* openh264_ = nullptr;
     bool openh264Enabled_ = true;
@@ -373,6 +384,7 @@ private:
     bool testMode_;
     bool transitionPending_ = false;
     bool closeApproved_ = false;
+    bool keepRunning_ = false, quitting_ = false;
     bool autoSaveQueued_ = false, autoSaveInFlight_ = false, autoSaveError_ = false;
     std::function<void()> pendingTransition_;
     QPointer<QDialog> saveRecovery_;

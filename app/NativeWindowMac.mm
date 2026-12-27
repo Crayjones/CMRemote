@@ -2,6 +2,7 @@
 #include <Carbon/Carbon.h>
 #include <QPointer>
 #include <QWidget>
+#include <functional>
 #include <memory>
 #include <objc/runtime.h>
 
@@ -127,4 +128,38 @@ void rmNativeActivateFullscreenDirectly() {
     }];
     [center addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil usingBlock:^(NSNotification*) { stopRefusingKey(); }];
     [center addObserverForName:NSApplicationDidResignActiveNotification object:NSApp queue:nil usingBlock:^(NSNotification*) { stopRefusingKey(); }];
+}
+
+// Hides a window without leaving this Space: AppKit otherwise hands key to the
+// app's next window, and switches Spaces when that one is a fullscreen session.
+void rmNativeHideOnThisSpace(QWidget* widget) {
+    NSWindow* hiding = reinterpret_cast<NSView*>(widget->winId()).window;
+    stopRefusingKey(); const quint64 current = refusal;
+    for (NSWindow* window in NSApp.windows) {
+        if (window == hiding || !window.visible || window.onActiveSpace) continue;
+        wrapCanBecomeKey(object_getClass(window)); [refusingKey() addObject:window];
+    }
+    widget->hide();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ if (refusal == current) stopRefusingKey(); });
+}
+
+// Clicking the Dock icon, or opening the app again while it runs. The handler
+// returns true when it showed a window, so AppKit need not restore another.
+void rmNativeOnReopen(std::function<bool()> handler) {
+    static std::function<bool()> reopen;
+    reopen = std::move(handler);
+    static bool installed = false;
+    if (installed) return;
+    installed = true;
+    const SEL selector = @selector(applicationShouldHandleReopen:hasVisibleWindows:);
+    const Class cls = object_getClass(NSApp.delegate);
+    const Method method = class_getInstanceMethod(cls, selector);
+    using Original = BOOL (*)(id, SEL, NSApplication*, BOOL);
+    const auto original = method ? reinterpret_cast<Original>(method_getImplementation(method)) : nullptr;
+    const IMP replacement = imp_implementationWithBlock(^BOOL(id delegate, NSApplication* app, BOOL visible) {
+        const BOOL result = original ? original(delegate, selector, app, visible) : YES;
+        return reopen && reopen() ? NO : result;
+    });
+    const char* types = method ? method_getTypeEncoding(method) : "B@:@B";
+    if (!class_addMethod(cls, selector, replacement, types)) method_setImplementation(method, replacement);
 }

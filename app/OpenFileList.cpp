@@ -1,5 +1,6 @@
 #include "OpenFileList.h"
 #include "AtomicFile.h"
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -29,20 +30,26 @@ OpenFileList::~OpenFileList() {
     QMetaObject::invokeMethod(worker_, [thread] { thread->quit(); }, Qt::QueuedConnection);
     thread_->wait(); delete thread_;
 }
-void OpenFileList::load(std::function<void(QStringList)> complete) {
+void OpenFileList::load(std::function<void(QStringList, QStringList)> complete) {
     const QPointer<OpenFileList> owner(this);
     QMetaObject::invokeMethod(worker_, [owner, path = path_, complete = std::move(complete)]() mutable {
-        AtomicFile file(path); QByteArray bytes; bool exists = false; QStringList paths;
-        if (!path.isEmpty() && file.load(bytes, exists, maxBytes) && exists) paths = decode(bytes);
-        QMetaObject::invokeMethod(owner, [owner, paths, complete = std::move(complete)] {
+        AtomicFile file(path); QByteArray bytes; bool exists = false; QStringList stored, paths, deleted, unreachable;
+        if (!path.isEmpty() && file.load(bytes, exists, maxBytes) && exists) stored = decode(bytes);
+        for (const auto& path : stored) {
+            const QFileInfo info(path);
+            (info.exists() ? paths : info.dir().exists() ? deleted : unreachable) << path;
+        }
+        QMetaObject::invokeMethod(owner, [owner, stored, paths, deleted, unreachable, complete = std::move(complete)] {
             if (!owner) return;
-            owner->saved_ = paths; owner->loaded_ = true; complete(paths);
+            owner->saved_ = stored; owner->unreachable_ = unreachable; owner->loaded_ = true; complete(paths, deleted);
         }, Qt::QueuedConnection);
     }, Qt::QueuedConnection);
 }
 void OpenFileList::save(QStringList paths) {
     // Before the stored list is known, a write would discard it.
-    if (!loaded_ || paths == saved_ || path_.isEmpty()) return;
+    if (!loaded_ || path_.isEmpty()) return;
+    for (const auto& path : unreachable_) if (!paths.contains(path)) paths << path;
+    if (paths == saved_) return;
     saved_ = paths;
     QJsonArray files; for (const auto& path : paths) files.append(path);
     const auto bytes = QJsonDocument(QJsonObject{{"version", 1}, {"files", files}}).toJson(QJsonDocument::Compact);

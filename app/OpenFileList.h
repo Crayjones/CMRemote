@@ -11,7 +11,8 @@ class OpenFileList final : public QObject {
 public:
     explicit OpenFileList(QString path, QObject* parent = nullptr);
     ~OpenFileList() override;
-    void load(std::function<void(QStringList)> complete);
+    // Reports the files to reopen and those deleted since, which are forgotten.
+    void load(std::function<void(QStringList paths, QStringList deleted)> complete);
     // Writes are serialized; an unchanged list is not rewritten.
     void save(QStringList paths);
 private:
@@ -19,5 +20,7 @@ private:
     QThread* thread_ = nullptr;
     QObject* worker_ = nullptr;
     QStringList saved_;
+    // Files whose folder is missing too, e.g. on an unplugged disk: skipped but still remembered.
+    QStringList unreachable_;
     bool loaded_ = false;
 };

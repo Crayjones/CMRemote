@@ -172,9 +172,10 @@ DocumentId MainWindow::openConnectionFile(const QString& path, bool createNew) {
     return id;
 }
 // Opened files stay in the tree across restarts until the user closes them.
-void MainWindow::restoreOpenFiles(const QStringList& paths) {
+void MainWindow::restoreOpenFiles(const QStringList& paths, const QStringList& deleted) {
     if (closeApproved_ || !files_) return;
     const auto first = documentOrder_.isEmpty() ? DocumentId{} : documentOrder_.first();
+    for (const auto& path : deleted) notification("Not reopened because it no longer exists: " + QDir::toNativeSeparators(path), Notice::Warning);
     for (const auto& path : paths) openConnectionFile(path);
     if (!paths.isEmpty() && context(first) && !editor_->dirty()) selectConnectionFile(first);
     rememberOpenFiles();
@@ -264,7 +265,7 @@ void MainWindow::fileWarning(DocumentId id, std::function<void()> next) {
         if (answer != QMessageBox::Ok) return;
         files_->acknowledgeWarning(id); if (const auto doc = context(id)) doc->acknowledgeWarning();
         updateActions(); if (next) guard(std::move(next));
-        if (closeRequested_) QTimer::singleShot(0, this, [this] { close(); });
+        if (closeRequested_) QTimer::singleShot(0, this, [this] { quit(); });
     }); dialog->setWindowModality(Qt::NonModal); dialog->show();
 }
 void MainWindow::fileReply(DocumentReply reply, QString profile, std::function<void()> next, bool automatic) {
@@ -301,7 +302,7 @@ void MainWindow::fileReply(DocumentReply reply, QString profile, std::function<v
     } else {
         finishTransition(); fileWarning(id, reply.canceled ? std::function<void()>() : std::move(next));
     }
-    if (closeRequested_) QTimer::singleShot(0, this, [this] { close(); });
+    if (closeRequested_) QTimer::singleShot(0, this, [this] { quit(); });
 }
 void MainWindow::writeFileProfile(rm::ProfileChange change, const QString& input, std::function<void()> next, bool inheritPassword,
                                   std::shared_ptr<Secret> password, std::optional<SessionTarget> account) {
@@ -380,7 +381,8 @@ void MainWindow::processFileUnlocks() {
         });
     };
     if (doc->status().passwordProtected == false) { submit(Secret(QByteArray("mR3m"))); return; }
-    auto* dialog = FilePasswordDialogs::passphrase(this, FilePasswordDialogs::Mode::Unlock,
+    auto* host = credentialAttempt_ && credentialAttempt_->document == id ? credentialHost() : this;
+    auto* dialog = FilePasswordDialogs::passphrase(host, FilePasswordDialogs::Mode::Unlock,
         [this, id, current, submit](std::optional<Secret> master) {
             if (!current()) return;
             fileDialogs_.remove(id);

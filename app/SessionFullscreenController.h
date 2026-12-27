@@ -20,6 +20,8 @@ public:
     SessionPane* target() const;
     void enter(SessionPane* pane, const QString& title);
     void exit();
+    // Keeps fullscreen for the pane that replaced the target in its window (reconnect).
+    void retarget(SessionPane* pane);
     // Sends only this window to the Dock; restoring it returns to fullscreen.
     void minimize();
     // Ends the session shown fullscreen.
@@ -39,7 +41,8 @@ protected:
 private:
     void suppress(QWidget* widget);
     QWidget* surface() const;
-    void buildBar(SessionPane* pane, const QString& title);
+    void buildBar(const QString& title);
+    void focusTarget();
     // The bar floats over the session so the desktop reaches every screen
     // edge; unpinned, it slides above the top edge until the pointer returns.
     void place(bool shown, bool animate);

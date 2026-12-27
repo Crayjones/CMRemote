@@ -508,11 +508,13 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(full->isFullScreen() && !full->isMinimized(), 8000); QCOMPARE(fullscreenWindow(w), full.data());
         QVERIFY(fullscreenBarShown(full)); QVERIFY(full->isAncestorOf(pane));
         tabMenuAction(w, panelTabs(pane), 0, "actionTabReconnect");
-        QTRY_VERIFY(pane.isNull()); QTRY_VERIFY(!w.sessionFullscreenWindow()); QCOMPARE(w.sessionCount(), size_t(1)); QCOMPARE(tabs->count(), 1);
+        // The new session replaces the old one in the same fullscreen window.
+        QTRY_VERIFY(pane.isNull()); QCOMPARE(fullscreenWindow(w), full.data()); QCOMPARE(w.sessionCount(), size_t(1)); QCOMPARE(tabs->count(), 0);
         QVERIFY(w.findChild<ads::CDockWidget*>("connectionsDock")->isVisible());
-        action->trigger(); QTRY_VERIFY((full = fullscreenWindow(w)));
-        tabMenuAction(w, panelTabs(full->findChild<SessionPane*>()), 0, "actionTabDisconnect"); QTRY_VERIFY(!w.sessionFullscreenWindow());
-        QCOMPARE(tabs->count(), 1); QVERIFY(!w.findChild<SessionPane*>()->active()); QCOMPARE(w.sessionCount(), size_t(1));
+        tabMenuAction(w, panelTabs(full->findChild<SessionPane*>()), 0, "actionTabDisconnect");
+        QTRY_VERIFY(full->findChild<QWidget*>("reconnectOverlay")); QCOMPARE(fullscreenWindow(w), full.data());
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit)); QTRY_VERIFY(!w.sessionFullscreenWindow());
+        QCOMPARE(tabs->count(), 1); QVERIFY(!w.findChild<QWidget*>("reconnectOverlay")); QVERIFY(!w.findChild<SessionPane*>()->active()); QCOMPARE(w.sessionCount(), size_t(1));
         // Closing the fullscreen window ends its session.
         action->trigger(); QTRY_VERIFY((full = fullscreenWindow(w))); full->close();
         QTRY_COMPARE(w.sessionCount(), size_t(0)); QTRY_VERIFY(!w.sessionFullscreenWindow()); QTRY_VERIFY(panelWindows().isEmpty()); QCOMPARE(tabs->count(), 0);
@@ -540,9 +542,94 @@ private slots:
         QVERIFY(!w.findChild<QWidget*>("fullscreenBar")); QVERIFY(connections->isClosed());
         tabs->setCurrentIndex(1); action->trigger(); QTRY_VERIFY((full = fullscreenWindow(w)));
         auto* second = full->findChild<SessionPane*>(); second->event("state", "failed");
+        QTRY_VERIFY(full->findChild<QWidget*>("reconnectOverlay")); QCOMPARE(fullscreenWindow(w), full.data());
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit));
         QTRY_VERIFY(!w.sessionFullscreenWindow()); QCOMPARE(tabs->count(), 2); QCOMPARE(tabs->indexOf(second), 1);
         action->trigger(); QTRY_VERIFY(fullscreenWindow(w));
         w.close(); QCOMPARE(w.sessionCount(), size_t(0));
+    }
+    void fullscreenDisconnectOffersReconnectInPlace() {
+        QTemporaryDir dir; MainWindow w(dir.filePath("profiles.json"), true); w.show(); WAIT_STORE(w);
+        w.quickConnect("other.invalid", true); w.quickConnect("dropped.invalid", true); auto tabs = sessionTabs(w); tabs->setCurrentIndex(1);
+        QPointer<SessionPane> pane = qobject_cast<SessionPane*>(tabs->widget(1)); QVERIFY(pane); const auto target = pane->target();
+        QSignalSpy opened(pane, &SessionPane::state); QTRY_VERIFY(!opened.isEmpty());
+        w.findChild<QAction*>("actionTabFullscreen")->trigger(); QPointer<QMainWindow> full; QTRY_VERIFY((full = fullscreenWindow(w)));
+        const auto fills = [&](SessionPane* session) { return QRect(session->mapTo(full->centralWidget(), QPoint(0, 0)), session->size()) == full->centralWidget()->rect(); };
+        QTRY_VERIFY(fills(pane)); QVERIFY(!full->findChild<QWidget*>("reconnectOverlay"));
+        // Twice: the replacement session offers it again.
+        for (const char* state : {"disconnected", "failed"}) {
+            pane->event("state", state); QPointer<QWidget> overlay; QTRY_VERIFY((overlay = full->findChild<QWidget*>("reconnectOverlay")));
+            QCOMPARE(fullscreenWindow(w), full.data()); QVERIFY(overlay->isVisible()); QCOMPARE(overlay->size(), pane->size());
+            // No status line above the desktop, and dark even over a light one.
+            QVERIFY(pane->findChild<QLabel*>("sessionStatus")->isHidden());
+            const auto shot = full->grab().toImage(); QVERIFY(shot.pixelColor(shot.width() / 2, shot.height() - 5).lightness() < 60);
+            auto* button = overlay->findChild<QPushButton*>("reconnectButton"); QVERIFY(button && button->isVisible()); QVERIFY(!button->hasFocus());
+            const auto offset = button->geometry().center() - overlay->rect().center(); QVERIFY(qAbs(offset.x()) <= 2 && qAbs(offset.y()) <= 2);
+            QVERIFY(full->grab().save(dir.filePath("overlay.png")));
+            if (qEnvironmentVariableIsSet("RM_OVERLAY_CAPTURE")) full->grab().save(qEnvironmentVariable("RM_OVERLAY_CAPTURE"));
+            QTest::mouseClick(button, Qt::LeftButton); QTRY_VERIFY(pane.isNull()); QVERIFY(overlay.isNull());
+            QCOMPARE(fullscreenWindow(w), full.data()); pane = full->findChild<SessionPane*>(); QVERIFY(pane && pane->active()); QCOMPARE(pane->target(), target);
+            // The mock core reports "connected" on a later poll; ending the session before that would be undone.
+            QSignalSpy connected(pane, &SessionPane::state); QTRY_VERIFY(!connected.isEmpty());
+            QTRY_VERIFY(fills(pane)); QVERIFY(fullscreenBarShown(full)); QCOMPARE(w.sessionCount(), size_t(2)); QCOMPARE(tabs->count(), 1);
+        }
+        // The window's controls act on the replacement, which returns to the original tab position.
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit)); QTRY_VERIFY(!w.sessionFullscreenWindow());
+        QCOMPARE(tabs->indexOf(pane), 1); QTRY_VERIFY(tabs->tabBarVisible());
+        // Entering fullscreen with a session that already ended offers it too.
+        w.disconnectCurrent(); w.findChild<QAction*>("actionTabFullscreen")->trigger(); QTRY_VERIFY((full = fullscreenWindow(w)));
+        QTRY_VERIFY(full->findChild<QWidget*>("reconnectOverlay")); auto* status = pane->findChild<QLabel*>("sessionStatus"); QVERIFY(status->isHidden());
+        // Back in its tab the status line returns.
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit)); QTRY_VERIFY(!w.sessionFullscreenWindow()); QVERIFY(!status->isHidden());
+        w.findChild<QAction*>("actionTabFullscreen")->trigger(); QTRY_VERIFY((full = fullscreenWindow(w))); QTRY_VERIFY(full->findChild<QWidget*>("reconnectOverlay"));
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Close)); QTRY_VERIFY(pane.isNull()); QCOMPARE(w.sessionCount(), size_t(1));
+    }
+    void closingWindowKeepsSessionsRunning_data() {
+        QTest::addColumn<bool>("systemQuit"); QTest::newRow("menu") << false; QTest::newRow("system") << true;
+    }
+    void closingWindowKeepsSessionsRunning() {
+        QFETCH(bool, systemQuit);
+        const auto restore = qScopeGuard([] { QApplication::setQuitOnLastWindowClosed(true); });
+        QTemporaryDir dir; MainWindow w(dir.filePath("profiles.json"), true); w.keepRunningWhenClosed(); w.show(); WAIT_STORE(w);
+        w.quickConnect("tab.invalid", true); w.quickConnect("fullscreen.invalid", true); QCOMPARE(w.sessionCount(), size_t(2));
+        w.findChild<QAction*>("actionTabFullscreen")->trigger(); QPointer<QMainWindow> full; QTRY_VERIFY((full = fullscreenWindow(w)));
+        QPointer<SessionPane> pane = full->findChild<SessionPane*>(); QVERIFY(pane);
+        // Closing hides only this window; every session and the fullscreen window carry on.
+        w.close(); QVERIFY(!w.isVisible()); QCOMPARE(w.sessionCount(), size_t(2)); QVERIFY(pane && pane->active());
+        QCOMPARE(fullscreenWindow(w), full.data()); QVERIFY(full->isVisible());
+        QVERIFY(w.showFromBackground()); QVERIFY(w.isVisible()); QVERIFY(!w.showFromBackground());
+        // A session leaving fullscreen brings back the window its tab is in.
+        w.close(); QVERIFY(!w.isVisible());
+        QVERIFY(pressFullscreenControl(full, FullscreenControl::Exit)); QTRY_VERIFY(!w.sessionFullscreenWindow());
+        QTRY_VERIFY(w.isVisible()); QCOMPARE(sessionTabs(w)->currentWidget(), pane.data());
+        // So does a sheet that needs it.
+        w.close(); QVERIFY(!w.isVisible()); w.findChild<QAction*>("actionAbout")->trigger();
+        auto* about = w.findChild<QDialog*>("aboutDialog"); QVERIFY(about); QVERIFY(w.isVisible()); about->reject();
+        // Quitting while hidden still ends every session and the application.
+        w.close(); QVERIFY(!w.isVisible());
+        QTimer::singleShot(0, &w, [&] {
+            if (!systemQuit) { w.findChild<QAction*>("actionExit")->trigger(); return; }
+            QEvent quit(QEvent::Quit); QCoreApplication::sendEvent(qApp, &quit); QVERIFY(!quit.isAccepted());
+        });
+        QCOMPARE(QCoreApplication::exec(), 0); QCOMPARE(w.sessionCount(), size_t(0)); QVERIFY(pane.isNull()); QVERIFY(!w.isVisible());
+    }
+    void nativeCloseHidesWindowUntilDockClick() {
+#ifdef Q_OS_MACOS
+        if (QGuiApplication::platformName() != "cocoa") QSKIP("The Dock requires Cocoa");
+        const auto restore = qScopeGuard([] { QApplication::setQuitOnLastWindowClosed(true); });
+        QTemporaryDir dir; MainWindow w(dir.filePath("profiles.json"), true); w.keepRunningWhenClosed(); w.show(); WAIT_STORE(w);
+        w.quickConnect("background.invalid", true); QTRY_VERIFY(isNativeVisible(&w));
+        for (int round = 0; round < 2; ++round) {
+            w.close(); QTRY_VERIFY(!isNativeVisible(&w)); QTest::qWait(700); QVERIFY(!isNativeVisible(&w)); QCOMPARE(w.sessionCount(), size_t(1));
+            reopenNativeApplication(); QTRY_VERIFY(isNativeVisible(&w)); QVERIFY(w.isVisible());
+        }
+        // The native Quit command reaches the hidden window and ends its sessions.
+        w.close(); QTRY_VERIFY(!isNativeVisible(&w));
+        QTimer::singleShot(0, &w, [] { QCoreApplication::quit(); });
+        QCOMPARE(QCoreApplication::exec(), 0); QCOMPARE(w.sessionCount(), size_t(0));
+#else
+        QSKIP("The Dock requires macOS");
+#endif
     }
     void fullscreenBarOverlaysAndRetractsUnlessPinned() {
         if (!SessionFullscreenController::hasBar()) QSKIP("macOS uses the native fullscreen title bar");

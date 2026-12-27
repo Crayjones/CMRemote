@@ -114,6 +114,7 @@ void SessionPane::stageRemoteFiles() {
 #endif
 }
 QString SessionPane::statusDetail() const { return status_ ? status_->text() : QString(); }
+void SessionPane::setStatusVisible(bool visible) { status_->setVisible(visible); }
 void SessionPane::event(const QString& kind, const QString& text) {
     if (!active_) return;
     status_->setText("MOCK — " + text);

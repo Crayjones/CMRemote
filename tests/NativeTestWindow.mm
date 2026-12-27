@@ -42,6 +42,14 @@ void deminiaturizeNative(QWidget* widget) {
     [view.window deminiaturize:nil];
 }
 
+void reopenNativeApplication() {
+    // What clicking the running application's Dock icon sends.
+    if (QGuiApplication::platformName() != "cocoa") return;
+    NSAppleEventDescriptor* event = [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass eventID:kAEReopenApplication
+        targetDescriptor:[NSAppleEventDescriptor currentProcessDescriptor] returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    [event sendEventWithOptions:NSAppleEventSendNoReply timeout:1 error:nil];
+}
+
 const void* nativeWindow(QWidget* widget) {
     if (QGuiApplication::platformName() != "cocoa") return nullptr;
     return reinterpret_cast<NSView*>(widget->winId()).window;

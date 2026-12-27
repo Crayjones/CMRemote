@@ -122,7 +122,7 @@ void SessionFullscreenController::closeSession() {
     const QPointer<SessionPane> target = pane_;
     exit(); if (target) emit closeRequested(target);
 }
-void SessionFullscreenController::buildBar(SessionPane* pane, const QString& title) {
+void SessionFullscreenController::buildBar(const QString& title) {
     // An overlay, not a layout row: the session keeps the whole screen.
     auto* row = new QWidget(surface()); row_ = row; row->setObjectName("fullscreenControlsRow");
     auto* centered = new QHBoxLayout(row); centered->setContentsMargins(0, 0, 0, 0);
@@ -146,7 +146,7 @@ void SessionFullscreenController::buildBar(SessionPane* pane, const QString& tit
     setPinned(pinned_); place(true, false); tracker_->start();
     connect(minimize, &QToolButton::clicked, this, &SessionFullscreenController::minimize);
     connect(leave, &QToolButton::clicked, this, &SessionFullscreenController::exit);
-    connect(close, &QToolButton::clicked, this, [this, target = QPointer<SessionPane>(pane)] { if (pane_ == target) closeSession(); });
+    connect(close, &QToolButton::clicked, this, &SessionFullscreenController::closeSession);
 }
 // The window's dock manager, which the session's dock fills.
 QWidget* SessionFullscreenController::surface() const { return window_->centralWidget(); }
@@ -171,10 +171,22 @@ void SessionFullscreenController::enter(SessionPane* pane, const QString& title)
     if (auto* status = window_->findChild<QStatusBar*>(QString(), Qt::FindDirectChildrenOnly)) suppress(status);
     // menuBar() would create an empty bar when the menus live in a toolbar (suppressed above).
     if (auto* menu = qobject_cast<QMenuBar*>(window_->menuWidget()); menu && !menu->isNativeMenuBar()) suppress(menu);
-    if (hasBar()) buildBar(pane, title);
+    if (hasBar()) buildBar(title);
     destroyed_ = connect(pane, &QObject::destroyed, this, [this] { pane_.clear(); exit(); });
     window_->showFullScreen();
-    if (auto* desktop = pane->findChild<DesktopView*>()) desktop->setFocus(); else pane->setFocus();
+    focusTarget();
+}
+void SessionFullscreenController::focusTarget() {
+    if (auto* desktop = pane_->findChild<DesktopView*>()) desktop->setFocus(); else pane_->setFocus();
+}
+void SessionFullscreenController::retarget(SessionPane* pane) {
+    if (!active_ || !pane || pane_ == pane || !surface()->isAncestorOf(pane)) return;
+    disconnect(destroyed_); pane_ = pane;
+    destroyed_ = connect(pane, &QObject::destroyed, this, [this] { pane_.clear(); exit(); });
+    // Swapping the session's tab brings its title bar back.
+    for (const auto& widget : chrome_) if (widget) widget->hide();
+    if (row_) row_->raise();
+    focusTarget();
 }
 void SessionFullscreenController::exit() {
     if (!active_) return;

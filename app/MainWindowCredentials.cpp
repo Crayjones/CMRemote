@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "FullscreenWindow.h"
 #include "DockAreaWidget.h"
 #include "DockWidget.h"
 #include "Shell.h"
@@ -36,6 +37,10 @@ void MainWindow::cancelCredentials() {
     if (folderConnect_ && !closeApproved_) QTimer::singleShot(0, this, [this] { continueFolderConnect(); });
     if (!reconnectQueue_.isEmpty()) QTimer::singleShot(0, this, [this] { continueReconnectAll(); });
 }
+QWidget* MainWindow::credentialHost() {
+    if (auto* window = fullscreenWindowOf(credentialPage_)) return window;
+    return this;
+}
 void MainWindow::promptCredentials(Attempt attempt) {
     if (!validAttempt(attempt)) return;
     if (attempt->target.protocol == "vnc") {
@@ -62,12 +67,12 @@ void MainWindow::promptCredentials(Attempt attempt) {
                         sshPasswordAuthentication(std::move(credentials->authentication));
                 } catch (const rust::Error&) { cancelCredentials(); fail("SSH authentication exceeds supported limits."); return; }
                 attempt->authenticatedTarget = *normalized; finishCredentials(attempt);
-            }, this);
+            }, credentialHost());
         credentialDialog_ = dialog; dialog->open(); return;
     }
     PromptCredentialProvider provider;
     const bool freshTemporary = attempt->profile.isEmpty() && !attempt->replacing;
-    credentialDialog_ = provider.request(this, {attempt->target.endpoint(), attempt->target.username, !attempt->replacing || !attempt->profile.isEmpty(), attempt->target.domain, true, freshTemporary},
+    credentialDialog_ = provider.request(credentialHost(), {attempt->target.endpoint(), attempt->target.username, !attempt->replacing || !attempt->profile.isEmpty(), attempt->target.domain, true, freshTemporary},
         [this, attempt](std::optional<TransientCredentials> credentials) {
             if (!validAttempt(attempt)) return; credentialDialog_.clear();
             if (!credentials) { cancelCredentials(); return; }
