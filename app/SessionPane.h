@@ -16,6 +16,7 @@ class QTemporaryDir;
 #include "DocumentIdentity.h"
 #include "SessionClipboard.h"
 class QLabel;
+class QTimer;
 class IdleTimeout;
 class DesktopView;
 class TerminalView;
@@ -117,7 +118,9 @@ private:
     const SessionTarget target_;
     bool mock_, active_ = true, ended_ = false;
     QLabel* status_;
+    // Floats over the desktop briefly so capture never changes the desktop size.
     QLabel* captureHint_ = nullptr;
+    QTimer* captureHintTimer_ = nullptr;
     IdleTimeout* idle_ = nullptr;
     DesktopView* desktop_ = nullptr;
     TerminalView* terminal_ = nullptr;

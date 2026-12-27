@@ -133,7 +133,11 @@ private:
     QSet<int> chordDown_;
     double fractionX_ = 0, fractionY_ = 0;
     void refreshRemoteCursor(bool rebuild = false);
+    // Captured: the local cursor is hidden, so the remote pointer is drawn here.
+    void placeCaptureCursor();
     QLabel* placeholder_ = nullptr;
+    QLabel* captureCursor_ = nullptr;
+    QPoint captureHotspot_;
     bool ensureResources();
     void clearResources(bool deferred);
     void rendererUnavailable(const QString& reason);
