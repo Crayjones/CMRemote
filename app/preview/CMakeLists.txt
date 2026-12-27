@@ -16,7 +16,7 @@ add_library(ui_preview STATIC PreviewWindow.cpp PreviewMenus.cpp PreviewWindow.h
     ../ProfileEditor.cpp ../ProfileEditor.h ../Shell.cpp ../Shell.h ../Appearance.cpp ../Appearance.h ../ui/theme.qrc
     ../ConnectionDefaults.cpp ../ConnectionDefaults.h ../ConnectionIcons.cpp ../ConnectionIcons.h ../ThemeIcons.cpp ../ThemeIcons.h
     ../Secret.cpp ../Secret.h ../PasswordEdit.h
-    ../ConnectionTree.cpp ../ConnectionTree.h
+    ../ConnectionTree.cpp ../ConnectionTree.h ../ThemeIcons.cpp ../ThemeIcons.h ../ModernTheme.cpp ../ModernTheme.h
     ../Branding.cpp ../Branding.h ../ui/branding.qrc
     ../ui/test.ui ../ui/ConnectionsPane.ui ../ui/ConfigPane.ui ../ui/NotificationsPane.ui ../ui/preview-icons.qrc)
 set_source_files_properties(PreviewWindow.cpp PreviewMenus.cpp ../Shell.cpp PROPERTIES

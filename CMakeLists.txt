@@ -50,7 +50,7 @@ add_library(rm_frontend STATIC
     app/Shell.cpp app/Shell.h app/Appearance.cpp app/Appearance.h app/ui/theme.qrc
     app/ProfileEditor.cpp app/ProfileEditor.h app/RdpTarget.cpp app/RdpTarget.h
     app/PointerCapture.cpp app/PointerCapture.h
-    app/ConnectionTree.cpp app/ConnectionTree.h app/ConnectionIcons.cpp app/ConnectionIcons.h app/ThemeIcons.cpp app/ThemeIcons.h app/ConfigDescriptions.h
+    app/ConnectionTree.cpp app/ConnectionTree.h app/ConnectionIcons.cpp app/ConnectionIcons.h app/ThemeIcons.cpp app/ThemeIcons.h app/ModernTheme.cpp app/ModernTheme.h app/ConfigDescriptions.h
     app/ApplicationPreferences.cpp app/ApplicationPreferences.h app/OpenFileList.cpp app/OpenFileList.h app/ConnectionDefaults.cpp app/ConnectionDefaults.h app/OptionsDialog.cpp app/OptionsDialog.h app/ui/OptionsDialog.ui
     app/SessionPane.cpp app/SessionPane.h app/IdleTimeout.h app/RdpDesktopFit.h app/Views.cpp app/Views.h
     app/TerminalScreen.cpp app/TerminalScreen.h app/TerminalView.cpp

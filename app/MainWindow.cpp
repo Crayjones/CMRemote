@@ -16,6 +16,7 @@
 #include "OptionsDialog.h"
 #include "VncCertificates.h"
 #include "Appearance.h"
+#include <QAbstractButton>
 #include "ThemeIcons.h"
 #include "OpenH264.h"
 #include "LocalShortcuts.h"
@@ -136,7 +137,7 @@ MainWindow::MainWindow(const QString& dataPath, bool testMode, QWidget* parent, 
     connect(ui_->quickConnectButton, &QToolButton::clicked, this, [this] { quickConnect(ui_->quickConnectCombo->currentText()); });
     connect(ui_->quickConnectCombo->lineEdit(), &QLineEdit::returnPressed, this, [this] { quickConnect(ui_->quickConnectCombo->currentText()); });
     connect(ui_->actionSaveAsConnection, &QAction::triggered, this, &MainWindow::saveAsConnection);
-    ui_->searchEdit->addAction(originalIcon("Search_16x.png"), QLineEdit::LeadingPosition)->setEnabled(false);
+    auto* search = ui_->searchEdit->addAction(originalIcon("Search_16x.png"), QLineEdit::LeadingPosition); search->setObjectName("searchIcon"); search->setEnabled(false);
     for (auto* toolbar : {ui_->connectionsToolbar, ui_->configToolbar}) toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     ui_->actionAddFolder->setText("New folder"); ui_->actionSort->setText("Sort");
     auto* sort = new QMenu(this); ui_->actionSort->setMenu(sort);
@@ -295,7 +296,7 @@ MainWindow::MainWindow(const QString& dataPath, bool testMode, QWidget* parent, 
     preferences_->load([this, preferencesPath](PreferenceReply reply) {
         if (closeApproved_) return;
         preferencesReady_ = reply.result.ok && !preferencesPath.isEmpty();
-        if (reply.result.ok) applyPreferences(reply.values); else { fail(reply.result.error); updateActions(); }
+        if (reply.result.ok) applyPreferences(reply.values); else { fail(reply.result.error); applyThemeStyle(); updateActions(); }
         ui_->actionOptions->setEnabled(true); ui_->actionOptions->setToolTip("Settings");
     });
 }
@@ -327,7 +328,7 @@ void MainWindow::applyPreferences(PreferenceValues values) {
     commandAsControl_ = values.commandAsControl; DesktopView::setCommandAsControl(values.commandAsControl);
     // Updates are scheduled only once the stored choice is known, so an opt-out never races the default.
     autoUpdate_ = values.autoUpdate; updatePreferenceKnown_ = true; if (updater_) updater_->setAutomatic(values.autoUpdate);
-    theme_ = values.theme; applyTheme(*qApp, theme_); ThemeIcons::restyle();
+    theme_ = values.theme; style_ = values.style; currentLook() = style_; applyTheme(*qApp, theme_); applyThemeStyle();
     updateActions();
 }
 PreferenceValues MainWindow::currentPreferences() const {
@@ -335,8 +336,16 @@ PreferenceValues MainWindow::currentPreferences() const {
     values.categorized = editor_->categorized(); values.propertyHelp = ui_->actionShowHelp->isChecked();
     values.quickConnect = ui_->actionViewQuickConnect->isChecked(); values.lockToolbars = ui_->actionLockToolbars->isChecked();
     values.defaults = defaults_; values.openh264 = openh264Enabled_;
-    values.commandAsControl = commandAsControl_; values.autoUpdate = autoUpdate_; values.theme = theme_;
+    values.commandAsControl = commandAsControl_; values.autoUpdate = autoUpdate_; values.theme = theme_; values.style = style_;
     return values;
+}
+void MainWindow::applyThemeStyle() {
+    ui_->connectionTree->setSelectionBehavior(lookIsModern() ? QAbstractItemView::SelectItems : QAbstractItemView::SelectRows);
+    ui_->connectionTree->setMouseTracking(lookIsModern());
+    if (appliedLook_ != currentLook()) {
+        appliedLook_ = currentLook(); treeGenerations_.clear(); rebuildFiles();
+    }
+    ThemeIcons::restyle();
 }
 void MainWindow::showOptions() { guard([this] { openSettings(0); }); }
 void MainWindow::openSettings(int page) {
@@ -758,7 +767,7 @@ void MainWindow::rebuildConnectionsMenu(QMenu* menu) {
     for (auto id : documentOrder_) {
         const auto doc = context(id); if (!doc) continue;
         const auto title = "Connections — " + QFileInfo(doc->status().path).fileName();
-        if (!doc->status().metadataAvailable) { menu->addAction(originalIcon("ASPWebSite_16x.png"), title + " (locked)")->setEnabled(false); continue; }
+        if (!doc->status().metadataAvailable) { menu->addAction(ConnectionIcons::root(), title + " (locked)")->setEnabled(false); continue; }
         std::function<void(QMenu*, const QString&)> fill = [&](QMenu* parent, const QString& folder) {
             for (const auto& profile : doc->order()) {
                 const auto node = doc->profiles().value(profile);
@@ -778,7 +787,7 @@ void MainWindow::rebuildConnectionsMenu(QMenu* menu) {
                 });
             }
         };
-        auto* root = menu->addMenu(originalIcon("ASPWebSite_16x.png"), title); fill(root, {});
+        auto* root = menu->addMenu(ConnectionIcons::root(), title); fill(root, {});
         if (root->isEmpty()) root->addAction("(empty)")->setEnabled(false);
     }
     if (menu->isEmpty()) menu->addAction("No connection files open")->setEnabled(false);
@@ -846,7 +855,7 @@ void MainWindow::attachSession(const QString& profile, SessionTarget target, boo
         // The session's tab is a dock of its own in the panel.
         pane->setWindowTitle(caption);
         auto* dock = createSessionDock(ui_->dockManager, pane, QString("sessionDock%1").arg(nextSessionDock_++));
-        dock->setIcon(context(document) ? ConnectionIcons::profile(context(document)->profiles().value(profile)) : ConnectionIcons::resolve(""));
+        dock->setIcon(context(document) ? ConnectionIcons::profile(context(document)->profiles().value(profile)) : ConnectionIcons::profile(QJsonObject{{"effective", QJsonObject{{"protocol", pane->target().protocol}}}}));
         configureSessionDock(dock);
         owner->dockManager()->addDockWidgetTabToArea(dock, owner, index);
         if (previous) {

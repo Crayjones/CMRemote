@@ -273,7 +273,9 @@ private:
     void applyPreferences(PreferenceValues values);
     PreferenceValues currentPreferences() const;
     bool commandAsControl_ = false, autoUpdate_ = true;
-    QString theme_ = "light";
+    QString theme_ = "light", style_ = "classic";
+    QString appliedLook_;
+    void applyThemeStyle();
     class AutoUpdater* updater_ = nullptr;
     QString promptedUpdate_, downloadingUpdate_, updatesUnavailable_; // downloadingUpdate_: Check for Updates waits to offer it
     bool relaunchAfterUpdate_ = false, skipUpdateOnExit_ = false, updatePreferenceKnown_ = false, updateCheckRequested_ = false;

@@ -20,3 +20,7 @@ QString& currentTheme();
 // Explicit choices win even where the platform cannot switch its own color scheme.
 bool themeIsDark();
 void applyTheme(QApplication& app, const QString& theme);
+
+#include "ModernTheme.h"
+inline QString& currentLook() { static QString look = "classic"; return look; }
+inline bool lookIsModern() { return currentLook() == "modern"; }

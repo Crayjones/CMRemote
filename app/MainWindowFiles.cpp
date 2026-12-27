@@ -215,8 +215,9 @@ void MainWindow::rebuildFiles() {
         if (!root) {
             root = new QTreeWidgetItem(ui_->connectionTree, DocumentItem);
             root->setData(0, Qt::UserRole, QVariant::fromValue(DocumentRootReference{id}));
-            root->setIcon(0, ThemeIcons::themed(QIcon(":/original/ASPWebSite_16x.png"))); root->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+            root->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         }
+        root->setIcon(0, ConnectionIcons::root());
         root->setText(0, "Connections — " + QFileInfo(status.path).fileName() + suffix); root->setToolTip(0, status.path);
         root->setExpanded(doc->rootExpanded());
         if (treeGenerations_.contains(id) && treeGenerations_.value(id) == doc->treeGeneration()) continue;

@@ -16,6 +16,8 @@ OptionsDialog::OptionsDialog(PreferenceValues values, ApplicationPreferences* st
     ui_->theme->addItem("Match System", "system"); ui_->theme->addItem("Light", "light"); ui_->theme->addItem("Dark", "dark");
     ui_->theme->setCurrentIndex(std::max(0, ui_->theme->findData(values.theme)));
     connect(ui_->theme, &QComboBox::currentIndexChanged, this, [this] { emit themePreviewed(ui_->theme->currentData().toString()); });
+    ui_->style->addItem("Modern", "modern"); ui_->style->addItem("Classic", "classic");
+    ui_->style->setCurrentIndex(std::max(0, ui_->style->findData(values.style)));
     ui_->categorized->setChecked(values.categorized); ui_->propertyHelp->setChecked(values.propertyHelp);
     ui_->quickConnect->setChecked(values.quickConnect); ui_->lockToolbars->setChecked(values.lockToolbars);
     ui_->openh264->setChecked(values.openh264); ui_->openh264Credit->setText(OpenH264::Credit);
@@ -81,7 +83,7 @@ void OptionsDialog::reject() {
 void OptionsDialog::accept() { save(true); }
 PreferenceValues OptionsDialog::read() const {
     auto draft = values_;
-    draft.theme = ui_->theme->currentData().toString();
+    draft.theme = ui_->theme->currentData().toString(); draft.style = ui_->style->currentData().toString();
     draft.categorized = ui_->categorized->isChecked(); draft.propertyHelp = ui_->propertyHelp->isChecked();
     draft.quickConnect = ui_->quickConnect->isChecked(); draft.lockToolbars = ui_->lockToolbars->isChecked();
     draft.openh264 = ui_->openh264->isChecked();

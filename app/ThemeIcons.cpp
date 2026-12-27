@@ -2,6 +2,7 @@
 #include "Appearance.h"
 #include <QAbstractButton>
 #include <QAction>
+#include <QToolButton>
 #include <QComboBox>
 #include <QHash>
 #include <QListWidget>
@@ -80,10 +81,26 @@ QIcon themed(const QIcon& icon) {
     if (const auto found = lightOf().constFind(icon.cacheKey()); found != lightOf().cend()) return *found;
     return icon;
 }
+namespace {
+// Modern swaps named icons for line icons and keeps the original to restore for Classic.
+template <typename Target> bool restyleNamed(Target* target) {
+    const auto name = ModernTheme::actionIconName(target->objectName());
+    if (name.isEmpty()) return false;
+    if (!target->property("rmClassicIcon").isValid()) target->setProperty("rmClassicIcon", QVariant::fromValue(target->icon()));
+    target->setIcon(lookIsModern() ? ModernTheme::icon(name) : themed(target->property("rmClassicIcon").template value<QIcon>()));
+    return true;
+}
+}
 void restyle() {
     for (auto* window : QApplication::topLevelWidgets()) {
-        for (auto* action : window->findChildren<QAction*>()) if (!action->icon().isNull()) action->setIcon(themed(action->icon()));
-        for (auto* button : window->findChildren<QAbstractButton*>()) if (!button->icon().isNull()) button->setIcon(themed(button->icon()));
+        for (auto* action : window->findChildren<QAction*>()) if (!action->icon().isNull() && !restyleNamed(action)) action->setIcon(themed(action->icon()));
+        for (auto* button : window->findChildren<QAbstractButton*>()) {
+            // The accent Quick Connect button carries a white play mark.
+            if (button->objectName() == "quickConnectButton") {
+                if (!button->property("rmClassicIcon").isValid()) button->setProperty("rmClassicIcon", QVariant::fromValue(button->icon()));
+                button->setIcon(lookIsModern() ? ModernTheme::icon("play", Qt::white) : themed(button->property("rmClassicIcon").value<QIcon>()));
+            } else if (!button->icon().isNull() && !restyleNamed(button)) button->setIcon(themed(button->icon()));
+        }
         for (auto* tabs : window->findChildren<QTabBar*>()) for (int i = 0; i < tabs->count(); ++i) tabs->setTabIcon(i, themed(tabs->tabIcon(i)));
         // Dock tabs (panes and sessions) show their dock's icon.
         for (auto* dock : window->findChildren<ads::CDockWidget*>()) if (!dock->icon().isNull()) dock->setIcon(themed(dock->icon()));

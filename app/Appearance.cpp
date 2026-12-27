@@ -26,6 +26,10 @@ class AppStyle : public QProxyStyle {
     }
 public:
     AppStyle() : QProxyStyle("Fusion") {}
+    void drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter, const QWidget* widget) const override {
+        if (lookIsModern() && ModernTheme::drawPrimitive(element, option, painter, widget)) return;
+        QProxyStyle::drawPrimitive(element, option, painter, widget);
+    }
     QIcon standardIcon(StandardPixmap icon, const QStyleOption* option, const QWidget* widget) const override {
         if (icon == SP_MessageBoxQuestion) return questionIcon();
         return QProxyStyle::standardIcon(icon, option, widget);
@@ -80,6 +84,7 @@ QString styleSheet() {
 }
 
 QPalette themePalette(bool dark) {
+    if (lookIsModern()) return ModernTheme::palette(dark);
     QPalette palette;
     const auto set = [&palette](QPalette::ColorRole role, const QColor& color) { palette.setColor(role, color); };
     if (!dark) {
@@ -118,7 +123,7 @@ bool themeIsDark() {
 static void applyPalette(QApplication& app) {
     app.setPalette(themePalette(themeIsDark()));
     // palette() references in the stylesheet resolve when it is applied.
-    app.setStyleSheet(app.styleSheet());
+    app.setStyleSheet(styleSheet() + (lookIsModern() ? ModernTheme::styleSheet(themeIsDark()) : QString()));
 }
 
 void applyAppearance(QApplication& app) {
