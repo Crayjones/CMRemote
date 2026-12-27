@@ -609,4 +609,3 @@ impl Render for TerminalView {
             )
     }
 }
-
