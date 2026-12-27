@@ -6,15 +6,18 @@
 #include <QTest>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QLoggingCategory>
 #include <QtEndian>
 #include <algorithm>
 
 namespace {
-// RFB 3.8 with None security and a 64x48 desktop; records the client's pointer events.
+// RFB 3.8 with None security and a 64x48 desktop; records the client's pointer events and,
+// with `updates`, answers every FramebufferUpdateRequest with one 8x8 Raw rectangle.
 class PointerServer final : public QObject {
 public:
     struct Pointer { quint8 mask; quint16 x, y; };
     QTcpServer server; QList<Pointer> pointers;
+    bool updates = false;
     PointerServer() {
         server.listen(QHostAddress::LocalHost, 0);
         connect(&server, &QTcpServer::newConnection, this, [this] {
@@ -41,6 +44,7 @@ private:
                 else return;
                 if (buffer_.size() < size) return;
                 const auto message = take(size);
+                if (type == 3 && updates) socket_->write(QByteArray::fromHex("00000001" "0000000000080008" "00000000") + QByteArray(8 * 8 * 4, '\x40'));
                 if (type == 5) pointers.append({quint8(message[1]), qFromBigEndian<quint16>(message.constData() + 2), qFromBigEndian<quint16>(message.constData() + 4)});
             }
         }
@@ -92,6 +96,22 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!fake.pointers.isEmpty() && fake.pointers.last().mask == 0 && fake.pointers.last().x == 40, 3000);
         const auto pressed = std::find_if(fake.pointers.begin(), fake.pointers.end(), [](const auto& event) { return event.mask == 1; });
         QVERIFY(pressed != fake.pointers.end()); QCOMPARE(pressed->x, quint16(10)); QCOMPARE(pressed->y, quint16(10));
+        worker.stop();
+    }
+    // rm.vnc debug logging adds a periodic statistics line; it never reaches failure messages.
+    void debugLoggingReportsTransportStatistics() {
+        static QStringList lines; lines.clear();
+        QLoggingCategory::setFilterRules("rm.vnc.debug=true");
+        const auto previous = qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& message) {
+            if (message.startsWith("stats ")) lines << message;
+        });
+        PointerServer fake; fake.updates = true;
+        VncWorker worker(targetFor(fake.server), vncPromptAuthentication(), 45);
+        QTRY_VERIFY_WITH_TIMEOUT(!lines.isEmpty(), 5000);
+        qInstallMessageHandler(previous); QLoggingCategory::setFilterRules("rm.vnc.debug=false");
+        const auto line = lines.first();
+        QVERIFY2(line.contains("64x48") && line.contains("Raw ") && line.contains("updates/s") && line.contains("transport CPU"), qPrintable(line));
+        QVERIFY2(!line.contains("0.0 updates/s"), qPrintable(line));
         worker.stop();
     }
     void staleGenerationCannotSend() {

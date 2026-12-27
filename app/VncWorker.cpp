@@ -1,4 +1,5 @@
 #include "VncWorker.h"
+#include "VncArdAuthentication.h"
 #include "VncGraphics.h"
 #include "VncSocket.h"
 #include <QHostAddress>
@@ -14,7 +15,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <ctime>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -90,10 +93,55 @@ QString securityName(uint32_t scheme, uint32_t sub) {
     case rfbVeNCryptX509Plain: return "VeNCrypt X509Plain";
     default: break;
     }
-    const auto plain = [](uint32_t type) { return type == rfbVncAuth ? QString("VncAuth") : type == rfbNoAuth ? QString("None") : QString::number(type); };
+    const auto plain = [](uint32_t type) {
+        return type == rfbVncAuth ? QString("VncAuth") : type == rfbNoAuth ? QString("None") : type == rfbARD ? QString("Apple Remote Desktop") : QString::number(type);
+    };
     if (scheme == rfbVeNCrypt) return "VeNCrypt " + plain(sub);
     if (scheme == rfbTLS) return "Anonymous TLS " + plain(sub);
     return plain(scheme);
+}
+quint64 monotonicNs() {
+    return quint64(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+std::optional<quint64> threadCpuNs() {
+#ifndef _WIN32
+    timespec time{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time) == 0) return quint64(time.tv_sec) * 1000000000ull + quint64(time.tv_nsec);
+#endif
+    return std::nullopt;
+}
+QString encodingName(uint32_t encoding) {
+    switch (encoding) {
+    case rfbEncodingRaw: return "Raw";
+    case rfbEncodingCopyRect: return "CopyRect";
+    case rfbEncodingRRE: return "RRE";
+    case rfbEncodingCoRRE: return "CoRRE";
+    case rfbEncodingHextile: return "Hextile";
+    case rfbEncodingZlib: return "Zlib";
+    case rfbEncodingTight: return "Tight";
+    case rfbEncodingTRLE: return "TRLE";
+    case rfbEncodingZRLE: return "ZRLE";
+    default: return QString::number(qint32(encoding));
+    }
+}
+// Opt-in (rm.vnc debug) transport statistics: what the server sends and where the time goes.
+// Transport thread only; numbers, never pixels or input.
+struct TransportStats {
+    static constexpr quint64 WindowNs = 2000000000ull;
+    bool enabled = false;
+    quint64 windowNs = 0, requestNs = 0, firstRectNs = 0;
+    std::optional<quint64> cpuNs, bytes;
+    quint64 updates = 0, rects = 0, pixels = 0, latencyNs = 0, receiveNs = 0;
+    std::map<uint32_t, std::pair<quint64, quint64>> encodings; // rectangles, pixels
+};
+// RM_VNC_ENCODINGS (diagnostics): a space-separated LibVNCClient encoding list replacing the default.
+QByteArray encodingOverride() {
+    const auto value = qgetenv("RM_VNC_ENCODINGS").simplified().toLower();
+    if (value.isEmpty()) return {};
+    static const QSet<QByteArray> known{"raw", "copyrect", "rre", "corre", "hextile", "zlib", "tight", "zrle", "trle", "ultra", "zywrle"};
+    for (const auto& name : value.split(' '))
+        if (!known.contains(name)) { qCWarning(vncLog, "Ignoring RM_VNC_ENCODINGS: unknown encoding \"%s\"", name.constData()); return {}; }
+    return value;
 }
 // Classic RFB cut text is ISO 8859-1 with LF line ends.
 QByteArray latin1CutText(const QString& text) {
@@ -135,6 +183,9 @@ struct VncWorker::State {
     std::atomic<quint32> geometry{0};
     // Transport thread only.
     bool credentialsUsed = false, plainRequested = false, graphicsFailed = false;
+    QString authenticationFailure; // a local reason the credentials could not be sent
+    TransportStats stats;
+    QByteArray encodings; // RM_VNC_ENCODINGS, kept alive for LibVNCClient
     // The decision for the server certificate, made once per connection.
     std::optional<bool> certificateAccepted;
     bool certificateRejected = false;
@@ -208,8 +259,26 @@ void gotUpdate(rfbClient* client, int x, int y, int w, int h) {
     auto* state = stateOf(client);
     if (!state->graphics.damage(x, y, w, h)) state->graphicsFailed = true;
 }
+void countRect(rfbClient* client, uint32_t encoding, int w, int h) {
+    auto* state = stateOf(client);
+    if (!state || !state->stats.enabled) return;
+    auto& stats = state->stats;
+    if (!stats.firstRectNs) stats.firstRectNs = monotonicNs();
+    const auto pixels = quint64(qMax(0, w)) * quint64(qMax(0, h));
+    ++stats.rects; stats.pixels += pixels;
+    auto& tally = stats.encodings[encoding]; ++tally.first; tally.second += pixels;
+}
 void finishedUpdate(rfbClient* client) {
     auto* state = stateOf(client);
+    if (auto& stats = state->stats; stats.enabled) {
+        // LibVNCClient sent the next incremental request just before this callback.
+        const auto now = monotonicNs();
+        if (stats.firstRectNs) {
+            ++stats.updates; stats.receiveNs += now - stats.firstRectNs;
+            if (stats.requestNs) stats.latencyNs += stats.firstRectNs - stats.requestNs;
+        }
+        stats.firstRectNs = 0; stats.requestNs = now;
+    }
     if (!state->graphics.commit()) { state->graphicsFailed = true; return; }
     if (state->graphics.hasUpdate()) state->notify();
 }
@@ -265,6 +334,33 @@ rfbCredential* getCredential(rfbClient* client, int type) {
     credential->userCredential.password = duplicate(credentials->second);
     return credential;
 }
+// Apple Remote Desktop (type 30, macOS Screen Sharing): read the server's Diffie-Hellman offer,
+// then send the username and password encrypted under the shared key. rfbclient.c then reads
+// the SecurityResult. Like the Plain types this needs a username.
+rfbBool ardAuthenticate(rfbClient* client) {
+    auto* state = stateOf(client);
+    if (!state) return FALSE;
+    state->plainRequested = true;
+    unsigned char header[4];
+    if (!ReadFromRFBServer(client, reinterpret_cast<char*>(header), sizeof(header))) return FALSE;
+    const QByteArray generator(reinterpret_cast<const char*>(header), 2);
+    const qsizetype keyLength = (qsizetype(header[2]) << 8) | header[3];
+    if (keyLength < 1 || keyLength > VncArd::MaxKeyLength) {
+        state->authenticationFailure = "The VNC server sent invalid Apple Remote Desktop key parameters."; return FALSE;
+    }
+    QByteArray prime(keyLength, Qt::Uninitialized), serverKey(keyLength, Qt::Uninitialized);
+    if (!ReadFromRFBServer(client, prime.data(), unsigned(keyLength)) || !ReadFromRFBServer(client, serverKey.data(), unsigned(keyLength)))
+        return FALSE;
+    auto credentials = state->credentials(VncWorker::Prompt::UsernamePassword);
+    if (!credentials) return FALSE;
+    QString error;
+    const auto response = VncArd::respond(generator, prime, serverKey, credentials->first.toUtf8(), credentials->second, &error);
+    credentials->second.clear();
+    if (!response) { state->authenticationFailure = error; return FALSE; }
+    state->credentialsUsed = true;
+    return WriteToRFBServer(client, response->credentials.constData(), unsigned(response->credentials.size())) &&
+        WriteToRFBServer(client, response->publicKey.constData(), unsigned(response->publicKey.size()));
+}
 QByteArray derOf(X509* certificate) {
     const int size = certificate ? i2d_X509(certificate, nullptr) : 0;
     if (size <= 0) return {};
@@ -303,15 +399,18 @@ int verifyServerCertificate(int ok, X509_STORE_CTX* context) {
 }
 void installHooks() {
     static std::once_flag once;
-    std::call_once(once, [] { rfbClientLog = logLine; rfbClientErr = logLine; rfbClientTlsVerify = verifyServerCertificate; });
+    std::call_once(once, [] { rfbClientLog = logLine; rfbClientErr = logLine; rfbClientTlsVerify = verifyServerCertificate;
+        rfbClientArdAuth = ardAuthenticate; rfbClientRectHook = countRect;
+    });
 }
 
 QString handshakeFailure(const VncWorker::State& state) {
     if (state.certificateRejected) return "The VNC server certificate was not trusted, so the connection was canceled.";
+    if (!state.authenticationFailure.isEmpty()) return state.authenticationFailure;
     if (const auto* line = loggedLine("Could not verify server certificate: "))
         return "The VNC server certificate could not be verified (" + QString::fromStdString(line->substr(37)).chopped(line->back() == '.' ? 1 : 0) + ").";
     if (loggedLine("Unknown authentication scheme") || loggedLine("Unknown VeNCrypt authentication scheme") || loggedLine("Unknown sub authentication scheme"))
-        return "The VNC server requires a security type CMRemote does not support (it supports None, VncAuth and VeNCrypt).";
+        return "The VNC server requires a security type CMRemote does not support (it supports None, VncAuth, Apple Remote Desktop and VeNCrypt).";
     const auto* reason = loggedLine("VNC connection failed: ");
     if (state.credentialsUsed && (reason || loggedLine("VNC authentication failed")))
         return QString(state.plainRequested ? "The VNC server rejected the username or password." : "The VNC server rejected the password.") +
@@ -321,6 +420,34 @@ QString handshakeFailure(const VncWorker::State& state) {
     if (loggedLine("Not a valid VNC server")) return "The server is not a VNC server.";
     if (!recentLog.empty()) return "The VNC handshake failed: " + QString::fromStdString(recentLog.back());
     return "The VNC handshake failed.";
+}
+
+// One debug line per window: desktop size, update rate and encodings, network rate and RTT,
+// time waiting for the server vs. receiving and decoding, and the transport thread's CPU use.
+void reportStats(VncWorker::State& state, rfbClient* client, VncSocketHandle socket, bool force = false) {
+    auto& stats = state.stats;
+    if (!stats.enabled) return;
+    const auto now = monotonicNs();
+    const auto cpu = threadCpuNs(); const auto socketStats = vncSocketStats(socket);
+    if (!stats.windowNs) { stats.windowNs = now; stats.cpuNs = cpu; stats.bytes = socketStats.receivedBytes; return; }
+    const auto elapsed = now - stats.windowNs;
+    if (elapsed < TransportStats::WindowNs && !force) return;
+    const double seconds = double(elapsed) / 1e9;
+    QStringList encodings;
+    for (const auto& [encoding, tally] : stats.encodings)
+        encodings << QString("%1 %2 rects/%3 Mpx").arg(encodingName(encoding)).arg(tally.first).arg(double(tally.second) / 1e6, 0, 'f', 1);
+    QString network = "network n/a";
+    if (socketStats.receivedBytes && stats.bytes)
+        network = QString("%1 MB/s in").arg(double(*socketStats.receivedBytes - *stats.bytes) / 1e6 / seconds, 0, 'f', 2);
+    if (socketStats.rttMs) network += QString(", RTT %1 ms").arg(*socketStats.rttMs);
+    const auto perUpdate = [&](quint64 total) { return stats.updates ? QString::number(double(total) / 1e6 / double(stats.updates), 'f', 0) + " ms" : QString("-"); };
+    const auto cpuShare = cpu && stats.cpuNs ? QString::number(100.0 * double(*cpu - *stats.cpuNs) / double(elapsed), 'f', 0) + "%" : QString("n/a");
+    qCDebug(vncLog).noquote() << QString("stats %1s: %2x%3 | %4 updates/s, %5 rects/s, %6 Mpx/s | %7 | per update: server wait %8, receive+decode %9 | transport CPU %10 | %11")
+        .arg(seconds, 0, 'f', 1).arg(client->width).arg(client->height)
+        .arg(double(stats.updates) / seconds, 0, 'f', 1).arg(double(stats.rects) / seconds, 0, 'f', 0).arg(double(stats.pixels) / 1e6 / seconds, 0, 'f', 1)
+        .arg(network, perUpdate(stats.latencyNs), perUpdate(stats.receiveNs), cpuShare, encodings.isEmpty() ? QString("no rectangles") : encodings.join(", "));
+    stats.windowNs = now; stats.cpuNs = cpu; stats.bytes = socketStats.receivedBytes;
+    stats.updates = stats.rects = stats.pixels = stats.latencyNs = stats.receiveNs = 0; stats.encodings.clear();
 }
 
 // The transport thread: resolve wait, connect, LibVNCClient handshake and message loop.
@@ -377,7 +504,10 @@ void runTransport(const std::shared_ptr<VncWorker::State>& state) {
     // B,G,R,X in memory: QImage::Format_RGB32 on little-endian hosts.
     client->format.redShift = 16; client->format.greenShift = 8; client->format.blueShift = 0;
     client->appData.shareDesktop = TRUE; client->appData.useRemoteCursor = TRUE; client->appData.enableJPEG = FALSE;
-    client->appData.encodingsString = "zrle tight trle copyrect hextile zlib raw";
+    state->encodings = encodingOverride();
+    client->appData.encodingsString = state->encodings.isEmpty() ? "zrle tight trle copyrect hextile zlib raw" : state->encodings.constData();
+    if (!state->encodings.isEmpty()) qCDebug(vncLog, "Requesting encodings from RM_VNC_ENCODINGS: %s", state->encodings.constData());
+    state->stats.enabled = vncLog().isDebugEnabled();
     client->appData.compressLevel = 6;
     client->canHandleNewFBSize = TRUE;
     // Bounds a server that stalls mid-message; idle desktops never time out.
@@ -389,8 +519,9 @@ void runTransport(const std::shared_ptr<VncWorker::State>& state) {
     client->GotXCutText = gotCutText;
     client->GetPassword = getPassword;
     client->GetCredential = getCredential;
-    // ARD and MS-Logon need crypto this build omits; anonymous TLS and VeNCrypt carry their own subtypes.
-    const uint32_t schemes[] = {rfbNoAuth, rfbVncAuth, rfbVeNCrypt, rfbTLS, 0};
+    // MS-Logon needs crypto this build omits; ARD uses ardAuthenticate. Anonymous TLS and VeNCrypt
+    // carry their own subtypes. The first type in the server's list that is also here wins.
+    const uint32_t schemes[] = {rfbNoAuth, rfbVncAuth, rfbARD, rfbVeNCrypt, rfbTLS, 0};
     SetClientAuthSchemes(client, schemes, -1);
     const bool initialized = InitialiseRFBConnection(client);
     if (state->cancelled.load()) { cancelled = true; finish(); return; }
@@ -409,9 +540,11 @@ void runTransport(const std::shared_ptr<VncWorker::State>& state) {
         state->identity = state->certificateIdentity;
     }
     state->setPhase(Phase::Connected);
+    if (state->stats.enabled) { state->stats.requestNs = monotonicNs(); reportStats(*state, client, socket); }
     using Clock = std::chrono::steady_clock;
     std::optional<Clock::time_point> resizeSent;
     while (!state->cancelled.load()) {
+        reportStats(*state, client, socket);
         std::deque<VncCommand> batch;
         { std::lock_guard<std::mutex> lock(state->mutex); batch.swap(state->commands); }
         bool sent = true;

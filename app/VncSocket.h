@@ -3,6 +3,7 @@
 #include <QStringList>
 #include <atomic>
 #include <cstdint>
+#include <optional>
 
 // Platform sockets for the LibVNCClient transport thread. LibVNCClient performs all
 // reads/writes itself; these helpers only connect, wait and wake.
@@ -40,3 +41,9 @@ VncWait waitVncSocket(VncSocketHandle socket, VncWake& wake, int timeoutMs);
 // Unblocks any thread reading or writing this socket; the owner still closes it.
 void shutdownVncSocket(VncSocketHandle socket);
 void closeVncSocket(VncSocketHandle socket);
+// Kernel TCP counters, for diagnostics only; a field is empty where the platform does not expose it.
+struct VncSocketStats {
+    std::optional<std::uint64_t> receivedBytes;
+    std::optional<std::uint32_t> rttMs; // smoothed round-trip time
+};
+VncSocketStats vncSocketStats(VncSocketHandle socket);
