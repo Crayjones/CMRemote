@@ -665,20 +665,28 @@ private slots:
     }
     void darkThemePersistsAndRestyles() {
         QTemporaryDir dir; const auto preferences = dir.filePath("preferences.json");
-        const auto choose = [&](MainWindow& w, const QString& theme) {
+        const auto choose = [&](MainWindow& w, const QString& theme, const QString& style = "classic") {
             auto* action = w.findChild<QAction*>("actionOptions"); [&] { QTRY_VERIFY(action->isEnabled()); }(); action->trigger();
             auto* dialog = w.findChild<QDialog*>("optionsDialog"); auto* combo = dialog->findChild<QComboBox*>("theme");
-            combo->setCurrentIndex(combo->findData(theme)); dialog->accept(); [&] { QTRY_VERIFY(!w.findChild<QDialog*>("optionsDialog")); }();
+            combo->setCurrentIndex(combo->findData(theme)); auto* styles = dialog->findChild<QComboBox*>("style"); styles->setCurrentIndex(styles->findData(style));
+            dialog->accept(); [&] { QTRY_VERIFY(!w.findChild<QDialog*>("optionsDialog")); }();
         };
         {
             MainWindow w(dir.filePath("profiles.json"), true, nullptr, {}, {}, {}, preferences); w.show(); WAIT_STORE(w);
+            // Modern is the default: one application stylesheet, line icons that follow the theme.
+            QTRY_VERIFY(w.findChild<QAction*>("actionOptions")->isEnabled()); QVERIFY(lookIsModern()); QVERIFY(w.styleSheet().isEmpty());
+            QVERIFY(qApp->styleSheet().contains(ModernTheme::tokens(false).chrome.name()));
+            choose(w, "dark", "modern"); QVERIFY(qApp->styleSheet().contains(ModernTheme::tokens(true).chrome.name()));
+            QVERIFY(qApp->palette().color(QPalette::Window).lightness() < 128);
+            choose(w, "light", "classic"); QVERIFY(qApp->styleSheet().isEmpty()); QVERIFY(w.styleSheet().contains("#f0f0f0"));
             QVERIFY(qApp->palette().color(QPalette::Window).lightness() > 128); const auto icon = w.findChild<QAction*>("actionOptions")->icon().cacheKey(); choose(w, "dark");
             QVERIFY(w.findChild<QAction*>("actionOptions")->icon().cacheKey() != icon);
             QVERIFY(qApp->palette().color(QPalette::Window).lightness() < 128);
             QVERIFY(w.styleSheet().contains("#2b2b2b")); QVERIFY(!w.styleSheet().contains("#f0f0f0"));
         }
         QFile stored(preferences); QVERIFY(stored.open(QIODevice::ReadOnly));
-        QCOMPARE(QJsonDocument::fromJson(stored.readAll()).object().value("theme"), QJsonValue("dark"));
+        const auto saved = QJsonDocument::fromJson(stored.readAll()).object();
+        QCOMPARE(saved.value("theme"), QJsonValue("dark")); QCOMPARE(saved.value("style"), QJsonValue("classic"));
         MainWindow restart(dir.filePath("profiles.json"), true, nullptr, {}, {}, {}, preferences); restart.show(); WAIT_STORE(restart);
         QTRY_VERIFY(restart.styleSheet().contains("#2b2b2b"));
         const auto darkIcon = restart.findChild<QAction*>("actionOptions")->icon(); QCOMPARE(QColor(darkIcon.pixmap(16, 16).toImage().pixel(8, 8)).lightness() >= 0, true);

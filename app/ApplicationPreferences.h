@@ -13,10 +13,11 @@ struct PreferenceValues {
     bool commandAsControl = false; // macOS remote desktops: Command sends Control (physical Control sends Windows/Super)
     bool autoUpdate = true;        // check GitHub for releases and install them
     QString theme = "light";       // "system", "light" or "dark"
+    QString style = "modern";      // "modern" or "classic"
     bool operator==(const PreferenceValues& o) const {
         return categorized == o.categorized && propertyHelp == o.propertyHelp && quickConnect == o.quickConnect && lockToolbars == o.lockToolbars &&
             defaults == o.defaults && openh264 == o.openh264 && showPanels == o.showPanels && commandAsControl == o.commandAsControl &&
-            autoUpdate == o.autoUpdate && theme == o.theme;
+            autoUpdate == o.autoUpdate && theme == o.theme && style == o.style;
     }
 };
 struct PreferenceReply {

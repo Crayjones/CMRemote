@@ -1,4 +1,5 @@
 #include "ConnectionIcons.h"
+#include "Appearance.h"
 #include "ThemeIcons.h"
 
 namespace ConnectionIcons {
@@ -16,10 +17,21 @@ QIcon resolve(const QString& name, bool folder) {
     // Never turn imported icon names into paths. Only exact catalog entries
     // can address a resource; unknown names remain metadata with a fallback.
     if (names().contains(name)) return QIcon(":/connection-icons/" + name + ".ico");
+    if (lookIsModern()) return ModernTheme::icon(folder ? "folder" : "connection-rdp");
     return ThemeIcons::themed(QIcon(folder ? ":/original/FolderClosed_16x.png" : ":/original/Connection.ico"));
 }
 QIcon profile(const QJsonObject& profile) {
-    return resolve(profile.value("effective").toObject().value("icon").toString(), profile.value("kind") == "folder");
+    const auto effective = profile.value("effective").toObject(); const auto name = effective.value("icon").toString();
+    const bool folder = profile.value("kind") == "folder";
+    // Modern tells protocols apart when no catalog icon was chosen.
+    if (lookIsModern() && !folder && !names().contains(name)) {
+        const auto protocol = effective.value("protocol").toString("rdp");
+        return ModernTheme::icon("connection-" + (QStringList{"ssh", "vnc"}.contains(protocol) ? protocol : QString("rdp")));
+    }
+    return resolve(name, folder);
+}
+QIcon root() {
+    return lookIsModern() ? ModernTheme::icon("database") : ThemeIcons::themed(QIcon(":/original/ASPWebSite_16x.png"));
 }
 QVariantList choices(const QString& current) {
     QVariantList options{QVariantMap{{"text", "Default"}, {"value", ""}, {"icon", resolve("")}}};

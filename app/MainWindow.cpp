@@ -15,6 +15,7 @@
 #include "QuickConnect.h"
 #include "OptionsDialog.h"
 #include "Appearance.h"
+#include <QAbstractButton>
 #include "ThemeIcons.h"
 #include "OpenH264.h"
 #include "LocalShortcuts.h"
@@ -127,7 +128,7 @@ MainWindow::MainWindow(const QString& dataPath, bool testMode, QWidget* parent, 
     connect(ui_->quickConnectButton, &QToolButton::clicked, this, [this] { quickConnect(ui_->quickConnectCombo->currentText()); });
     connect(ui_->quickConnectCombo->lineEdit(), &QLineEdit::returnPressed, this, [this] { quickConnect(ui_->quickConnectCombo->currentText()); });
     connect(ui_->actionSaveAsConnection, &QAction::triggered, this, &MainWindow::saveAsConnection);
-    ui_->searchEdit->addAction(originalIcon("Search_16x.png"), QLineEdit::LeadingPosition)->setEnabled(false);
+    auto* search = ui_->searchEdit->addAction(originalIcon("Search_16x.png"), QLineEdit::LeadingPosition); search->setObjectName("searchIcon"); search->setEnabled(false);
     ui_->connectionsDock->setWindowIcon(originalIcon("ASPWebSite_16x.png"));
     ui_->configDock->setWindowIcon(originalIcon("Settings_16x.png"));
     ui_->notificationsDock->setWindowIcon(originalIcon("StatusInformation_16x.png"));
@@ -275,7 +276,7 @@ MainWindow::MainWindow(const QString& dataPath, bool testMode, QWidget* parent, 
     preferences_->load([this, preferencesPath](PreferenceReply reply) {
         if (closeApproved_) return;
         preferencesReady_ = reply.result.ok && !preferencesPath.isEmpty();
-        if (reply.result.ok) applyPreferences(reply.values); else { fail(reply.result.error); updateActions(); }
+        if (reply.result.ok) applyPreferences(reply.values); else { fail(reply.result.error); applyThemeStyle(); updateActions(); }
         ui_->actionOptions->setEnabled(true); ui_->actionOptions->setToolTip("Settings");
     });
 }
@@ -308,7 +309,7 @@ void MainWindow::applyPreferences(PreferenceValues values) {
     commandAsControl_ = values.commandAsControl; DesktopView::setCommandAsControl(values.commandAsControl);
     // Updates are scheduled only once the stored choice is known, so an opt-out never races the default.
     autoUpdate_ = values.autoUpdate; updatePreferenceKnown_ = true; if (updater_) updater_->setAutomatic(values.autoUpdate);
-    theme_ = values.theme; applyTheme(*qApp, theme_); applyThemeStyle();
+    theme_ = values.theme; style_ = values.style; currentLook() = style_; applyTheme(*qApp, theme_); applyThemeStyle();
     updateActions();
 }
 PreferenceValues MainWindow::currentPreferences() const {
@@ -316,7 +317,7 @@ PreferenceValues MainWindow::currentPreferences() const {
     values.categorized = editor_->categorized(); values.propertyHelp = ui_->actionShowHelp->isChecked();
     values.quickConnect = ui_->actionViewQuickConnect->isChecked(); values.lockToolbars = ui_->actionLockToolbars->isChecked();
     values.defaults = defaults_; values.openh264 = openh264Enabled_; values.showPanels = ui_->actionViewPanels->isChecked();
-    values.commandAsControl = commandAsControl_; values.autoUpdate = autoUpdate_; values.theme = theme_;
+    values.commandAsControl = commandAsControl_; values.autoUpdate = autoUpdate_; values.theme = theme_; values.style = style_;
     return values;
 }
 void MainWindow::applyPanelTabs() {
@@ -325,12 +326,27 @@ void MainWindow::applyPanelTabs() {
 }
 void MainWindow::applyThemeStyle() {
     if (lightStyleSheet_.isEmpty()) {
-        lightStyleSheet_ = styleSheet();
+        lightStyleSheet_ = styleSheet(); classicFont_ = font();
         // Match the system when it switches while Settings says "Match System".
         connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { applyThemeStyle(); });
     }
-    const auto sheet = themeStyleSheet(lightStyleSheet_, themeIsDark());
+    // Modern styles every window and dialog from the application; Classic keeps its sheet on this window.
+    const bool modern = lookIsModern();
+    const auto applicationSheet = modern ? ModernTheme::styleSheet(themeIsDark()) : QString();
+    if (applicationSheet != qApp->styleSheet()) qApp->setStyleSheet(applicationSheet);
+    const auto sheet = modern ? QString() : themeStyleSheet(lightStyleSheet_, themeIsDark());
     if (sheet != styleSheet()) setStyleSheet(sheet);
+    setFont(modern ? QApplication::font() : classicFont_);
+    // Row selection would also paint the branch column, splitting Modern's rounded highlight in two.
+    ui_->connectionTree->setSelectionBehavior(modern ? QAbstractItemView::SelectItems : QAbstractItemView::SelectRows);
+    ui_->connectionTree->setMouseTracking(modern);
+    if (appliedLook_ != currentLook()) {
+        // Fallback connection and folder icons and the dock title buttons differ between looks.
+        appliedLook_ = currentLook(); treeGenerations_.clear(); rebuildFiles();
+        for (auto* dock : findChildren<QDockWidget*>())
+            for (const auto& [name, icon] : {std::pair{"qt_dockwidget_closebutton", QStyle::SP_TitleBarCloseButton}, {"qt_dockwidget_floatbutton", QStyle::SP_TitleBarNormalButton}})
+                if (auto* button = dock->findChild<QAbstractButton*>(name, Qt::FindDirectChildrenOnly)) button->setIcon(style()->standardIcon(icon, nullptr, dock));
+    }
     ThemeIcons::restyle();
 }
 void MainWindow::showOptions() { guard([this] { openSettings(0); }); }
@@ -751,7 +767,7 @@ void MainWindow::rebuildConnectionsMenu(QMenu* menu) {
     for (auto id : documentOrder_) {
         const auto doc = context(id); if (!doc) continue;
         const auto title = "Connections — " + QFileInfo(doc->status().path).fileName();
-        if (!doc->status().metadataAvailable) { menu->addAction(originalIcon("ASPWebSite_16x.png"), title + " (locked)")->setEnabled(false); continue; }
+        if (!doc->status().metadataAvailable) { menu->addAction(ConnectionIcons::root(), title + " (locked)")->setEnabled(false); continue; }
         std::function<void(QMenu*, const QString&)> fill = [&](QMenu* parent, const QString& folder) {
             for (const auto& profile : doc->order()) {
                 const auto node = doc->profiles().value(profile);
@@ -771,7 +787,7 @@ void MainWindow::rebuildConnectionsMenu(QMenu* menu) {
                 });
             }
         };
-        auto* root = menu->addMenu(originalIcon("ASPWebSite_16x.png"), title); fill(root, {});
+        auto* root = menu->addMenu(ConnectionIcons::root(), title); fill(root, {});
         if (root->isEmpty()) root->addAction("(empty)")->setEnabled(false);
     }
     if (menu->isEmpty()) menu->addAction("No connection files open")->setEnabled(false);
@@ -837,7 +853,7 @@ void MainWindow::attachSession(const QString& profile, SessionTarget target, boo
                 view->setContextActions({save});
             }
         }
-        owner->insertTab(index, pane, context(document) ? ConnectionIcons::profile(context(document)->profiles().value(profile)) : ConnectionIcons::resolve(""), caption); owner->setCurrentIndex(index);
+        owner->insertTab(index, pane, context(document) ? ConnectionIcons::profile(context(document)->profiles().value(profile)) : ConnectionIcons::profile(QJsonObject{{"effective", QJsonObject{{"protocol", pane->target().protocol}}}}), caption); owner->setCurrentIndex(index);
         connect(pane, &SessionPane::input, this, [this, document](const QString& session, const QString& text) {
             try { sessionCore(document).mock_input(bytes(session), bytes(text)); } catch (const rust::Error&) {}
         });

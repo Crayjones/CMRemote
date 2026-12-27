@@ -1,13 +1,22 @@
 #pragma once
+#include "ModernTheme.h"
 #include <QApplication>
 #include <QDockWidget>
+#include <QMenu>
 #include <QPainter>
 #include <QPalette>
 #include <QProxyStyle>
 #include <QStyleHints>
 
-// Fusion with white float/close glyphs on the blue dock title bars.
+// look is "modern" (rounded, flat surfaces, line icons) or "classic" (the mRemoteNG/WinForms layout).
+inline QString& currentLook() { static QString look = "modern"; return look; }
+inline bool lookIsModern() { return currentLook() == "modern"; }
+inline bool themeIsDark();
+
+// Fusion with white float/close glyphs on the blue dock title bars; Modern draws its own indicators.
 class AppStyle : public QProxyStyle {
+    // Popups with rounded corners need a transparent window behind the stylesheet's rounded frame.
+    static bool roundedPopup(const QWidget* widget) { return qobject_cast<const QMenu*>(widget) || (widget && widget->inherits("QTipLabel")); }
     // A white question mark on blue: the system one is dark gray and vanishes on dark dialogs.
     static QIcon questionIcon() {
         QIcon result;
@@ -23,15 +32,28 @@ class AppStyle : public QProxyStyle {
     }
 public:
     AppStyle() : QProxyStyle("Fusion") {}
+    void drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter, const QWidget* widget) const override {
+        if (lookIsModern() && ModernTheme::drawPrimitive(element, option, painter, widget)) return;
+        QProxyStyle::drawPrimitive(element, option, painter, widget);
+    }
+    void polish(QWidget* widget) override {
+        QProxyStyle::polish(widget);
+        if (roundedPopup(widget) && lookIsModern() && !widget->testAttribute(Qt::WA_WState_Created)) widget->setAttribute(Qt::WA_TranslucentBackground);
+    }
+    void unpolish(QWidget* widget) override {
+        if (roundedPopup(widget) && !lookIsModern() && !widget->testAttribute(Qt::WA_WState_Created)) widget->setAttribute(Qt::WA_TranslucentBackground, false);
+        QProxyStyle::unpolish(widget);
+    }
     QIcon standardIcon(StandardPixmap icon, const QStyleOption* option, const QWidget* widget) const override {
         if (icon == SP_MessageBoxQuestion) return questionIcon();
         if (!qobject_cast<const QDockWidget*>(widget) || (icon != SP_TitleBarCloseButton && icon != SP_TitleBarNormalButton))
             return QProxyStyle::standardIcon(icon, option, widget);
+        const QColor glyph = lookIsModern() ? ModernTheme::tokens(themeIsDark()).muted : QColor(Qt::white);
         QIcon result;
         for (const qreal scale : {1.0, 2.0}) {
             QPixmap pixmap(QSize(10, 10) * scale); pixmap.setDevicePixelRatio(scale); pixmap.fill(Qt::transparent);
             QPainter painter(&pixmap); painter.setRenderHint(QPainter::Antialiasing);
-            painter.setPen(QPen(Qt::white, 1.2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+            painter.setPen(QPen(glyph, 1.2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
             if (icon == SP_TitleBarCloseButton) { painter.drawLine(QPointF(1.5, 1.5), QPointF(8.5, 8.5)); painter.drawLine(QPointF(8.5, 1.5), QPointF(1.5, 8.5)); }
             else { painter.drawRect(QRectF(1.5, 3.5, 5, 5)); painter.drawPolyline(QPolygonF{{3.5, 3.5}, {3.5, 1.5}, {8.5, 1.5}, {8.5, 6.5}, {6.5, 6.5}}); }
             painter.end(); result.addPixmap(pixmap);
@@ -42,6 +64,7 @@ public:
 
 // Light matches the classic Windows look; dark keeps the same layout on gray surfaces.
 inline QPalette themePalette(bool dark) {
+    if (lookIsModern()) return ModernTheme::palette(dark);
     if (!dark) {
         QPalette palette;
         palette.setColor(QPalette::Window, QColor("#f0f0f0"));

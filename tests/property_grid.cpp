@@ -411,8 +411,32 @@ private slots:
         setGridChoice(window, "inherit_all", false); QVERIFY(waitGridSaved(window)); QCOMPARE(window.writes(), before + 2);
         QVERIFY(gridLocal(window, "description")); QVERIFY(gridLocal(window, "protocol")); QVERIFY(gridLocal(window, "ssh_key_path"));
     }
-    void configDockHeadersAreBlueWithWhiteText() {
+    void modernDockHeadersAreQuiet() {
         QTemporaryDir dir; MainWindow window(dir.filePath("headers.xml"), true); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_VERIFY(window.findChild<QAction*>("actionOptions")->isEnabled()); QVERIFY(lookIsModern());
+        const auto& tokens = ModernTheme::tokens(false);
+        for (const auto* name : {"connectionsDock", "configDock"}) {
+            auto* dock = window.findChild<QDockWidget*>(name); QVERIFY(dock);
+            // No colored bar: the title sits on the sidebar surface, and the float/close glyphs are muted.
+            const auto title = dock->grab(QRect(0, 0, dock->width(), 8)).toImage();
+            QCOMPARE(title.pixelColor(title.width() / 2, 4), tokens.sidebar);
+            auto* control = dock->findChild<QAbstractButton*>("qt_dockwidget_closebutton"); QVERIFY(control);
+            const auto glyph = control->icon().pixmap(QSize(10, 10), 2.0).toImage(); int drawn = 0;
+            for (int y = 0; y < glyph.height(); ++y) for (int x = 0; x < glyph.width(); ++x) if (glyph.pixelColor(x, y).alpha() >= 128) {
+                ++drawn; QVERIFY2(glyph.pixelColor(x, y).lightness() < 160, name);
+            }
+            QVERIFY2(drawn > 10, name);
+        }
+        // Line icons replace the Visual Studio ones and protocols get their own fallback icons.
+        QVERIFY(ModernTheme::icon(ModernTheme::actionIconName("actionAddConnection")).cacheKey() != 0);
+        QVERIFY(!window.findChild<QAction*>("actionAddConnection")->property("rmClassicIcon").value<QIcon>().isNull());
+    }
+    void configDockHeadersAreBlueWithWhiteText() {
+        QTemporaryDir dir; MainWindow window(dir.filePath("headers.xml"), true, nullptr, {}, {}, {}, dir.filePath("preferences.json")); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        // Classic keeps the mRemoteNG-style blue dock headers.
+        auto* options = window.findChild<QAction*>("actionOptions"); QTRY_VERIFY(options->isEnabled()); options->trigger();
+        auto* dialog = window.findChild<QDialog*>("optionsDialog"); QVERIFY(dialog); auto* style = dialog->findChild<QComboBox*>("style");
+        style->setCurrentIndex(style->findData("classic")); dialog->accept(); QTRY_VERIFY(!window.findChild<QDialog*>("optionsDialog")); QVERIFY(!lookIsModern());
         for (const auto* name : {"connectionsDock", "configDock"}) {
             auto* dock = window.findChild<QDockWidget*>(name); QVERIFY(dock);
             // Title bar: blue fill, white text; the dock's contents keep dark text.

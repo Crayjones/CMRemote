@@ -271,7 +271,8 @@ private:
     // View > Panel Tabs shows or hides the General/Panel N row in every window.
     void applyPanelTabs();
     bool commandAsControl_ = false, autoUpdate_ = true;
-    QString theme_ = "light", lightStyleSheet_;
+    QString theme_ = "light", style_ = "modern", lightStyleSheet_;
+    QFont classicFont_; QString appliedLook_;
     void applyThemeStyle();
     class AutoUpdater* updater_ = nullptr;
     QString promptedUpdate_;

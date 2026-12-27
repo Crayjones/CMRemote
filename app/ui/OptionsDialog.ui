@@ -19,6 +19,8 @@
       <item><layout class="QHBoxLayout" name="themeLayout">
        <item><widget class="QLabel" name="themeLabel"><property name="text"><string>Theme</string></property><property name="buddy"><cstring>theme</cstring></property></widget></item>
        <item><widget class="QComboBox" name="theme"/></item>
+       <item><widget class="QLabel" name="styleLabel"><property name="text"><string>Style</string></property><property name="buddy"><cstring>style</cstring></property></widget></item>
+       <item><widget class="QComboBox" name="style"/></item>
        <item><spacer name="themeSpace"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint"><size><width>40</width><height>20</height></size></property></spacer></item>
       </layout></item>
       <item><widget class="QLabel" name="appearanceTitle"><property name="text"><string>Config appearance</string></property></widget></item>
