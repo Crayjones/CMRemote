@@ -27,8 +27,11 @@ struct RdpOptions {
     // mRemoteNG SmartSize scales a screen-sized desktop and never resizes the session.
     bool dynamicResize() const { return automaticResize && resolution != "smart_size"; }
     bool operator==(const RdpOptions& other) const;
-    // Full resolution applies to the panel- and screen-sized resolutions, not a fixed size.
-    bool fullResolutionApplies() const { return fullResolution && (resolution == "fit" || resolution == "smart_size" || resolution == "fullscreen"); }
+    // Full resolution applies to the panel- and screen-sized resolutions, and to a fixed size
+    // that automatic resize replaces with the panel's size. A fixed size kept as-is is exempt.
+    bool fullResolutionApplies() const {
+        return fullResolution && (resolution == "fit" || resolution == "smart_size" || resolution == "fullscreen" || dynamicResize());
+    }
     // Remote desktop pixels per panel point on a screen with this device pixel ratio.
     qreal pixelDensity(qreal devicePixelRatio) const { return fullResolutionApplies() ? qMax<qreal>(1, devicePixelRatio) : 1; }
     // The scale the remote desktop draws at, percent: the chosen factor, or automatically

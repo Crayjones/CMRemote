@@ -215,6 +215,13 @@ private slots:
         QCOMPARE(uint(standard, FreeRDP_DesktopWidth), 720u); QCOMPARE(uint(standard, FreeRDP_DesktopScaleFactor), 100u);
         // Screen-sized resolutions use the screen's pixels; a fixed size stays as chosen.
         target.options.resolution = "fullscreen"; QCOMPARE(target.options.initialSize({720, 480}, {1440, 900}, 2.0), QSize(2880, 1800));
+        // A fixed size with automatic resize connects at the panel's pixels and scale, so the
+        // first resize changes neither the Windows resolution nor its DPI.
+        target.options.resolution = "1024x768"; QVERIFY(target.options.automaticResize); QVERIFY(target.options.fullResolutionApplies());
+        auto resized = fresh(); QVERIFY(RdpWorker::applyProfileSettings(resized.get(), target, {720, 480}, {1440, 900}, 2.0));
+        QCOMPARE(uint(resized, FreeRDP_DesktopWidth), 1440u); QCOMPARE(uint(resized, FreeRDP_DesktopHeight), 960u);
+        QCOMPARE(uint(resized, FreeRDP_DesktopScaleFactor), 200u); QCOMPARE(uint(resized, FreeRDP_DeviceScaleFactor), 180u);
+        target.options.automaticResize = false;
         target.options.resolution = "1920x1080"; QVERIFY(!target.options.fullResolutionApplies());
         QCOMPARE(target.options.initialSize({720, 480}, {1440, 900}, 2.0), QSize(1920, 1080)); QCOMPARE(target.options.desktopScale(2.0), 100u);
         // A chosen scale wins over Automatic, with or without full resolution.

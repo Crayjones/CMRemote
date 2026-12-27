@@ -15,6 +15,10 @@ QSize RdpOptions::initialSize(QSize panel, QSize screen, qreal devicePixelRatio)
     if (resolution == "fit") return pixels(panel, density > 1 ? 8192 : 4096);
     // Like mRemoteNG: SmartSize and Fullscreen connect at the screen's resolution.
     if (resolution == "smart_size" || resolution == "fullscreen") return pixels(screen.isValid() ? screen : panel, 8192);
+    // At full resolution, automatic resize would replace a fixed size with the panel's anyway.
+    // Connecting at the panel's pixels and scale up front means Windows never switches DPI
+    // or resolution mid-logon, which stalls open windows while they redraw.
+    if (fullResolutionApplies()) return pixels(panel, 8192);
     const auto parts = resolution.split('x');
     if (parts.size() == 2 && rdpResolutions().contains(resolution)) return {parts[0].toInt(), parts[1].toInt()};
     return {1024, 768};
