@@ -8,6 +8,7 @@ from unittest.mock import patch, MagicMock
 from contextlib import redirect_stdout
 from io import StringIO
 import subprocess
+import sys
 from types import SimpleNamespace
 import json
 
@@ -323,6 +324,33 @@ class ProjectTools(unittest.TestCase):
                 package.audit_macho_runtime(path, bundle, loader, executable)
             for path in ('/unowned', str(ROOT / '.dev/macos/qt/lib'), '@loader_path/../../../outside'):
                 with self.assertRaises(RuntimeError): package.audit_macho_runtime(path, bundle, loader, executable)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'Mach-O tools are macOS-only')
+    def test_macos_package_keeps_only_its_own_architecture(self):
+        with patch.dict('sys.modules', {'env': module('env')}): package = module('package')
+        with self.workspace() as directory:
+            root = Path(directory); source = root / 'fixture.c'; source.write_text('int fixture(void) { return 1; }\n')
+            def library(path, *architectures):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                flags = [flag for name in architectures for flag in ('-arch', name)]
+                subprocess.run(['clang', *flags, '-dynamiclib', str(source), '-o', str(path)], check=True, capture_output=True)
+            for target, machine in (('arm64', 'arm64'), ('amd64', 'x86_64')):
+                bundle = root / (target + '.app'); versions = bundle / 'Contents/Frameworks/Owned.framework/Versions'
+                universal = versions / 'A/Owned'; library(universal, 'arm64', 'x86_64'); universal.chmod(0o755)
+                (versions / 'Current').symlink_to('A')
+                native = bundle / 'Contents/Frameworks/native.dylib'; library(native, machine)
+                notice = bundle / 'Contents/Resources/notice.txt'; notice.parent.mkdir(parents=True); notice.write_text('notice')
+                original = native.read_bytes(); size = universal.stat().st_size
+                self.assertEqual(package.thin_macho_bundle(bundle, target), size - universal.stat().st_size)
+                self.assertEqual(package.macho_architectures(universal), [machine])
+                self.assertEqual(universal.stat().st_mode & 0o777, 0o755)
+                self.assertTrue((versions / 'Current').is_symlink())
+                self.assertEqual((native.read_bytes(), notice.read_text()), (original, 'notice'))
+                self.assertEqual(package.thin_macho_bundle(bundle, target), 0)
+                self.assertFalse(list(bundle.rglob('*.thin')))
+            # A library that cannot run on the package's CPU must stop packaging, not ship.
+            with self.assertRaisesRegex(RuntimeError, 'has no arm64 code'):
+                package.thin_macho_bundle(root / 'amd64.app', 'arm64')
 
     def test_bootstrap_existing_qt_installs_missing_shadertools(self):
         bootstrap = module('bootstrap')

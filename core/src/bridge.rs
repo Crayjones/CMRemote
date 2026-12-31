@@ -35,6 +35,8 @@ pub mod ffi {
     struct SshTarget { host: String, port: u16, username: String, auth: String, key_path: String }
     #[derive(Debug, Clone, PartialEq, Eq)]
     struct VncTarget { host: String, port: u16, view_only: bool }
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct WinrmTarget { host: String, port: u16, username: String, domain: String, https: bool }
     struct SessionInfo {
         id: String,
         title: String,
@@ -47,6 +49,7 @@ pub mod ffi {
         ssh_auth: String,
         ssh_key_path: String,
         view_only: bool,
+        winrm_https: bool,
         mock: bool,
         graphical: bool,
         keyboard: bool,
@@ -71,12 +74,14 @@ pub mod ffi {
         fn normalize_rdp_target(target: &RdpTarget) -> Result<RdpTarget>;
         fn normalize_ssh_target(target: &SshTarget) -> Result<SshTarget>;
         fn normalize_vnc_target(target: &VncTarget) -> Result<VncTarget>;
+        fn normalize_winrm_target(target: &WinrmTarget) -> Result<WinrmTarget>;
         fn snapshot(self: &Core) -> Result<String>;
         fn preview_profile(self: &Core, json: &str) -> Result<String>;
         fn open_session(self: &mut Core, id: &str, mock: bool) -> Result<SessionInfo>;
         fn open_temporary_session(self: &mut Core, target: &RdpTarget, mock: bool) -> Result<SessionInfo>;
         fn open_temporary_ssh_session(self: &mut Core, target: &SshTarget, mock: bool) -> Result<SessionInfo>;
         fn open_temporary_vnc_session(self: &mut Core, target: &VncTarget, mock: bool) -> Result<SessionInfo>;
+        fn open_temporary_winrm_session(self: &mut Core, target: &WinrmTarget, mock: bool) -> Result<SessionInfo>;
         fn reopen_session(self: &mut Core, id: &str, mock: bool) -> Result<SessionInfo>;
         fn session_state(self: &mut Core, id: &str, state: &str) -> Result<()>;
         fn close_session(self: &mut Core, id: &str);
@@ -135,6 +140,23 @@ impl ffi::VncTarget {
     }
 }
 
+pub fn normalize_winrm_target(target: &ffi::WinrmTarget) -> Result<ffi::WinrmTarget, String> {
+    crate::model::validate_winrm_target(&target.host, target.port, &target.username, &target.domain)?;
+    let host = target.host.parse::<std::net::IpAddr>().map(|address| address.to_string())
+        .unwrap_or_else(|_| target.host.to_ascii_lowercase());
+    Ok(ffi::WinrmTarget { host, ..target.clone() })
+}
+impl ffi::WinrmTarget {
+    pub fn effective(&self) -> Result<crate::model::Effective, String> {
+        let target = normalize_winrm_target(self)?;
+        let mut profile = crate::model::Profile::new("Temporary WinRM", crate::model::Kind::Connection, None);
+        profile.overrides = crate::model::Overrides { protocol: Some(crate::model::Protocol::Winrm), host: Some(target.host), port: Some(target.port),
+            username: Some(target.username), domain: Some(target.domain), winrm_https: Some(target.https), ..Default::default() };
+        let id = profile.id.clone();
+        crate::model::Document { schema_version: 2, profiles: vec![profile] }.effective(&id)
+    }
+}
+
 impl Default for ffi::RdpOptions {
     fn default() -> Self {
         Self { resolution: "1024x768".into(), automatic_resize: true, color_depth: 32,
@@ -182,7 +204,7 @@ impl ffi::RdpOptions {
             gateway_username: self.gateway_username.clone(), gateway_domain: self.gateway_domain.clone(),
             gateway_credentials: crate::model::GatewayCredentials::parse(&self.gateway_credentials)?,
             sound: crate::model::Sound::parse(&self.sound)?, clipboard: self.clipboard, shared_folder: self.shared_folder.clone(),
-            ssh_auth: crate::model::SshAuth::Password, ssh_key_path: String::new(), view_only: false,
+            ssh_auth: crate::model::SshAuth::Password, ssh_key_path: String::new(), view_only: false, winrm_https: false,
             smart_size: crate::model::VncSmartSize::Aspect, sources: std::collections::HashMap::new(), unsupported: Vec::new(),
         })
     }

@@ -21,6 +21,7 @@
 #include <QLocale>
 #include <QProgressDialog>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QPointer>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -39,7 +40,7 @@ SessionPane::SessionPane(const rm::SessionInfo& info, QString profile, QWidget* 
     setContextMenuPolicy(Qt::PreventContextMenu);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(0);
-    status_ = new QLabel(info.mock ? "MOCK — no network connection" : target_.protocol.toUpper() + " — connecting", this);
+    status_ = new QLabel(info.mock ? "MOCK — no network connection" : protocolLabel(target_.protocol) + " — connecting", this);
     // Long status text is clipped instead of widening the pane and squeezing the docks.
     status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     status_->setObjectName("sessionStatus"); layout->addWidget(status_);
@@ -397,7 +398,7 @@ VncWorker* SessionPane::startVnc(VncAuthentication authentication, bool clipboar
             auto* dialog = new VncCertificateDialog(review, [this, worker, current, generation, review](VncWorker::CertificateTrust trust) {
                 if (!current() || !vncPassword_) return;
                 vncPassword_.clear();
-                if (trust == VncWorker::CertificateTrust::Always) emit vncCertificateTrusted(review.host, review.port, review.certificate.der);
+                if (trust == VncWorker::CertificateTrust::Always) emit certificateTrusted(review.host, review.port, review.certificate.der);
                 worker->trustCertificate(trust, generation);
             }, this);
             vncPassword_ = dialog; dialog->show(); dialog->raise(); dialog->activateWindow(); return;
@@ -443,9 +444,53 @@ void SessionPane::afterSshRetirement(std::function<void()> complete) {
     connect(sshWorker_, &SshWorker::finished, this, [complete = std::move(complete)](quint64) { complete(); }, Qt::SingleShotConnection);
 }
 SshWorker* SessionPane::startSsh(rust::Box<rm::ssh::Authentication> authentication, SshHostKeyService* trust) {
-    if (!terminal_ || mock_ || sshWorker_ || !trust) return nullptr;
+    if (!trust) return nullptr;
+    auto* worker = startTerminal(std::move(authentication)); if (!worker) return nullptr;
+    sshTrust_ = trust;
+    const auto generation = connectionGeneration_;
+    connect(worker, &SshWorker::hostKey, this, [this, worker, generation](const QString& request, SshHostKey key, quint64 delivered) {
+        // Server keys are accepted without prompting or saving trust.
+        Q_UNUSED(key); if (active_ && sshWorker_ == worker && connectionGeneration_ == generation) sshWorker_->answerHost(request, delivered, true);
+    });
+    return worker;
+}
+SshWorker* SessionPane::startWinrm(rust::Box<rm::ssh::Authentication> authentication, ServerTrust trust) {
+    auto* worker = startTerminal(std::move(authentication)); if (!worker) return nullptr;
+    const auto generation = connectionGeneration_;
+    connect(worker, &SshWorker::hostCertificate, this, [this, worker, generation, trust = std::move(trust)](const QString& request, const QByteArray& certificate, const QList<QByteArray>& chain, quint64) {
+        if (active_ && sshWorker_ == worker && connectionGeneration_ == generation) reviewCertificate(request, certificate, chain, generation, trust);
+    });
+    return worker;
+}
+void SessionPane::reviewCertificate(const QString& request, const QByteArray& certificate, const QList<QByteArray>& chain, quint64 generation, const ServerTrust& trust) {
+    const auto described = describeVncCertificate(certificate);
+    if (!described) { sshWorker_->answerHost(request, generation, false); return; }
+    struct Checked { VncVerification result; }; auto checked = std::make_shared<Checked>();
+    // The platform's trust store can take a while to answer.
+    auto* check = QThread::create([checked, host = target_.host, certificate, chain, authorities = trust.authorities] {
+        checked->result = verifyVncCertificate(host, certificate, chain, authorities);
+    });
+    connect(check, &QThread::finished, check, &QObject::deleteLater);
+    connect(check, &QThread::finished, this, [this, checked, request, generation, described = *described, pinned = trust.pinned] {
+        const auto waiting = [this, generation] { return active_ && sshWorker_ && connectionGeneration_ == generation && sshWorker_->phase() == SshWorker::Phase::WaitingTrust; };
+        if (!waiting()) return;
+        if (checked->result.trusted || (pinned && pinned->sha256 == described.sha256)) { sshWorker_->answerHost(request, generation, true); return; }
+        status_->setText("WinRM — review the server certificate"); status_->show();
+        const VncCertificateReview review{target_.host, target_.port, described, checked->result.reason, pinned};
+        auto* dialog = new VncCertificateDialog(review, [this, waiting, request, generation, review](VncWorker::CertificateTrust answer) {
+            certificateDialog_.clear(); if (!waiting()) return;
+            if (answer == VncWorker::CertificateTrust::Always) emit certificateTrusted(review.host, review.port, review.certificate.der);
+            sshWorker_->answerHost(request, generation, answer != VncWorker::CertificateTrust::Reject);
+        }, this, "WinRM");
+        certificateDialog_ = dialog; dialog->show(); dialog->raise(); dialog->activateWindow();
+    });
+    check->start();
+}
+SshWorker* SessionPane::startTerminal(rust::Box<rm::ssh::Authentication> authentication) {
+    if (!terminal_ || mock_ || sshWorker_) return nullptr;
+    const auto label = protocolLabel(target_.protocol);
     terminal_->initializeTerminal(terminalClipboard_); terminal_->setInputEnabled(false);
-    sshTrust_ = trust; connected_ = false; active_ = true; ended_ = false;
+    connected_ = false; active_ = true; ended_ = false;
     const auto generation = ++connectionGeneration_;
     auto* worker = new SshWorker(target_, std::move(authentication), generation);
     sshWorker_ = worker;
@@ -454,27 +499,25 @@ SshWorker* SessionPane::startSsh(rust::Box<rm::ssh::Authentication> authenticati
     const auto current = [this, worker, generation] { return active_ && sshWorker_ == worker && connectionGeneration_ == generation; };
     terminal_->setInputSink([this, current, generation](const QByteArray& bytes) { return current() && connected_ && sshWorker_->input(bytes, generation); });
     connect(terminal_, &TerminalView::cellsChanged, worker, [worker, generation](quint16 rows, quint16 columns) { worker->resize(rows, columns, generation); });
+    connect(terminal_, &TerminalView::bell, this, [] { QApplication::beep(); });
+    connect(terminal_, &TerminalView::titleChanged, this, &SessionPane::terminalTitleChanged);
     connect(terminal_, &TerminalView::inputError, this, [this](const QString& error) { status_->setText(error); status_->show(); });
-    connect(worker, &SshWorker::output, this, [this, current](const QByteArray& bytes, quint64) {
+    connect(worker, &SshWorker::output, this, [this, current, label](const QByteArray& bytes, quint64) {
         if (!current()) return;
-        if (!terminal_->append(bytes)) { status_->setText("SSH terminal output exceeded supported limits."); status_->show(); shutdown(); emit state(id_, "failed"); }
+        if (!terminal_->append(bytes)) { status_->setText(label + " terminal output exceeded supported limits."); status_->show(); shutdown(); emit state(id_, "failed"); }
     });
-    connect(worker, &SshWorker::hostKey, this, [this, current](const QString& request, SshHostKey key, quint64 generation) {
-        // Server keys are accepted without prompting or saving trust.
-        Q_UNUSED(key); if (current()) sshWorker_->answerHost(request, generation, true);
-    });
-    connect(worker, &SshWorker::phaseChanged, this, [this, current, worker, generation](SshWorker::Phase phase, const QString& error, quint64) {
+    connect(worker, &SshWorker::phaseChanged, this, [this, current, worker, generation, label](SshWorker::Phase phase, const QString& error, quint64) {
         if (!current()) return;
         connected_ = phase == SshWorker::Phase::Connected; terminal_->setInputEnabled(connected_);
-        QString stateName = "connecting", detail = "SSH — connecting";
+        QString stateName = "connecting", detail = label + " — connecting";
         if (connected_) {
-            stateName = "connected"; detail = "SSH — connected";
+            stateName = "connected"; detail = label + " — connected";
             const auto size = terminal_->screen()->cells(); worker->resize(quint16(size.height()), quint16(size.width()), generation);
-        } else if (phase == SshWorker::Phase::WaitingTrust) detail = "SSH — verify server key";
-        else if (phase == SshWorker::Phase::Authenticating) detail = "SSH — authenticating";
+        } else if (phase == SshWorker::Phase::WaitingTrust) detail = label == "SSH" ? QString("SSH — verify server key") : label + " — checking the server certificate";
+        else if (phase == SshWorker::Phase::Authenticating) detail = label + " — authenticating";
         else if (phase == SshWorker::Phase::Failed || phase == SshWorker::Phase::Disconnected || phase == SshWorker::Phase::Cancelled) {
             cancelSshTrust(); stateName = phase == SshWorker::Phase::Failed ? "failed" : "disconnected";
-            detail = error.isEmpty() ? "SSH — disconnected; use Reconnect or close this tab" : error;
+            detail = error.isEmpty() ? label + " — disconnected; use Reconnect or close this tab" : error;
         }
         status_->setText(detail); status_->setVisible(!connected_); emit state(id_, stateName);
     });
@@ -489,6 +532,7 @@ void SessionPane::cancelSshTrust() {
     const auto request = std::exchange(sshTrustRequest_, {});
     if (sshTrust_ && !request.isEmpty()) sshTrust_->cancel(request);
     auto dialog = sshDialog_; sshDialog_.clear(); if (dialog) dialog->reject();
+    auto review = certificateDialog_; certificateDialog_.clear(); if (review) review->reject();
 }
 void SessionPane::inspectSshHost(const QString& request, SshHostKey key, quint64 generation) {
     if (!currentSsh(request, generation) || !sshTrust_) return;

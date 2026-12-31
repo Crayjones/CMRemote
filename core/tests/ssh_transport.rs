@@ -18,10 +18,10 @@ impl server::Handler for OwnedServer {
         if let Some(gate) = &self.auth_gate { gate.notified().await; }
         Ok(if user == "TEAM\\literal" && password == "synthetic-loopback-password" { server::Auth::Accept } else { server::Auth::reject() })
     }
-    async fn auth_publickey(&mut self, user: &str, key: &russh::keys::PublicKey) -> Result<server::Auth, Self::Error> {
+    async fn auth_publickey(&mut self, user: &str, key: server::VerifiedPublicKey<'_>) -> Result<server::Auth, Self::Error> {
         self.counts.auth.fetch_add(1, Ordering::SeqCst);
         let expected = PrivateKey::from(Ed25519Keypair::from_seed(&[83; 32]));
-        Ok(if user == "TEAM\\literal" && key == expected.public_key() { server::Auth::Accept } else { server::Auth::reject() })
+        Ok(if user == "TEAM\\literal" && key.public_key == expected.public_key() { server::Auth::Accept } else { server::Auth::reject() })
     }
     async fn channel_open_session(&mut self, _: Channel<server::Msg>, reply: server::ChannelOpenHandle, _: &mut server::Session) -> Result<(), Self::Error> {
         reply.accept().await; Ok(())
@@ -78,6 +78,33 @@ async fn phase(control: &transport::BackendControl, expected: Phase) {
     }).await.expect("Expected owned transport phase")
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn sshKeepaliveHoldsIdleSessionAndEndsSilentConnection() {
+    let (port, _, task) = server(true, true).await;
+    // An owned relay that can stop forwarding without closing, like a dropped NAT entry.
+    let relay = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let relay_port = relay.local_addr().unwrap().port();
+    let (silence, silenced) = tokio::sync::oneshot::channel::<()>();
+    let relay_task = tokio::spawn(async move {
+        let (mut client, _) = relay.accept().await.unwrap();
+        let mut server = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        tokio::select! {
+            _ = tokio::io::copy_bidirectional(&mut client, &mut server) => {},
+            _ = silenced => { sleep(Duration::from_secs(30)).await; },
+        }
+    });
+    let auth = ssh::password_auth(b"synthetic-loopback-password".to_vec()).unwrap();
+    let (control, backend) = transport::create(target(relay_port), auth, || {}).unwrap();
+    let interval = Duration::from_millis(100); let backend = backend.with_keepalive(interval);
+    assert!(control.resolved(vec!["127.0.0.1".into()]));
+    let thread = std::thread::spawn(move || backend.run());
+    let host = challenge(&control).await; assert!(control.host_answer(&host.request, true));
+    phase(&control, Phase::Connected).await;
+    // Answered probes keep an idle session open well past the unanswered limit.
+    sleep(interval * 10).await; assert_eq!(control.drain().phase, Phase::Connected);
+    silence.send(()).unwrap(); phase(&control, Phase::Disconnected).await;
+    thread.join().unwrap(); relay_task.abort(); task.abort();
+}
 #[tokio::test(flavor = "current_thread")]
 async fn sshHostApprovalPrecedesPasswordOnOwnedLoopback() {
     let (port, counts, server) = server(true, true).await;

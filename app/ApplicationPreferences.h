@@ -13,10 +13,11 @@ struct PreferenceValues {
     bool autoUpdate = true;        // check GitHub for releases and install them
     QString theme = "light";       // "system", "light" or "dark"
     QString style = "classic";      // "modern" or "classic"
+    bool remoteCopy = false;       // SSH: remote programs may put text on the local clipboard
     bool operator==(const PreferenceValues& o) const {
         return categorized == o.categorized && propertyHelp == o.propertyHelp && quickConnect == o.quickConnect && lockToolbars == o.lockToolbars &&
             defaults == o.defaults && openh264 == o.openh264 && commandAsControl == o.commandAsControl &&
-            autoUpdate == o.autoUpdate && theme == o.theme && style == o.style;
+            autoUpdate == o.autoUpdate && theme == o.theme && style == o.style && remoteCopy == o.remoteCopy;
     }
 };
 struct PreferenceReply {

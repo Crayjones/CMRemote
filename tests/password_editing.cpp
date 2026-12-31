@@ -482,13 +482,13 @@ private slots:
         QTRY_VERIFY(files->status(id)->unlocked && !files->status(id)->busy); QVERIFY(window.selectConnectionProfile({id, Consumer}));
         setGridText(window, "password", "synthetic-local-password"); acceptReview(window); QVERIFY(settled(window, id));
         QVERIFY(files->status(id)->passwords.value(Consumer).authorized);
-        for (const QString protocol : {"ssh", "vnc", "rdp", "vnc", "ssh", "rdp"}) {
+        for (const QString protocol : {"ssh", "vnc", "winrm", "rdp", "vnc", "ssh", "winrm", "rdp"}) {
             QVERIFY(window.selectConnectionProfile({id, Consumer})); setGridChoice(window, "protocol", protocol); QVERIFY(settled(window, id));
             const auto state = files->status(id)->passwords.value(Consumer);
             QVERIFY2(state.present && state.authorized, qPrintable("password lost after changing to " + protocol));
             SessionTarget target; target.protocol = protocol; target.host = "127.0.0.1"; target.username = "synthetic-user";
-            target.port = protocol == "ssh" ? 22 : protocol == "vnc" ? 5900 : 3389;
-            if (protocol == "rdp") target.domain = "SYNTHETIC";
+            target.port = quint16(protocolDefaultPort(protocol));
+            if (protocol == "rdp" || protocol == "winrm") target.domain = "SYNTHETIC";
             if (protocol == "vnc") target.username.clear(); // VNC accounts are host and port only.
             if (protocol == "ssh") target.sshAuth = "password";
             std::optional<DocumentReply> reply; files->lookup({id, Consumer}, target, [&](DocumentReply value) { reply.emplace(std::move(value)); });

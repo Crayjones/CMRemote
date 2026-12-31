@@ -27,14 +27,20 @@ bool target(const SessionTarget& value) {
     // VNC accounts are only host and port; no username or domain is ever bound.
     if (account.protocol == "vnc" && (!account.username.isEmpty() || !account.domain.isEmpty())) return false;
     const auto normalized = account.protocol == "ssh" ? normalizeSshTarget(account) :
-        account.protocol == "vnc" ? normalizeVncTarget(account) : normalizeRdpTarget(account);
+        account.protocol == "vnc" ? normalizeVncTarget(account) :
+        account.protocol == "winrm" ? normalizeWinrmTarget(account) : normalizeRdpTarget(account);
     return normalized && normalized->sameAccount(account);
 }
 qsizetype fieldSize(const QString& value) { return 4 + value.toUtf8().size(); }
-// Binding format versions: 1 RDP, 2 adds SSH, 3 adds VNC.
-quint8 protocolCode(const QString& protocol) { return protocol == "ssh" ? 2 : protocol == "vnc" ? 3 : 1; }
-quint32 minimumVersion(const QString& protocol) { return protocol == "ssh" ? 2 : protocol == "vnc" ? 3 : 1; }
-bool validVersion(quint32 version) { return version >= 1 && version <= 3; }
+// Binding format versions: 1 RDP, 2 adds SSH, 3 adds VNC, 4 adds WinRM.
+// Code 5 is WinRM over HTTP, so that editing the file's plain settings cannot move a
+// password that was approved for HTTPS onto an unverified connection.
+quint8 protocolCode(const SessionTarget& target) {
+    if (target.protocol == "winrm") return target.winrmHttps ? 4 : 5;
+    return target.protocol == "ssh" ? 2 : target.protocol == "vnc" ? 3 : 1;
+}
+quint32 minimumVersion(quint8 code) { return std::min<quint32>(code, 4); }
+bool validVersion(quint32 version) { return version >= 1 && version <= ConnectionMetadata::MaxVersion; }
 struct Writer {
     explicit Writer(qsizetype size) : data(size_t(size)) {}
     Secret data; qsizetype position = 0; bool ok = true;
@@ -80,7 +86,7 @@ std::optional<Secret> ConnectionMetadata::encodeBindings(const ConnectionBinding
     QSet<QString> consumers;
     for (const auto& record : bindings.records) {
         if (stopped(canceled) || !uuid(record.consumer) || !uuid(record.owner) || record.passwordHash.size() != 32 || !target(record.target) || consumers.contains(record.consumer.toLower())) return std::nullopt;
-        version = std::max(version, minimumVersion(record.target.protocol));
+        version = std::max(version, minimumVersion(protocolCode(record.target)));
         consumers.insert(record.consumer.toLower()); sorted.push_back(&record);
         size += 16 + 16 + 32 + 1 + fieldSize(record.target.host) + 2 + fieldSize(record.target.username) + fieldSize(record.target.domain);
         if (size > MaxPayload) return std::nullopt;
@@ -89,7 +95,7 @@ std::optional<Secret> ConnectionMetadata::encodeBindings(const ConnectionBinding
     Writer writer(size); writer.raw(BindingMagic); writer.u32(version); writer.raw(*file); writer.u32(quint32(sorted.size()));
     for (const auto* record : sorted) {
         if (stopped(canceled)) return std::nullopt;
-        writer.raw(*uuid(record->consumer)); writer.raw(*uuid(record->owner)); writer.raw(record->passwordHash); writer.byte(protocolCode(record->target.protocol));
+        writer.raw(*uuid(record->consumer)); writer.raw(*uuid(record->owner)); writer.raw(record->passwordHash); writer.byte(protocolCode(record->target));
         writer.field(record->target.host); writer.u16(record->target.port); writer.field(record->target.username); writer.field(record->target.domain);
     }
     if (stopped(canceled)) return std::nullopt; return writer.finish();
@@ -104,9 +110,9 @@ std::optional<ConnectionBindings> ConnectionMetadata::decodeBindings(const Secre
         if (stopped(canceled)) return std::nullopt;
         ConnectionBinding record; QByteArray hash; quint8 protocol;
         if (!reader.id(record.consumer) || (!previous.isEmpty() && previous >= record.consumer) || !reader.id(record.owner) || !reader.raw(hash, 32) ||
-            !reader.byte(protocol) || protocol < 1 || protocol > 3 || version < quint32(protocol) || !reader.field(record.target.host, 1024) || !reader.u16(record.target.port) ||
+            !reader.byte(protocol) || protocol < 1 || protocol > 5 || version < minimumVersion(protocol) || !reader.field(record.target.host, 1024) || !reader.u16(record.target.port) ||
             !reader.field(record.target.username, 1024) || !reader.field(record.target.domain, 256)) return std::nullopt;
-        record.target.protocol = protocol == 3 ? "vnc" : protocol == 2 ? "ssh" : "rdp";
+        record.target.protocol = protocol >= 4 ? "winrm" : protocol == 3 ? "vnc" : protocol == 2 ? "ssh" : "rdp"; record.target.winrmHttps = protocol == 4;
         if (!target(record.target)) return std::nullopt;
         // Reader views cannot outlive the owned plaintext payload.
         record.passwordHash = QByteArray(hash.constData(), hash.size()); previous = record.consumer; result.records.push_back(std::move(record));
@@ -119,7 +125,7 @@ bool ConnectionMetadata::matches(const ConnectionBindings& bindings, const QStri
     auto committedTarget = connectionTarget;
     if (committedTarget.protocol == "vnc") { committedTarget.username.clear(); committedTarget.domain.clear(); }
     const auto file = uuid(fileId), boundFile = uuid(bindings.fileId), user = uuid(consumer), source = uuid(owner);
-    if (!validVersion(bindings.version) || bindings.version < minimumVersion(committedTarget.protocol) ||
+    if (!validVersion(bindings.version) || bindings.version < minimumVersion(protocolCode(committedTarget)) ||
         !file || !boundFile || *file != *boundFile || !user || !source || !target(committedTarget) || encryptedPassword.isEmpty() ||
         !ConnectionCrypto::validEnvelope(encryptedPassword, 4096)) return false;
     const auto hash = QCryptographicHash::hash(QByteArray::fromBase64(encryptedPassword), QCryptographicHash::Sha256);

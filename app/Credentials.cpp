@@ -1,10 +1,12 @@
 #include "Credentials.h"
+#include "RdpTarget.h"
 #include "ui_CredentialsDialog.h"
 #include <QDialog>
 QDialog* PromptCredentialProvider::request(QWidget* parent, const CredentialRequest& target, Completion complete) {
     auto* dialog = new QDialog(parent);
     Ui::CredentialsDialog ui; ui.setupUi(dialog);
     dialog->setWindowModality(Qt::WindowModal); dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(protocolLabel(target.protocol) + " session credentials");
     ui.endpointLabel->setTextFormat(Qt::PlainText); ui.endpointLabel->setText(target.endpoint);
     ui.usernameEdit->setText(target.username); ui.usernameEdit->setEnabled(target.usernameEditable);
     ui.domainEdit->setText(target.domain); ui.domainEdit->setEnabled(target.usernameEditable);

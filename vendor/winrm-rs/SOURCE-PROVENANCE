@@ -1,0 +1,13 @@
+winrm-rs 3.1.0
+Upstream: https://crates.io/crates/winrm-rs/3.1.0
+Archive SHA-256: 705c519d7ba4319777de56d5294309f6601623bb501fd231829745d258c9ac38
+License: MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE, unchanged)
+
+Retained: every file of the crate archive, with the local patch below. Cargo.toml in the
+repository root selects this copy. scripts/verify-dependencies.py compares it with the archive:
+only the file named here may differ. The patch is marked "CMRemote patch" in the source and has
+not been sent upstream.
+
+src/soap/envelope.rs: requests carry the DataLocale header beside Locale, as Windows' own client
+does. Without it a Windows server took over a second longer for every command (about 1.5 s
+instead of 16 ms for a small one).

@@ -1,6 +1,7 @@
 #pragma once
 #include <QImage>
 #include <QSet>
+#include <QElapsedTimer>
 #include <QRhiWidget>
 #include <QWidget>
 #include <array>
@@ -164,13 +165,12 @@ private:
     QSize textureSize_;
 };
 
-#include "TerminalAppearance.h"
-class TerminalScreen;
+#include "TerminalScreen.h"
 class ClipboardEndpoint;
 class QScrollBar;
 class QTimer;
 class QContextMenuEvent;
-// Explicit mocks retain their report surface; real SSH uses GUI-owned libvterm.
+// Explicit mocks retain their report surface; real SSH uses a GUI-owned TerminalScreen.
 class TerminalView : public QWidget {
     Q_OBJECT
 public:
@@ -189,6 +189,9 @@ public:
     void selectCells(QPoint start, QPoint end);
     bool copySelection();
     bool pasteClipboard();
+    // Lets the remote program put text on the local clipboard, never read it, while the user
+    // has this terminal focused. Off unless the user turned it on in Settings.
+    void setRemoteCopyAllowed(bool allowed);
     // Extra context-menu entries after Copy/Paste/Select All (e.g. Save as connection).
     void setContextActions(const QList<QAction*>& actions) { contextActions_.clear(); for (auto* action : actions) contextActions_.append(action); }
 signals:
@@ -197,12 +200,16 @@ signals:
     void cellsChanged(quint16 rows, quint16 columns);
     void inputError(QString error);
     void appearanceRequested();
+    // Rate-limited; the title is untrusted remote text.
+    void bell();
+    void titleChanged(QString title);
 protected:
     bool event(QEvent*) override;
     void changeEvent(QEvent*) override;
     void paintEvent(QPaintEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
     void resizeEvent(QResizeEvent*) override;
+    void keyReleaseEvent(QKeyEvent*) override;
     void inputMethodEvent(QInputMethodEvent*) override;
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
     void mousePressEvent(QMouseEvent*) override;
@@ -220,6 +227,7 @@ private:
     bool send(const QByteArray& bytes);
     void followInput();
     void pumpPaste();
+    void applyRemoteCopy();
     struct SelectionCell {
         int column = 0;
         quint64 line = 0;
@@ -228,16 +236,27 @@ private:
     QPoint cellAt(QPoint position) const;
     SelectionCell selectionCell(QPoint cell) const;
     quint64 lineOrigin() const;
+    bool remoteMouse(Qt::KeyboardModifiers flags) const;
+    QPoint remoteCell(QPoint position) const;
+    void sendMouse(const QByteArray& bytes);
+    void releaseRemoteButtons();
     void updateDrag();
     int dragScrollStep() const;
     void stopDrag();
     QString selectionText() const;
+    // Selected text from absolute line `from` on.
+    QString selectedText(quint64 from) const;
+    void captureSelection();
+    QByteArray enhancedKey(const QKeyEvent& event, TerminalScreen::KeyAction action);
     bool selected(int line, int column) const;
     QString report_;
     QList<QPointer<QAction>> contextActions_;
     TerminalScreen* screen_ = nullptr;
     QScrollBar* scroll_ = nullptr;
     QTimer* pasteTimer_ = nullptr;
+    QTimer* remoteCopyTimer_ = nullptr;
+    QString remoteCopy_;
+    bool remoteCopyAllowed_ = false;
     QTimer* blinkTimer_ = nullptr;
     bool cursorOn_ = true;
     TerminalAppearance appearance_, baseAppearance_;
@@ -248,6 +267,8 @@ private:
     std::function<bool(const QByteArray&)> inputSink_;
     QSize cellSize_;
     SelectionCell selectionStart_, selectionEnd_;
+    quint64 selectionLive_ = 0;
+    QString selectionLiveText_;
     QPoint dragPosition_;
     QTimer* selectionTimer_ = nullptr;
     quint64 lineOrigin_ = 0, historyEnd_ = 0, contentRevision_ = 0, selectionEpoch_ = 0;
@@ -255,4 +276,8 @@ private:
     bool inputEnabled_ = false, selection_ = false, dragging_ = false, gestureFollowed_ = false;
     int pasteOffset_ = 0;
     QByteArray pendingPaste_;
+    // Buttons whose press went to the remote program, which must also get the release.
+    Qt::MouseButtons remoteButtons_;
+    QPoint remotePosition_;
+    QElapsedTimer lastBell_;
 };

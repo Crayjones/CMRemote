@@ -445,10 +445,10 @@ private slots:
         auto core = rm::detached_core(); core->load_document(rust::Str(projection->constData(), size_t(projection->size())));
         QVERIFY_THROWS_EXCEPTION(std::exception, core->open_session(rust::Str(Id.constData(), size_t(Id.size())), true)); QCOMPARE(core->session_count(), size_t(0));
         const auto saved = parsed->serialize(master); QVERIFY(saved); QVERIFY(saved->contains("Protocol=\"ICA\"")); QVERIFY(saved->contains("private plugin marker")); QCOMPARE(saved->count(*password), 4);
-        for (const QByteArray protocol : {QByteArray("SSH2"), QByteArray("VNC")}) {
+        for (const auto& [protocol, model] : {std::pair<QByteArray, QString>{"SSH2", "ssh"}, {"VNC", "vnc"}, {"PowerShell", "winrm"}, {"10", "winrm"}}) {
             auto mapped = ConnectionXml::read(xml(QByteArray(node()).replace("RDP", protocol)), &master); QVERIFY(mapped); const auto json = mapped->projection(); QVERIFY(json);
             const auto name = QJsonDocument::fromJson(*json).object().value("profiles").toArray()[0].toObject().value("overrides").toObject().value("protocol").toString();
-            QCOMPARE(name, protocol == "SSH2" ? QString("ssh") : QString("vnc"));
+            QCOMPARE(name, model);
         }
         const auto encrypted = ConnectionCrypto::encrypt(master, 1000, Secret(node())); QVERIFY(encrypted);
         auto locked = ConnectionXml::read(xml(*encrypted, "2.8", {}, true)); QVERIFY(locked); QVERIFY(!locked->projection()); QVERIFY(locked->unlock(master)); QVERIFY(locked->projection());
@@ -635,7 +635,7 @@ private slots:
         const Version versions[] = {{"2.6", " ICAEncryptionStrength=\"EncrBasic\" InheritICAEncryptionStrength=\"false\""}, {"2.7", ""}, {"2.8", ""},
             {"2.9", " TerminalBackend=\"PuttyNg\" Color=\"\" InheritTerminalBackend=\"false\" InheritColor=\"false\""}};
         struct Protocol { const char *name, *port, *model; };
-        const Protocol protocols[] = {{"RDP", "3389", "rdp"}, {"SSH2", "22", "ssh"}, {"VNC", "5900", "vnc"}};
+        const Protocol protocols[] = {{"RDP", "3389", "rdp"}, {"SSH2", "22", "ssh"}, {"VNC", "5900", "vnc"}, {"PowerShell", "5985", "winrm"}};
         for (const auto& version : versions) for (const auto& protocol : protocols) {
             const auto label = QByteArray(version.conf) + ' ' + protocol.name;
             const auto body = "<Node Name=\"stock\" Type=\"Connection\" Id=\"" + Id + "\" Hostname=\"localhost\" Protocol=\"" + protocol.name + "\" Port=\"" +
@@ -698,8 +698,8 @@ private slots:
         // so a connection made here must be written the way mRemoteNG writes one.
         const Secret defaultMaster(QByteArray("mR3m")); auto parsed = ConnectionXml::create(); QVERIFY(parsed);
         QJsonArray profiles;
-        const char* const protocols[] = {"rdp", "ssh", "vnc"};
-        for (int i = 0; i < 3; ++i) profiles.append(QJsonObject{{"id", QStringLiteral("00000000-0000-4000-8000-00000000000%1").arg(i)}, {"name", protocols[i]}, {"kind", "connection"},
+        const char* const protocols[] = {"rdp", "ssh", "vnc", "winrm"};
+        for (int i = 0; i < 4; ++i) profiles.append(QJsonObject{{"id", QStringLiteral("00000000-0000-4000-8000-00000000000%1").arg(i)}, {"name", protocols[i]}, {"kind", "connection"},
             {"parent", QJsonValue(QJsonValue::Null)}, {"overrides", QJsonObject{{"protocol", protocols[i]}, {"host", "localhost"}, {"port", 3389}, {"username", ""}}}});
         QVERIFY(parsed->patch(defaultMaster, QJsonDocument(QJsonObject{{"schema_version", 2}, {"profiles", profiles}}).toJson(QJsonDocument::Compact)));
         const auto saved = parsed->serialize(defaultMaster); QVERIFY(saved);
@@ -707,7 +707,7 @@ private slots:
         QXmlStreamReader stock("<Node " + QByteArray(MremotengStock) + "/>"); stock.readNextStartElement();
         for (const auto& attribute : stock.attributes()) expected.append(attribute.name().toString());
         for (const auto& name : QByteArray(MremotengInherited).split(' ')) expected.append("Inherit" + QString::fromLatin1(name));
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 4; ++i) {
             const auto attributes = nodeAttributes(*saved, QStringLiteral("00000000-0000-4000-8000-00000000000%1").arg(i)); QVERIFY(!attributes.isEmpty());
             QStringList missing; for (const auto& name : expected) if (!attributes.hasAttribute(name)) missing.append(name);
             QVERIFY2(missing.isEmpty(), qPrintable(QString::fromLatin1(protocols[i]) + ": " + missing.join(' ')));
@@ -903,6 +903,40 @@ private slots:
         QVERIFY(changedDomain->password(master, consumer, *target));
         QVERIFY(!ConnectionXml::read(QByteArray(*saved).replace("RmFormatVersion=\"2\"", "RmFormatVersion=\"1\""), &master));
     }
+    void winrmHttpsRoundTripsAndIsOffByDefault() {
+        const Secret master(QByteArray("Password"));
+        const auto read = [&](const QByteArray& attributes) {
+            auto parsed = ConnectionXml::read(xml(QByteArray(node()).replace("Protocol=\"RDP\"", "Protocol=\"PowerShell\" " + attributes)), &master);
+            return parsed ? firstProfile(*parsed->projection()) : QJsonObject();
+        };
+        const auto https = [](const QJsonObject& profile) { return profile.value("overrides").toObject().value("winrm_https"); };
+        const auto unsupported = [](const QJsonObject& profile) { return profile.value("native").toObject().value("unsupported").toArray(); };
+        // mRemoteNG files have no such setting: the connection uses HTTP. A damaged value keeps the server check.
+        QCOMPARE(https(read("")), QJsonValue(false)); QVERIFY(unsupported(read("")).isEmpty()); QCOMPARE(https(read("RmWinrmHttps=\"false\"")), QJsonValue(false)); QCOMPARE(https(read("RmWinrmHttps=\"true\"")), QJsonValue(true));
+        QVERIFY(https(read("RmWinrmHttps=\"maybe\"")).toBool()); QVERIFY(unsupported(read("RmWinrmHttps=\"maybe\"")).contains("preferences"));
+        auto parsed = ConnectionXml::read(xml(QByteArray(node()).replace("Protocol=\"RDP\"", "Protocol=\"PowerShell\"")), &master); QVERIFY(parsed);
+        for (const bool wanted : {true, false}) {
+            auto request = QJsonDocument::fromJson(*parsed->projection()).object(); auto profiles = request.value("profiles").toArray(); auto profile = profiles[0].toObject();
+            auto overrides = profile.value("overrides").toObject(); overrides["winrm_https"] = wanted; profile["overrides"] = overrides; profiles[0] = profile; request["profiles"] = profiles;
+            QVERIFY(parsed->patch(master, QJsonDocument(request).toJson(QJsonDocument::Compact))); const auto saved = parsed->serialize(master); QVERIFY(saved);
+            QCOMPARE(attribute(*saved, "Protocol", QString::fromLatin1(Id)), QByteArray("PowerShell")); QCOMPARE(attribute(*saved, "RmWinrmHttps", QString::fromLatin1(Id)), QByteArray(wanted ? "true" : "false"));
+            auto reopened = ConnectionXml::read(*saved, &master); QVERIFY(reopened); QCOMPARE(https(firstProfile(*reopened->projection())), QJsonValue(wanted));
+        }
+    }
+    void winrmPasswordReviewedForHttpsIsNotUsedOverHttp() {
+        const Secret master(QByteArray("Password")), secret(QByteArray("synthetic WinRM password")); const QString consumer = QString::fromLatin1(Id);
+        const auto cipher = ConnectionCrypto::encrypt(master, 1000, secret, 4096); QVERIFY(cipher);
+        auto document = ConnectionXml::read(xml("<Node Type=\"Connection\" Id=\"" + Id + "\" Name=\"WinRM\" Hostname=\"LOCALHOST\" Protocol=\"PowerShell\" Port=\"5986\" RmWinrmHttps=\"true\" Username=\"someone\" Domain=\"EXAMPLE\" Password=\"" + *cipher + "\"/>"), &master); QVERIFY(document);
+        const auto target = document->committedAccount(consumer); QVERIFY(target); QCOMPARE(target->protocol, QString("winrm")); QVERIFY(target->winrmHttps); QCOMPARE(target->domain, QString("EXAMPLE"));
+        QVERIFY(!document->password(master, consumer, *target)); QVERIFY(document->reviewPasswords(master, {{consumer, *target}}));
+        const auto saved = document->serialize(master); QVERIFY(saved); auto reopened = ConnectionXml::read(*saved, &master); QVERIFY(reopened);
+        const auto password = reopened->password(master, consumer, *target); QVERIFY(password); QCOMPARE(bytes(*password), bytes(secret));
+        auto http = *target; http.winrmHttps = false; QVERIFY(!reopened->password(master, consumer, http));
+        // The setting is plain text in the file. Changing it there leaves the password unreviewed.
+        auto edited = ConnectionXml::read(QByteArray(*saved).replace("RmWinrmHttps=\"true\"", "RmWinrmHttps=\"false\""), &master); QVERIFY(edited);
+        QVERIFY(!edited->committedAccount(consumer)->winrmHttps); QVERIFY(!edited->password(master, consumer, http)); QVERIFY(!edited->password(master, consumer, *target));
+        QVERIFY(!edited->passwordStates().value(consumer).authorized);
+    }
     void sshPrivateKeyNeverUsesSavedPasswordAsPassphrase() {
         const Secret master(QByteArray("Password")), secret(QByteArray("synthetic password is not a passphrase"));
         const QString consumer = QString::fromLatin1(Id);
@@ -1087,7 +1121,7 @@ private slots:
         const auto saved = valid->serialize(master); QVERIFY(saved); QVERIFY(saved->contains(*cipher));
         for (const auto& extra : {QByteArray("RmFormatVersion=\"1\""), QByteArray("RmFileId=\"") + fileId + '"',
              QByteArray("RmCredentialBindings=\"") + *cipher + '"', QByteArray("RmUnknownSecret=\"opaque\""),
-             QByteArray(extensions).replace("RmFormatVersion=\"1\"", "RmFormatVersion=\"4\""),
+             QByteArray(extensions).replace("RmFormatVersion=\"1\"", "RmFormatVersion=\"5\""),
              QByteArray(extensions).replace(fileId, "invalid"), QByteArray(extensions).replace(*cipher, ""),
              QByteArray(extensions).replace(*cipher, "!!!"), extensions + " RmUnknownSecret=\"\""})
             QVERIFY(!ConnectionXml::read(xml(node(), "2.8", extra)));

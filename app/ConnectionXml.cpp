@@ -155,7 +155,9 @@ bool header(const Node& root, QString& version, quint32& iterations, bool& full)
     }
     if (!privateFormat) return true;
     const auto fileId = root.attribute("RmFileId"); const QUuid file(fileId);
-    return (root.attribute("RmFormatVersion") == "1" || root.attribute("RmFormatVersion") == "2" || root.attribute("RmFormatVersion") == "3") && !file.isNull() && file.toString(QUuid::WithoutBraces) == fileId.toLower() &&
+    const auto written = root.attribute("RmFormatVersion"); const auto format = written.toUInt();
+    const bool knownVersion = format >= 1 && format <= ConnectionMetadata::MaxVersion && written == QString::number(format);
+    return knownVersion && !file.isNull() && file.toString(QUuid::WithoutBraces) == fileId.toLower() &&
         !root.attribute("RmCredentialBindings").isEmpty() &&
         ConnectionCrypto::validEnvelope(root.attribute("RmCredentialBindings").toLatin1(), ConnectionMetadata::MaxPayload);
 }
@@ -286,7 +288,7 @@ bool rekeyable(const Node& node, bool root, const ConnectionXml::Canceled& cance
         result.insert("InheritDescription"); result.insert("InheritUseConsoleSession");
         for (const auto& name : {"RmHostInherited", "RmResolution", "RmResolutionInherited", "RmSshAuth", "RmSshKeyPath", "RmSshAuthInherited", "RmSshKeyPathInherited",
                                  "RmRdpSecurity", "RmRdpSecurityInherited", "RmGatewayPort", "RmGatewayPortInherited", "RmSharedFolder", "RmSharedFolderInherited",
-                                 "RmFullResolution", "RmFullResolutionInherited", "RmScaleFactor", "RmScaleFactorInherited"}) result.insert(name);
+                                 "RmFullResolution", "RmFullResolutionInherited", "RmScaleFactor", "RmScaleFactorInherited", "RmWinrmHttps", "RmWinrmHttpsInherited"}) result.insert(name);
         return result;
     }();
     for (const auto& a : node.attributes) {
@@ -320,6 +322,8 @@ const Field Fields[] = {
     {"ssh_auth", "RmSshAuth", "RmSshAuthInherited", Field::SshAuth}, {"ssh_key_path", "RmSshKeyPath", "RmSshKeyPathInherited", Field::KeyPath},
     {"view_only", "VNCViewOnly", "InheritVNCViewOnly", Field::Boolean},
     {"smart_size", "VNCSmartSizeMode", "InheritVNCSmartSizeMode", Field::SmartSize},
+    // mRemoteNG's PowerShell protocol has no HTTPS setting.
+    {"winrm_https", "RmWinrmHttps", "RmWinrmHttpsInherited", Field::Boolean},
     // RDP security/gateway (I.rdpsecurity). Native mRemoteNG attributes where they exist.
     {"security_protocol", "RmRdpSecurity", "RmRdpSecurityInherited", Field::SecurityProtocol},
     {"server_auth", "RDPAuthenticationLevel", "InheritRDPAuthenticationLevel", Field::ServerAuth},
@@ -397,6 +401,11 @@ QJsonValue fieldValue(const Node& node, const Field& field, QJsonArray& reasons)
             if (!boolean(trimmed, viewOnly)) reason(reasons, "preferences"); // never silently enable input for a malformed view-only policy
             return viewOnly;
         }
+        // A connection without the setting uses HTTP. A damaged value keeps the server check.
+        if (QString::fromLatin1(field.attribute) == "RmWinrmHttps") {
+            bool https = false; if (!trimmed.isEmpty() && !boolean(trimmed, https)) { reason(reasons, "preferences"); return true; }
+            return https;
+        }
         // mRemoteNG defaults UseCredSsp to true; other absent/invalid RDP bools are false.
         if (QString::fromLatin1(field.attribute) == "UseCredSsp" && trimmed.isEmpty()) return true;
         return nativeBoolean(value); // original absent/invalid RDP bool default = false
@@ -404,6 +413,7 @@ QJsonValue fieldValue(const Node& node, const Field& field, QJsonArray& reasons)
         if (trimmed.isEmpty() || trimmed == "RDP" || trimmed == "0") return "rdp";
         if (trimmed == "SSH2" || trimmed == "3") return "ssh";
         if (trimmed == "VNC" || trimmed == "1") return "vnc";
+        if (trimmed == "PowerShell" || trimmed == "10") return "winrm";
         reason(reasons, "protocol"); return "unsupported";
     case Field::Port: {
         bool ok = false; const auto port = trimmed.toInt(&ok);
@@ -478,10 +488,10 @@ std::optional<SessionTarget> account(const std::vector<const Node*>& path) {
         if (!reasons.isEmpty()) return std::nullopt;
         target.username.clear(); return normalizeVncTarget(target);
     }
-    if (target.protocol != "rdp") return std::nullopt;
-    target.domain = value("domain").toString();
+    if (target.protocol != "rdp" && target.protocol != "winrm") return std::nullopt;
+    target.domain = value("domain").toString(); target.winrmHttps = target.protocol == "winrm" && value("winrm_https").toBool();
     if (!reasons.isEmpty()) return std::nullopt;
-    return normalizeRdpTarget(target);
+    return normalizeSessionTarget(target);
 }
 bool privateKeySsh(const std::vector<const Node*>& path) {
     if (path.empty() || path.back()->attribute("Type") != "Connection") return false;
@@ -516,9 +526,12 @@ bool inactiveSshAttribute(QString name) {
 bool inactiveAttribute(const QString& protocol, QString name) {
     // VNC shares text through the same Clipboard setting as RDP.
     if (protocol == "vnc" && (name == "RedirectClipboard" || name == "InheritRedirectClipboard")) return false;
-    if ((protocol == "ssh" || protocol == "vnc") && inactiveSshAttribute(name)) return true;
+    if (protocol == "winrm" && (name == "Domain" || name == "InheritDomain")) return false;
+    if ((protocol == "ssh" || protocol == "vnc" || protocol == "winrm") && inactiveSshAttribute(name)) return true;
+    if (protocol != "winrm" && name.startsWith("RmWinrmHttps")) return true;
     if (name.startsWith("Inherit")) name.remove(0, 7);
-    if (protocol != "vnc") return name == "VNCViewOnly" || name == "VNCSmartSizeMode";
+    if (protocol != "vnc" && (name == "VNCViewOnly" || name == "VNCSmartSizeMode")) return true;
+    if (protocol != "vnc" && protocol != "winrm") return false;
     // Username is active: VeNCrypt Plain sends it.
     static const QSet<QString> names{"PuttySession", "RmSshAuth", "RmSshKeyPath", "RmSshAuthInherited", "RmSshKeyPathInherited"};
     return names.contains(name);
@@ -656,7 +669,7 @@ QJsonValue defaultValue(const Field& field, const QJsonObject& overrides) {
     case Field::Minutes: case Field::ScaleFactor: return 0;
     case Field::GatewayPort: return 443;
     case Field::Port: {
-        const auto protocol = overrides.value("protocol").toString("rdp"); return protocol == "ssh" ? 22 : protocol == "vnc" ? 5900 : 3389;
+        return protocolDefaultPort(overrides.value("protocol").toString("rdp"), overrides.value("winrm_https").toBool());
     }
     case Field::Colors: return 32;
     case Field::Resolution: return overrides.value("protocol") == "vnc" ? "fit" : "1024x768";
@@ -678,7 +691,7 @@ void patchField(Node& node, const Field& field, const QJsonValue& requested, boo
     case Field::String: case Field::SshAuth: case Field::KeyPath: native = value.toString(); break;
     case Field::Boolean: native = value.toBool() ? "true" : "false"; break;
     case Field::Protocol: {
-        const auto protocol = value.toString(); native = protocol == "ssh" ? "SSH2" : protocol == "vnc" ? "VNC" : "RDP"; break;
+        const auto protocol = value.toString(); native = protocol == "ssh" ? "SSH2" : protocol == "vnc" ? "VNC" : protocol == "winrm" ? "PowerShell" : "RDP"; break;
     }
     case Field::Port: native = QString::number(value.toInt()); break;
     case Field::Colors: native = "Colors" + QString::number(value.toInt()) + "Bit"; break;
@@ -1249,11 +1262,12 @@ bool ConnectionXml::followAccountEdits(const Secret& master, const std::vector<C
         const auto target = account(nodes); const auto* owner = passwordOwner(nodes);
         if (!target || !owner || target->sameAccount(record.target) || owner->id != record.owner) continue;
         // An in-app edit of the host, port or protocol keeps the password; a
-        // different user name (or RDP domain) is a different account. VNC has no
+        // different user name (or Windows domain) is a different account. VNC has no
         // user name, so moves to or from VNC keep it as well.
         const bool vnc = target->protocol == "vnc" || record.target.protocol == "vnc";
         if (!vnc && target->username != record.target.username) continue;
-        if (target->protocol == "rdp" && record.target.protocol == "rdp" && target->domain != record.target.domain) continue;
+        const auto windows = [](const SessionTarget& account) { return account.protocol == "rdp" || account.protocol == "winrm"; };
+        if (windows(*target) && windows(record.target) && target->domain != record.target.domain) continue;
         const auto hash = QCryptographicHash::hash(QByteArray::fromBase64(owner->attribute("Password").toLatin1()), QCryptographicHash::Sha256);
         if (hash != record.passwordHash) continue;
         followed.append(record.consumer);

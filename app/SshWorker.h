@@ -4,9 +4,12 @@
 #include "remotemanager-core/src/ssh.rs.h"
 #include <QObject>
 #include <QByteArray>
+#include <QList>
 #include <QPointer>
 #include <memory>
 
+// Runs one SSH session, or one WinRM session (target.protocol "winrm"), whose PowerShell the
+// core presents as the same kind of terminal byte stream.
 class SshWorker final : public QObject {
     Q_OBJECT
 public:
@@ -27,6 +30,8 @@ signals:
     void output(QByteArray bytes, quint64 generation);
     void phaseChanged(SshWorker::Phase phase, QString error, quint64 generation);
     void hostKey(QString request, SshHostKey key, quint64 generation);
+    // A WinRM server's certificate (DER) and the ones it sent after it. Answer with answerHost().
+    void hostCertificate(QString request, QByteArray certificate, QList<QByteArray> chain, quint64 generation);
     // Native thread has been joined off GUI and retained output has been drained.
     void finished(quint64 generation);
 private:

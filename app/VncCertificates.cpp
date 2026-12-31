@@ -209,7 +209,7 @@ std::optional<VncCertificate> VncTrustStore::pinned(const QString& host, quint16
     return std::nullopt;
 }
 FileResult VncTrustStore::save(QList<VncCertificate> authorities, QList<VncPinnedServer> servers) {
-    if (authorities.size() + servers.size() > MaxEntries) return {false, "Too many VNC certificates are saved. Remove some first.", {}};
+    if (authorities.size() + servers.size() > MaxEntries) return {false, "Too many server certificates are saved. Remove some first.", {}};
     if (file_) {
         QJsonArray authorityValues, serverValues;
         for (const auto& authority : authorities) authorityValues.append(QString::fromLatin1(authority.der.toBase64()));

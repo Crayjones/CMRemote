@@ -1,0 +1,160 @@
+[package]
+name = "psrp-rs"
+version = "5.1.1"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+authors = ["Wernert Loïc <45450136+muchiny@users.noreply.github.com>"]
+description = "Async PowerShell Remoting Protocol (MS-PSRP) client for Rust, built on winrm-rs."
+repository = "https://github.com/muchiny/psrp-rs"
+documentation = "https://docs.rs/psrp-rs"
+keywords = ["powershell", "psrp", "winrm", "remoting", "windows"]
+categories = ["network-programming", "api-bindings"]
+readme = "README.md"
+include = [
+    "src/**/*.rs",
+    "examples/**/*.rs",
+    "tests/**/*.rs",
+    "Cargo.toml",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "README.md",
+    "CHANGELOG.md",
+]
+
+# docs.rs builds with the default features unless told otherwise: without
+# this, `psrp_rs::ssh` and the serde impls are missing from the published
+# documentation. Not `all-features`: `__internal` is not part of the API,
+# and `kerberos` / `credssp` require system C headers (`libkrb5-dev` /
+# `libssl-dev`) that are not guaranteed on docs.rs (and add no extra public
+# items in psrp-rs: `AuthMethod::Kerberos` and `AuthMethod::CredSsp` are
+# always re-exported).
+[package.metadata.docs.rs]
+features = ["ssh", "serde"]
+
+[dependencies]
+# The winrm-rs major is part of the psrp-rs API: `lib.rs` re-exports its
+# client, configuration and error types, so moving to another major is a
+# psrp-rs major too. The 3.x line keeps everything the earlier floors were
+# for: the `ResourceURI` injection fix, `Shell::close` and `disconnect` on
+# a PSRP shell, NTLM sealing that fails closed, TLS on `ring` only, so no
+# `aws-lc-sys` (1.3.0); the PSRP stop signal and the handshake signature
+# checked under `accept_invalid_certs` (1.4.1); HTTPS on 5986 with the
+# certificate validated by default, environment proxies opt-in, Basic
+# refused over plain HTTP unless encryption is off, no process-wide rustls
+# provider installed, parsers of server input that use checked access only
+# (2.x). What psrp-rs users meet in 3.0: `WinrmError` says what failed by
+# its variant (`AuthFailed` is gone), the error enums, `AuthMethod` and
+# `EncryptionMode` are `#[non_exhaustive]`, and a server's SOAP answers are
+# read with an XML parser. 3.1.0 adds `AuthMethod::Negotiate`, stabilized
+# `CredSSP` (with Kerberos-inside-CredSSP), per-client Kerberos
+# (`kerberos_principal` / `kerberos_password_auth`), redacted `Debug` on
+# `WinrmClient`/`WinrmClientBuilder`/`Shell`, `PartialEq`/`Eq` on `AuthMethod`
+# and `Eq` on `EncryptionMode`, and SOAP/NTLM/CredSSP/Shell hardening.
+# winrm-rs ships security fixes for its latest minor only, so the floor
+# follows it; 3.0+ needs Rust 1.100, hence `rust-version` above.
+winrm-rs = "3.1.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+thiserror = "2"
+tracing = "0.1"
+quick-xml = "0.42"
+uuid = { version = "1", features = ["v4"] }
+indexmap = { version = "2" }
+async-trait = "0.1"
+# `rsa` 0.10.0 fixes RUSTSEC-2023-0071 (Marvin attack); `pkcs1v15` is opt-in
+# in 0.10 and required by MS-PSRP 2.2.2.4 for session-key wrapping.
+# `rand` 0.10 matches `rsa` 0.10 (`rand_core` 0.10), `winrm-rs` 3.0 and `russh`.
+rsa = { version = "0.10", default-features = false, features = ["pkcs1v15"] }
+# `zeroize` wipes expanded AES-256 round keys on drop even in WinRM-only builds.
+aes = { version = "0.9", features = ["zeroize"] }
+rand = "0.10"
+zeroize = { version = "1", features = ["zeroize_derive"] }
+serde = { version = "1", features = ["derive"], optional = true }
+# `ring` instead of the default `aws-lc-rs`: keeps `aws-lc-sys` out of the tree.
+# 0.65.4 brings the client-side fixes against a hostile server (GHSA-4p9f-7p9m-5vfg,
+# GHSA-fw5c-8223-6h42, GHSA-3hm4-p7h4-rvwp) and moves `russh` to stable `rsa` 0.10.
+russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"], optional = true }
+hmac = { version = "0.13", optional = true }
+# HMAC-SHA1 for hashed `known_hosts` entries. Aliased because `sha1` was a
+# direct dependency on the 0.10 line until `rsa`'s `sha1` feature went away
+# with the session-key exchange (RSAES-PKCS1-v1_5 takes no hash).
+sha1_hmac = { package = "sha1", version = "0.11", default-features = false, optional = true }
+# SSH password and key passphrase: wiped on drop. Same crate and version
+# line as the `SecretString` in `winrm-rs`'s credentials.
+secrecy = { version = "0.10", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util", "time"] }
+async-trait = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+[[example]]
+name = "ssh_basic"
+required-features = ["ssh"]
+
+[features]
+default = []
+ssh = ["dep:russh", "dep:hmac", "dep:sha1_hmac", "dep:secrecy"]
+serde = ["dep:serde", "uuid/serde", "indexmap/serde"]
+# Opt-in Kerberos authentication forwarded to `winrm-rs/kerberos`
+# (pulls `cross-krb5` and, on Unix, `libgssapi`; requires system
+# Kerberos/GSS-API headers at build time).
+kerberos = ["winrm-rs/kerberos"]
+# Opt-in CredSSP double-hop delegation forwarded to `winrm-rs/credssp`
+# (pulls `openssl` and requires system OpenSSL headers at build time).
+credssp = ["winrm-rs/credssp"]
+# Internal-only. Re-exports crate internals needed by `fuzz/` targets
+# through the `internal` module. NOT part of the public API — any item
+# behind this feature may change or disappear without a SemVer bump.
+__internal = []
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+# The four pedantic cast lints stay off because `as_conversions` (below)
+# already denies every `as` in library code. Turned on, they only add a
+# second diagnostic on the one `#[expect]`ed cast (f64 to f32 in
+# `clixml/decode.rs`) and on test code, which is exempt from `as_conversions`.
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_lossless = "allow"
+cast_possible_wrap = "allow"
+doc_markdown = "allow"
+match_same_arms = "allow"
+needless_continue = "allow"
+needless_pass_by_value = "allow"
+unnecessary_wraps = "allow"
+format_push_string = "allow"
+single_match_else = "allow"
+ptr_as_ptr = "allow"
+ref_as_ptr = "allow"
+manual_let_else = "allow"
+too_many_lines = "allow"
+manual_div_ceil = "allow"
+redundant_closure = "allow"
+manual_is_multiple_of = "allow"
+collapsible_if = "allow"
+needless_lifetimes = "allow"
+match_wildcard_for_single_variants = "allow"
+missing_fields_in_debug = "allow"
+unused_async = "allow"
+no_effect_underscore_binding = "allow"
+# Hidden panics and silent overflow or truncation, mostly on server input.
+# Production code only: test code is exempt (clippy.toml, the
+# `cfg_attr(test, ...)` at the top of src/lib.rs, a header in each file of
+# tests/). A justified exception is a `#[expect(..., reason = "...")]`.
+todo = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
+as_conversions = "warn"

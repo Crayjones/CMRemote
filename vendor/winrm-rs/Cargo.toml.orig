@@ -1,0 +1,152 @@
+[package]
+name = "winrm-rs"
+version = "3.1.0"
+edition = "2024"
+rust-version = "1.100.0"
+description = "Async WinRM (WS-Management) client for Rust with NTLMv2, Basic, Kerberos, and Certificate authentication"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/muchiny/winrm-rs"
+keywords = ["winrm", "windows", "remote-management", "ntlm", "kerberos"]
+categories = ["network-programming", "os::windows-apis"]
+readme = "README.md"
+documentation = "https://docs.rs/winrm-rs"
+include = [
+    "/src/**/*.rs",
+    # The answers of real servers that src/soap/parser/tests.rs includes.
+    "/src/soap/parser/fixtures/*.xml",
+    "/examples/**/*.rs",
+    # Self-contained integration tests only; `tests/integration_real/` targets
+    # a private Hyper-V Windows lab and is intentionally excluded from the
+    # published crates.io tarball.
+    "/tests/*.rs",
+    "/Cargo.toml",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+    "/README.md",
+    "/CHANGELOG.md",
+]
+
+[package.metadata.docs.rs]
+features = ["blocking"]
+
+[features]
+default = []
+kerberos = ["dep:cross-krb5", "dep:libgssapi"]
+# Synchronous wrapper (`winrm_rs::blocking`) backed by a shared internal
+# single-worker Tokio runtime.
+blocking = ["tokio/net", "tokio/rt-multi-thread"]
+# CredSSP (double-hop delegation). Validated end-to-end against Windows Server
+# 2016, 2019, 2022 and 2025 (workgroup and AD DC, NTLMv2 and Kerberos-in-CredSSP;
+# the live tests named `credssp`); Server 2012 R2 is skipped because its SCHANNEL
+# pairs GCM only with static-RSA key exchange, which rustls does not support.
+# The OpenSSL dependency is required for the inner TLS 1.2
+# in-memory handshake: a `rustls` implementation was attempted and the
+# Microsoft CredSSP server silently drops the context after Type3 +
+# pubKeyAuth. See `OpenSslMemTls` in `src/auth/credssp/tls.rs`.
+credssp = ["dep:tokio-rustls", "dep:x509-cert", "dep:openssl"]
+# Internal-only. Re-exports crate internals needed by `fuzz/` targets and
+# property tests (`winrm_rs::__fuzz`). NOT part of the public API. Do not
+# enable from downstream code — any item gated by this feature may change or
+# disappear without a SemVer bump.
+#
+# Lab debug environment hooks (`SSLKEYLOGFILE`, `CREDSSP_DUMP`,
+# `CREDSSP_DEBUG`, `CREDSSP_FIXED_CC`, `CREDSSP_FIXED_RSK`,
+# `CREDSSP_FIXED_NONCE`) are NOT controlled by this feature (which Cargo
+# unifies across the dependency graph): they exist only in debug builds
+# compiled with `RUSTFLAGS="--cfg winrm_internal_debug"`.
+__internal = []
+
+[dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "socks"] }
+cross-krb5 = { version = "0.5", optional = true }
+tokio = { version = "1", features = ["fs", "io-util", "time", "macros", "sync", "rt"] }
+base64 = "0.23"
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+md4 = { version = "0.11", features = ["zeroize"] }
+md-5 = { version = "0.11", features = ["zeroize"] }
+rand = "0.10"
+secrecy = { version = "0.10", features = ["serde"] }
+tracing = "0.1"
+zeroize = { version = "1.8", features = ["derive"] }
+tokio-util = { version = "0.7.18", features = ["rt"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = { version = "0.7", default-features = false }
+sha2 = "0.11"
+subtle = "2.6"
+webpki-roots = "1.0.6"
+tower-layer = "0.3"
+tower-service = "0.3"
+hyper-util = { version = "0.1.21", features = ["tokio", "client-proxy"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"], optional = true }
+http = "1.5"
+x509-cert = { version = "0.3", optional = true }
+openssl = { version = "0.10", optional = true }
+idna = "1.1"
+# The reader of the server's SOAP answers (src/soap/parser.rs). No default
+# feature. Its one dependency, memchr, was a dependency of the tests only:
+# it is now built with the library too.
+quick-xml = { version = "0.42", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+# Direct binding to `gss_acquire_cred_with_password` (RFC 5588) for
+# per-client password-based Kerberos without external `kinit` or
+# `KRB5CCNAME`. Already a transitive dependency of `cross-krb5` on Unix.
+libgssapi = { version = "0.11", default-features = false, optional = true }
+
+
+[lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(winrm_internal_debug)'] }
+
+[lints.clippy]
+# The whole pedantic group (145 lints with clippy 1.100), at a lower priority
+# so that a lint named below keeps its own level. What the code does not
+# follow is an `#[expect(..., reason = "...")]` on the item. Test code is
+# held to the group too, four lints excepted: the top of src/lib.rs names
+# them and says why, and each file of tests/ repeats the list.
+pedantic = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+# Of the pedantic group today. Named all the same, so that they stay if a
+# later clippy moves them out of it; `too_many_lines`, below, likewise.
+unreadable_literal = "warn"
+needless_raw_string_hashes = "warn"
+map_unwrap_or = "warn"
+# Hidden panics and silent overflow or truncation, mostly on server input.
+# Production code only: test code is exempt (clippy.toml, the
+# `cfg_attr(test, ...)` at the top of src/lib.rs, a header in each file of
+# tests/). A justified exception is a `#[expect(..., reason = "...")]`.
+unimplemented = "warn"
+unreachable = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
+as_conversions = "warn"
+# A function of the library is at most 100 lines (clippy's default
+# threshold). Test code is exempt the same way.
+too_many_lines = "warn"
+# An exception is an `#[expect]`, which warns once nothing triggers it any
+# more, and says why. The crate-level `allow` of the test exemption (inner
+# attributes, which `allow_attributes` does not look at) keeps its reason.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }
+wiremock = "0.6"
+serde_json = "1"
+tracing-test = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+proptest = "1"
+bytes = "1"
+# Reference HMAC for the tests of the wiping one in src/ntlm/crypto.rs.
+hmac = "0.13"
+
+# The OS proxy check (tests/proxy_env.rs, `os_proxy_is_never_used`) enables the
+# system proxy lookup the library must never use; the feature is test-only.
+[target.'cfg(windows)'.dev-dependencies]
+hyper-util = { version = "0.1.21", features = ["client-proxy-system"] }

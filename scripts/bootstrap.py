@@ -283,34 +283,49 @@ def install_openh264(source, build, prefix, jobs, env, machine=None):
     shutil.copy2(source / 'LICENSE', notice / 'LICENSE')
 
 
-LIBVTERM_FILES = ['include/vterm.h', 'include/vterm_keycodes.h', 'lib/libvterm.a',
-                  'share/licenses/libvterm/LICENSE', 'lib/cmake/VTerm/VTermConfig.cmake',
-                  'lib/cmake/VTerm/VTermConfigVersion.cmake',
-                  'lib/cmake/VTerm/VTermTargets.cmake', 'lib/cmake/VTerm/VTermTargets-release.cmake']
+# The upstream CMake package names the static library ghostty-vt-static.lib on Windows.
+def libghostty_vt_files(target):
+    library = 'ghostty-vt-static.lib' if '-windows-' in target else 'libghostty-vt.a'
+    return ['include/ghostty/vt.h', 'include/ghostty/vt/terminal.h', 'include/ghostty/vt/version.h', 'lib/' + library,
+            'share/licenses/libghostty-vt/LICENSE', 'share/licenses/libghostty-vt/THIRD-PARTY.txt',
+            'lib/cmake/ghostty-vt/ghostty-vt-config.cmake', 'lib/cmake/ghostty-vt/ghostty-vt-config-version.cmake']
 
 
-def validate_libvterm_sdk(prefix, workspace, cmake, env, cross=False):
+def libghostty_vt_options(target):
+    # ReleaseSafe: the parser reads untrusted remote bytes, so a library bug must stop the
+    # process instead of corrupting its memory. baseline: the SDK also builds release packages.
+    return ['-Doptimize=ReleaseSafe', '-Dcpu=baseline', '-Dstrip=true', '-Dtarget=' + target]
+
+
+def libghostty_vt_target(host, arch, env):
+    machine = 'x86_64' if arch == 'amd64' else 'aarch64'
+    if host == 'macos':
+        # Local builds use the release minimum too; Zig may not know the host's newer macOS.
+        return machine + '-macos.' + env.get('MACOSX_DEPLOYMENT_TARGET', '14.4')
+    return machine + '-linux-gnu'
+
+
+def validate_libghostty_vt_sdk(prefix, workspace, cmake, env, version, cross=False):
     workspace.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='vterm-check-', dir=workspace) as directory:
+    with tempfile.TemporaryDirectory(prefix='ghostty-check-', dir=workspace) as directory:
         root = Path(directory)
         (root / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)
-project(VTermProbe LANGUAGES C)
-find_package(VTerm 0.3.3 EXACT REQUIRED CONFIG)
+project(GhosttyProbe LANGUAGES C)
+find_package(ghostty-vt ''' + version + ''' EXACT REQUIRED CONFIG)
 add_executable(probe probe.c)
-target_link_libraries(probe PRIVATE VTerm::vterm)
+target_link_libraries(probe PRIVATE ghostty-vt::ghostty-vt-static)
 ''')
-        (root / 'probe.c').write_text('''#include <vterm.h>
+        (root / 'probe.c').write_text('''#include <ghostty/vt.h>
 int main(void) {
-    VTERM_CHECK_VERSION;
-    VTerm *vt = vterm_new(2, 3);
-    if (!vt) return 1;
-    vterm_set_utf8(vt, 1);
-    VTermScreen *screen = vterm_obtain_screen(vt);
-    vterm_screen_reset(screen, 1);
-    vterm_input_write(vt, "ok", 2);
-    VTermScreenCell cell;
-    int ok = vterm_screen_get_cell(screen, (VTermPos){0, 0}, &cell) && cell.chars[0] == 'o';
-    vterm_free(vt);
+    GhosttyTerminal terminal = 0;
+    if (ghostty_terminal_new(0, &terminal, 3, 2) != GHOSTTY_SUCCESS) return 1;
+    ghostty_terminal_vt_write(terminal, (const uint8_t *)"ok", 2);
+    GhosttyPoint point = { .tag = GHOSTTY_POINT_TAG_ACTIVE };
+    GhosttyGridRef ref; GhosttyCell cell; uint32_t codepoint = 0;
+    int ok = ghostty_terminal_grid_ref(terminal, point, &ref) == GHOSTTY_SUCCESS &&
+        ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS &&
+        ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &codepoint) == GHOSTTY_SUCCESS && codepoint == 'o';
+    ghostty_terminal_free(terminal);
     return ok ? 0 : 2;
 }
 ''')
@@ -321,15 +336,58 @@ int main(void) {
         if not cross: run(root / 'build/probe', env=env)
 
 
-def install_libvterm(source, build, prefix, cmake, jobs, env, contract, cross=False):
-    if not dependency_current(prefix, 'libvterm', contract, LIBVTERM_FILES):
-        run(cmake, '-S', ROOT / 'cmake/libvterm', '-B', build, '-G', 'Ninja',
-            '-DRM_LIBVTERM_SOURCE=' + str(source), '-DCMAKE_BUILD_TYPE=Release',
-            '-DCMAKE_INSTALL_PREFIX=' + str(prefix), '-DCMAKE_INSTALL_LIBDIR=lib', env=env)
-        run(cmake, '--build', build, '--parallel', str(jobs), env=env)
-        run(cmake, '--install', build, env=env)
-        record_dependency(prefix, 'libvterm', contract, LIBVTERM_FILES)
-    validate_libvterm_sdk(prefix, build.parent, cmake, env, cross)
+def install_libghostty_vt(source, packages, zig, build, prefix, jobs, env, contract):
+    """contract['target'] is the Zig target; packages is the unpacked offline dependency archive."""
+    files = libghostty_vt_files(contract['target'])
+    if dependency_current(prefix, 'libghostty-vt', contract, files): return
+    shutil.rmtree(build, ignore_errors=True); build.mkdir(parents=True)
+    stage = build / 'stage'
+    # --system disables every package download; the caches stay inside this build directory.
+    run(zig, 'build', '-j' + str(jobs), '--prefix', stage, '--system', packages, *contract['options'], cwd=source,
+        env=dict(env, ZIG_GLOBAL_CACHE_DIR=str(build / 'cache'), ZIG_LOCAL_CACHE_DIR=str(build / 'local')))
+    shutil.rmtree(prefix / 'include/ghostty', ignore_errors=True)
+    shutil.copytree(stage / 'include/ghostty', prefix / 'include/ghostty')
+    package = prefix / 'lib/cmake/ghostty-vt'; package.mkdir(parents=True, exist_ok=True)
+    for name in ('ghostty-vt-config.cmake', 'ghostty-vt-config-version.cmake'):
+        shutil.copy2(stage / 'lib/cmake/ghostty-vt' / name, package / name)
+    # Only the static library is installed, so nothing can link or ship the shared one.
+    library = next(name for name in files if name.startswith('lib/') and '/cmake/' not in name)
+    shutil.copy2(stage / library, prefix / library)
+    notice = prefix / 'share/licenses/libghostty-vt'; notice.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source / 'LICENSE', notice / 'LICENSE')
+    (notice / 'THIRD-PARTY.txt').write_text(libghostty_vt_notices(source, packages, zig.parent), encoding='utf-8')
+    record_dependency(prefix, 'libghostty-vt', contract, files)
+
+
+def zig_host(host, cpuinfo=Path('/proc/cpuinfo')):
+    # Rosetta (an amd64 container on an Apple silicon Mac) cannot load the programs x86_64 Zig
+    # builds: "bss_size overflow". The static ARM64 Zig runs there natively; the target is unchanged.
+    if host == 'linux-amd64' and cpuinfo.is_file() and 'VirtualApple' in cpuinfo.read_text(): return 'linux-arm64'
+    return host
+
+
+def libghostty_vt_tools(source, host, versions, artifact):
+    # Both live beside the unpacked sources: only this build uses them, and images drop them with it.
+    host = zig_host(host)
+    name = {'macos-arm64': 'aarch64-macos', 'macos-amd64': 'x86_64-macos',
+            'linux-arm64': 'aarch64-linux', 'linux-amd64': 'x86_64-linux'}[host]
+    zig = source / ('zig-' + name + '-' + versions['zig']) / 'zig'
+    if not zig.is_file(): unpack(artifact('zig-' + host), source)
+    packages = source / ('libghostty-vt-' + versions['libghostty-vt'] + '-deps')
+    if not packages.is_dir(): unpack(artifact('libghostty-vt-deps'), source)
+    return zig, packages
+
+
+def libghostty_vt_notices(source, packages, zig):
+    # The static library contains these packages, the vendored simdutf and Zig's runtime.
+    texts = []
+    for package in [zig, source / 'pkg/simdutf/vendor'] + sorted(p for p in packages.iterdir() if p.is_dir()):
+        for path in sorted(package.iterdir()):
+            if path.is_file() and path.name.upper().startswith(('LICENSE', 'LICENCE', 'COPYING', 'NOTICE')):
+                texts.append('=' * 72 + '\n' + ('simdutf' if package.name == 'vendor' else package.name) + ' / ' + path.name + '\n' + '=' * 72 + '\n' +
+                             path.read_text(encoding='utf-8', errors='replace').rstrip() + '\n')
+    if len(texts) < 6: raise RuntimeError('libghostty-vt license files are missing')
+    return '\n'.join(texts)
 
 
 LIBVNCCLIENT_FILES = ['include/rfb/' + name for name in ('rfbclient.h', 'rfbproto.h', 'rfbconfig.h', 'keysym.h', 'threading.h')]
@@ -532,7 +590,7 @@ def main():
     if not (dev / 'cargo/bin/rustup').exists():
         installer = artifact('rustup-' + args.platform + '-' + host_arch)
         installer.chmod(0o755)
-        run(installer, '-y', '--no-modify-path', '--profile', 'minimal', '--default-toolchain', '1.99.0', env=env)
+        run(installer, '-y', '--no-modify-path', '--profile', 'minimal', '--default-toolchain', lock['versions']['rust'], env=env)
     run(dev / 'cargo/bin/rustc', '--version', env=env)
     prefix = dev / 'prefix'
     source = dev / 'src'
@@ -544,7 +602,7 @@ def main():
         flags = '-arch ' + machine
         env.update(CMAKE_OSX_ARCHITECTURES=machine, CFLAGS=flags, CXXFLAGS=flags, LDFLAGS=flags)
         run(dev / 'cargo/bin/rustup', 'target', 'add', machine + '-apple-darwin', env=env)
-    for key in ('openssl', 'zlib', 'openh264', 'freerdp', 'libvterm', 'libvncclient'):
+    for key in ('openssl', 'zlib', 'openh264', 'freerdp', 'libghostty-vt', 'libvncclient'):
         version = lock['versions'][key]
         src = libvncclient_source(source, version) if key == 'libvncclient' else source / (key + '-' + version)
         if not src.exists():
@@ -555,10 +613,13 @@ def main():
             install_libvncclient(src, builds / key, prefix, cmake, args.jobs, env, contract,
                                  ['-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_PREFIX_PATH=' + str(prefix)])
             continue
-        if key == 'libvterm':
-            contract = {'version': version, 'source': a[key]['sha256'], 'arch': arch,
-                        'adapter': hashlib.sha256((ROOT / 'cmake/libvterm/CMakeLists.txt').read_bytes()).hexdigest()}
-            install_libvterm(src, builds / key, prefix, cmake, args.jobs, env, contract, cross)
+        if key == 'libghostty-vt':
+            zig_target = libghostty_vt_target(args.platform, arch, env)
+            contract = {'version': version, 'source': a[key]['sha256'], 'packages': a[key + '-deps']['sha256'],
+                        'target': zig_target, 'zig': lock['versions']['zig'], 'options': libghostty_vt_options(zig_target)}
+            zig, packages = libghostty_vt_tools(source, args.platform + '-' + host_arch, lock['versions'], artifact)
+            install_libghostty_vt(src, packages, zig, builds / key, prefix, args.jobs, env, contract)
+            validate_libghostty_vt_sdk(prefix, builds, cmake, env, version, cross)
             continue
         if key == 'openssl':
             if (prefix / 'lib/libssl.a').exists():

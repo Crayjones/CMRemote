@@ -157,9 +157,9 @@ class DependencyContract(unittest.TestCase):
 
     def test_ssh_dependencies_are_exact_and_licensed(self):
         lock = json.loads((ROOT / 'dependencies.lock.json').read_text())
-        for key, version in (('russh', '0.64.1'), ('tokio', '1.48.0'), ('libvterm', '0.3.3')):
+        for key, version in (('russh', '0.65.4'), ('psrp-rs', '5.1.1'), ('winrm-rs', '3.1.0'), ('tokio', '1.48.0'), ('libghostty-vt', '1.1.0'), ('zig', '0.17.1')):
             self.assertEqual(lock['versions'][key], version)
-        for key in ('russh', 'libvterm'):
+        for key in ('russh', 'psrp-rs', 'winrm-rs', 'libghostty-vt', 'libghostty-vt-deps'):
             artifact = lock['artifacts'][key]
             self.assertTrue(artifact['url'].startswith('https://'))
             self.assertEqual(len(artifact['sha256']), 64)
@@ -167,34 +167,81 @@ class DependencyContract(unittest.TestCase):
                    for key, files in verify.SSH_API.items()}
         verify.verify_ssh_api(sources)
         broken = copy.deepcopy(sources)
-        del broken['libvterm']['LICENSE']
+        del broken['libghostty-vt']['LICENSE']
         with self.assertRaises(ValueError): verify.verify_ssh_api(broken)
+
+    def test_vendored_winrm_crates_change_only_what_they_list(self):
+        import tempfile
+        cargo = (ROOT / 'Cargo.toml').read_text()
+        lock = json.loads((ROOT / 'dependencies.lock.json').read_text())
+        for name, patched in verify.VENDORED_CRATES.items():
+            self.assertIn(name + ' = { path = "vendor/' + name + '" }', cargo)
+            self.assertIn(lock['artifacts'][name]['sha256'], (ROOT / 'vendor' / name / 'SOURCE-PROVENANCE').read_text())
+            archived = {**{path: b'upstream' for path in patched}, 'LICENSE-MIT': b'license'}
+            with tempfile.TemporaryDirectory() as directory:
+                copy = Path(directory)
+                for path, data in archived.items():
+                    (copy / path).parent.mkdir(parents=True, exist_ok=True)
+                    (copy / path).write_bytes(data + (b' // CMRemote patch' if path in patched else b''))
+                (copy / 'SOURCE-PROVENANCE').write_text(' '.join(patched))
+                verify.verify_vendored(name, archived, copy)
+                for path, data, message in (('LICENSE-MIT', b'other', 'unlisted change'), (sorted(patched)[0], b'other', 'unmarked patch'),
+                                            (sorted(patched)[0], b'upstream', 'missing or unmarked'), ('added.rs', b'', 'differ from the archive')):
+                    original = (copy / path).read_bytes() if (copy / path).exists() else None
+                    (copy / path).write_bytes(data)
+                    with self.subTest(name=name, path=path), self.assertRaisesRegex(ValueError, message):
+                        verify.verify_vendored(name, archived, copy)
+                    if original is None: (copy / path).unlink()
+                    else: (copy / path).write_bytes(original)
 
     def test_ssh_frontend_dependencies_are_not_rdp_optional(self):
         cmake = (ROOT / 'CMakeLists.txt').read_text()
         before_rdp = cmake.split('if(RM_WITH_RDP)', 1)[0]
-        self.assertIn('find_package(VTerm 0.3.3 EXACT REQUIRED CONFIG)', before_rdp)
+        self.assertIn('find_package(ghostty-vt 1.1.0 EXACT REQUIRED CONFIG)', before_rdp)
         self.assertIn('Qt6::Network', before_rdp)
-        self.assertIn('VTerm::vterm', before_rdp)
+        self.assertIn('ghostty-vt::ghostty-vt-static', before_rdp)
         cargo = (ROOT / 'core/Cargo.toml').read_text()
-        self.assertIn('russh = { version = "=0.64.1", default-features = false, features = ["ring", "rsa"] }', cargo)
+        self.assertIn('russh = { version = "=0.65.4", default-features = false, features = ["ring", "rsa"] }', cargo)
         self.assertIn('tokio = { version = "=1.48.0"', cargo)
         resolver = (ROOT / 'scripts/resolve-dependencies.py').read_text()
         self.assertNotIn('russh_planned', resolver)
         self.assertNotIn('alacritty_terminal_planned', resolver)
         self.assertIn('rust-notice-', resolver)
 
-    def test_libvterm_static_build_contract(self):
-        adapter = (ROOT / 'cmake/libvterm/CMakeLists.txt').read_text()
-        for token in ('STATIC', 'C_STANDARD 99', 'POSITION_INDEPENDENT_CODE ON',
-                      'src/keyboard.c', 'src/screen.c', 'src/state.c',
-                      'include/vterm.h', 'share/licenses/libvterm', 'VTermConfig.cmake'):
-            self.assertIn(token, adapter)
-        self.assertNotIn('FetchContent', adapter)
-        self.assertNotIn('/usr/local', adapter)
-        dockerfile = (ROOT / 'Dockerfile').read_text()
-        self.assertIn('COPY cmake/libvterm/ ./cmake/libvterm/', dockerfile)
-        self.assertLess(dockerfile.index('COPY cmake/libvterm/'), dockerfile.index('scripts/bootstrap.py --platform linux'))
+    def test_libghostty_vt_static_build_contract(self):
+        spec = importlib.util.spec_from_file_location('bootstrap', ROOT / 'scripts/bootstrap.py')
+        bootstrap = importlib.util.module_from_spec(spec); spec.loader.exec_module(bootstrap)
+        # Remote bytes reach this parser, so its safety checks stay on in every build.
+        for target in ('aarch64-macos.14.4', 'x86_64-linux-gnu', 'x86_64-windows-gnu'):
+            options = bootstrap.libghostty_vt_options(target)
+            self.assertIn('-Doptimize=ReleaseSafe', options)
+            self.assertIn('-Dcpu=baseline', options)
+            self.assertIn('-Dtarget=' + target, options)
+            libraries = [name for name in bootstrap.libghostty_vt_files(target) if name.startswith('lib/') and '/cmake/' not in name]
+            self.assertEqual(libraries, ['lib/ghostty-vt-static.lib' if 'windows' in target else 'lib/libghostty-vt.a'])
+        self.assertEqual(bootstrap.libghostty_vt_target('macos', 'arm64', {'MACOSX_DEPLOYMENT_TARGET': '14.4'}), 'aarch64-macos.14.4')
+        self.assertEqual(bootstrap.libghostty_vt_target('linux', 'amd64', {}), 'x86_64-linux-gnu')
+        workflow = (ROOT / '.github/workflows/release.yml').read_text()
+        self.assertIn('MACOSX_DEPLOYMENT_TARGET: "14.4"', workflow)
+        self.assertEqual(bootstrap.libghostty_vt_target('macos', 'amd64', {}), 'x86_64-macos.14.4')
+        self.assertIn("'--system', packages", (ROOT / 'scripts/bootstrap.py').read_text())
+        self.assertNotIn('libvterm', (ROOT / 'Dockerfile').read_text())
+        lock = json.loads((ROOT / 'dependencies.lock.json').read_text())
+        for host in ('macos-arm64', 'macos-amd64', 'linux-arm64', 'linux-amd64'):
+            self.assertIn('-' + lock['versions']['zig'] + '.tar.xz', lock['artifacts']['zig-' + host]['url'])
+
+    def test_zig_runs_natively_under_rosetta(self):
+        import tempfile
+        spec = importlib.util.spec_from_file_location('bootstrap', ROOT / 'scripts/bootstrap.py')
+        bootstrap = importlib.util.module_from_spec(spec); spec.loader.exec_module(bootstrap)
+        with tempfile.TemporaryDirectory() as directory:
+            cpuinfo = Path(directory) / 'cpuinfo'
+            self.assertEqual(bootstrap.zig_host('linux-amd64', cpuinfo), 'linux-amd64')
+            cpuinfo.write_text('vendor_id\t: GenuineIntel\n')
+            self.assertEqual(bootstrap.zig_host('linux-amd64', cpuinfo), 'linux-amd64')
+            cpuinfo.write_text('vendor_id\t: VirtualApple\n')
+            self.assertEqual(bootstrap.zig_host('linux-amd64', cpuinfo), 'linux-arm64')
+            self.assertEqual(bootstrap.zig_host('macos-amd64', cpuinfo), 'macos-amd64')
 
     def test_ssh_linux_image_supplies_owned_key_fixture_generator(self):
         dev = (ROOT / 'Dockerfile').read_text().split(' AS rdp-fixture', 1)[0]
@@ -217,7 +264,7 @@ class DependencyContract(unittest.TestCase):
         self.assertIn('LOCAL_UID: "${LOCAL_UID:-1001}"', compose)
         self.assertIn('LOCAL_GID: "${LOCAL_GID:-1001}"', compose)
 
-    def test_libvterm_existing_sdk_upgrade(self):
+    def test_libghostty_vt_existing_sdk_upgrade(self):
         import tempfile
         from unittest.mock import patch
         spec = importlib.util.spec_from_file_location('bootstrap', ROOT / 'scripts/bootstrap.py')
@@ -225,25 +272,31 @@ class DependencyContract(unittest.TestCase):
         base = ROOT / 'build' / ('macos' if os.uname().sysname == 'Darwin' else 'linux') / 'test-data'
         base.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=base) as directory:
-            prefix = Path(directory) / 'prefix'; prefix.mkdir()
-            source = Path(directory) / 'source'; source.mkdir()
-            build = Path(directory) / 'build'
-            contract = {'version': '0.3.3', 'arch': 'arm64', 'source': 'owned-source'}
-            def install(*args, **kwargs):
-                if '--install' in args:
-                    for name in bootstrap.LIBVTERM_FILES:
-                        path = prefix / name; path.parent.mkdir(parents=True, exist_ok=True)
-                        path.write_bytes(b'owned libvterm output')
-            with patch.object(bootstrap, 'run', side_effect=install) as run, \
-                 patch.object(bootstrap, 'validate_libvterm_sdk') as probe:
-                bootstrap.install_libvterm(source, build, prefix, 'cmake', 2, {}, contract)
-                self.assertEqual(run.call_count, 3)
-                bootstrap.install_libvterm(source, build, prefix, 'cmake', 2, {}, contract)
-                self.assertEqual(run.call_count, 3)
-                self.assertEqual(probe.call_count, 2)
-                (prefix / 'lib/libvterm.a').write_bytes(b'changed library')
-                bootstrap.install_libvterm(source, build, prefix, 'cmake', 2, {}, contract)
-                self.assertEqual(run.call_count, 6)
+            root = Path(directory); prefix = root / 'prefix'; (prefix / 'lib').mkdir(parents=True)
+            source = root / 'source'; zig = root / 'zig-owned'; packages = root / 'packages'; build = root / 'build'
+            for path in (source, source / 'pkg/simdutf/vendor', zig, *(packages / name for name in 'abcd')):
+                path.mkdir(parents=True, exist_ok=True); (path / 'LICENSE').write_text('owned notice ' + path.name)
+            contract = {'version': '1.1.0', 'source': 'owned-source', 'target': 'aarch64-macos.14.4', 'options': ['-Downed']}
+            def install(*args, cwd=None, env=None):
+                self.assertEqual(Path(cwd), source)
+                self.assertIn('--system', args)
+                for name in ('ZIG_GLOBAL_CACHE_DIR', 'ZIG_LOCAL_CACHE_DIR'): self.assertTrue(env[name].startswith(str(build)))
+                stage = Path(args[args.index('--prefix') + 1])
+                for name in bootstrap.libghostty_vt_files(contract['target']):
+                    if name.startswith('share/'): continue
+                    path = stage / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(b'owned output')
+                (stage / 'lib/libghostty-vt.dylib').write_bytes(b'owned shared library')
+            def bootstrap_once(): bootstrap.install_libghostty_vt(source, packages, zig / 'zig', build, prefix, 2, {}, contract)
+            with patch.object(bootstrap, 'run', side_effect=install) as run:
+                bootstrap_once(); self.assertEqual(run.call_count, 1)
+                bootstrap_once(); self.assertEqual(run.call_count, 1)
+                (prefix / 'lib/libghostty-vt.a').write_bytes(b'changed library')
+                bootstrap_once(); self.assertEqual(run.call_count, 2)
+                contract['version'] = '1.1.1'
+                bootstrap_once(); self.assertEqual(run.call_count, 3)
+            self.assertFalse((prefix / 'lib/libghostty-vt.dylib').exists())
+            notices = (prefix / 'share/licenses/libghostty-vt/THIRD-PARTY.txt').read_text()
+            for name in ('simdutf / LICENSE', 'zig-owned / LICENSE', 'a / LICENSE', 'd / LICENSE'): self.assertIn(name, notices)
 
     def test_https_fetch_fallback_keeps_tls_verification(self):
         from unittest.mock import patch
@@ -269,7 +322,7 @@ class DependencyContract(unittest.TestCase):
             curl.assert_not_called()
         with self.assertRaises(ValueError): verify.download('http://fixture.invalid/source')
 
-    def test_libvterm_package_contains_notice_without_sdk_runtime(self):
+    def test_libghostty_vt_package_contains_notice_without_sdk_runtime(self):
         import tempfile
         from unittest.mock import patch
         import sys
@@ -285,20 +338,23 @@ class DependencyContract(unittest.TestCase):
         base = ROOT / 'build' / ('macos' if os.uname().sysname == 'Darwin' else 'linux') / 'test-data'
         with tempfile.TemporaryDirectory(dir=base) as directory:
             native = Path(directory) / 'native'; native.mkdir()
-            notice = native / 'share/licenses/libvterm/LICENSE'; notice.parent.mkdir(parents=True)
+            notice = native / 'share/licenses/libghostty-vt/LICENSE'; notice.parent.mkdir(parents=True)
             notice.write_text('owned synthetic MIT notice')
-            archive = native / 'lib/libvterm.a'; archive.parent.mkdir(); archive.write_bytes(b'static SDK archive')
-            contract = {'version': lock['versions']['libvterm'], 'source': lock['artifacts']['libvterm']['sha256']}
-            bootstrap.record_dependency(native, 'libvterm', contract, ['share/licenses/libvterm/LICENSE'])
+            bundled = notice.with_name('THIRD-PARTY.txt'); bundled.write_text('owned bundled notices')
+            archive = native / 'lib/libghostty-vt.a'; archive.parent.mkdir(); archive.write_bytes(b'static SDK archive')
+            contract = {'version': lock['versions']['libghostty-vt'], 'source': lock['artifacts']['libghostty-vt']['sha256'],
+                        'packages': lock['artifacts']['libghostty-vt-deps']['sha256']}
+            bootstrap.record_dependency(native, 'libghostty-vt', contract, ['share/licenses/libghostty-vt/LICENSE', 'share/licenses/libghostty-vt/THIRD-PARTY.txt'])
             for host, relative in (('macos', 'Contents/Resources/third-party'), ('linux', 'share/third-party')):
                 destination = Path(directory) / host
-                package.stage_libvterm_notice(native, destination, host)
-                self.assertEqual((destination / relative / 'libvterm-LICENSE.txt').read_bytes(), notice.read_bytes())
-                self.assertEqual(list(destination.rglob('libvterm.a')), [])
-                self.assertEqual(list(destination.rglob('vterm.h')), [])
-            notice.write_text('changed notice')
+                package.stage_libghostty_vt_notice(native, destination, host)
+                self.assertEqual((destination / relative / 'libghostty-vt-LICENSE.txt').read_bytes(), notice.read_bytes())
+                self.assertEqual((destination / relative / 'libghostty-vt-THIRD-PARTY.txt').read_bytes(), bundled.read_bytes())
+                self.assertEqual(list(destination.rglob('libghostty-vt.a')), [])
+                self.assertEqual(list(destination.rglob('vt.h')), [])
+            bundled.write_text('changed notice')
             with self.assertRaisesRegex(RuntimeError, 'notice'):
-                package.stage_libvterm_notice(native, Path(directory) / 'rejected', 'linux')
+                package.stage_libghostty_vt_notice(native, Path(directory) / 'rejected', 'linux')
 
     def test_rust_notices_require_locked_sources_and_complete_licenses(self):
         import hashlib
@@ -339,6 +395,15 @@ class DependencyContract(unittest.TestCase):
             crate.write_bytes(b'changed crate')
             with self.assertRaisesRegex(ValueError, 'checksum'):
                 notices.collect(metadata, lock, home, {}, home)
+            # Only the reviewed copies in vendor/ may replace registry crates.
+            vendored = {'name': 'winrm-rs', 'version': '3.1.0', 'license': 'MIT OR Apache-2.0', 'source': None,
+                        'manifest_path': str(ROOT / 'vendor/winrm-rs/Cargo.toml')}
+            records = notices.collect({'packages': [vendored]}, lock, home, {'winrm-rs': {'sha256': digest}}, home)
+            self.assertEqual(records[0]['checksum'], digest)
+            self.assertLessEqual({'LICENSE-MIT', 'LICENSE-APACHE', 'SOURCE-PROVENANCE'}, set(records[0]['notices']))
+            for change in ({'manifest_path': str(home / 'winrm-rs/Cargo.toml')}, {'version': '3.1.1'}, {'name': 'other'}):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    notices.collect({'packages': [{**vendored, **change}]}, lock, home, {'winrm-rs': {'sha256': digest}}, home)
 
     def test_verifier_preserves_environment(self):
         before = dict(os.environ)

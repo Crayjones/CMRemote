@@ -16,6 +16,6 @@ LibVNCClient 0.9.15  GPL-2.0-or-later; LibVNCClient-COPYING.txt
 
 OpenH264 is not included. CMRemote downloads Cisco's prebuilt binary at runtime;
 Cisco's binary license is OpenH264-Cisco-BINARY_LICENSE.txt.
-libvterm, Rust crates and mRemoteNG assets have their own notices
+libghostty-vt, Rust crates and mRemoteNG assets have their own notices
 in this directory. Exact pinned versions are in dependency-versions.json.
 CMRemote's source, including build scripts, is at https://github.com/Crayjones/CMRemote.

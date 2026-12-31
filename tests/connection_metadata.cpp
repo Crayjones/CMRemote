@@ -42,7 +42,7 @@ private slots:
         auto tooMany = expectedBinding(); const auto n = qToBigEndian(quint32(1025)); tooMany.replace(28, 4, reinterpret_cast<const char*>(&n), 4);
         auto protocol = expectedBinding(); protocol[96] = char(2);
         auto oversized = expectedBinding(); const auto large = qToBigEndian(quint32(1025)); oversized.replace(97, 4, reinterpret_cast<const char*>(&large), 4);
-        auto version = expectedBinding(); version[11] = char(4);
+        auto version = expectedBinding(); version[11] = char(5);
         for (const auto& bad : {tooMany, protocol, oversized, version, expectedBinding().left(31), expectedBinding() + 'x', QByteArray(ConnectionMetadata::MaxPayload + 1, 'x')})
             QVERIFY(!ConnectionMetadata::decodeBindings(Secret(bad), FileId));
         ConnectionBindings two{FileId, {{Profile, Profile, QByteArray(32, 'h'), target()}, {Other, Profile, QByteArray(32, 'h'), target()}}};
@@ -97,6 +97,18 @@ private slots:
         auto withUser = vnc; withUser.username = "inactive"; saved.records[0].target = withUser; QVERIFY(!ConnectionMetadata::encodeBindings(saved));
         auto older = view(*encoded); older[11] = char(2);
         QVERIFY(!ConnectionMetadata::decodeBindings(Secret(older), FileId));
+    }
+    void winrmBindingV4KeepsHttpsAndHttpApart() {
+        auto https = sessionTarget(QJsonObject{{"protocol", "winrm"}, {"host", "localhost"}, {"port", 5986}, {"username", "someone"}, {"domain", "EXAMPLE"}, {"winrm_https", true}});
+        QVERIFY(https.winrmHttps); auto http = https; http.winrmHttps = false; QVERIFY(!https.sameAccount(http));
+        ConnectionBindings saved{FileId, {{Profile, Profile, QByteArray(32, 'w'), https}, {Other, Other, QByteArray(32, 'x'), http}}};
+        const auto encoded = ConnectionMetadata::encodeBindings(saved); QVERIFY(encoded); QCOMPARE(qFromBigEndian<quint32>(encoded->data() + 8), quint32(4));
+        const auto decoded = ConnectionMetadata::decodeBindings(*encoded, FileId); QVERIFY(decoded);
+        for (const auto& record : decoded->records) QVERIFY(record.target.sameAccount(record.consumer == Profile ? https : http));
+        auto rdp = https; rdp.protocol = "rdp"; QVERIFY(!https.sameAccount(rdp));
+        auto otherDomain = https; otherDomain.domain = "OTHER"; QVERIFY(!https.sameAccount(otherDomain));
+        for (const auto version : {char(3), char(5)}) { auto changed = view(*encoded); changed[11] = version; QVERIFY(!ConnectionMetadata::decodeBindings(Secret(changed), FileId)); }
+        auto unknown = view(*encoded); unknown[96] = char(6); QVERIFY(!ConnectionMetadata::decodeBindings(Secret(unknown), FileId));
     }
     void credentialBindingsRejectSwapsAndRequireImportConsent() {
         const Secret master(QByteArray("synthetic XML master"));

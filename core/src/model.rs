@@ -4,11 +4,11 @@ use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Protocol { Rdp, Ssh, Vnc, Unsupported }
+pub enum Protocol { Rdp, Ssh, Vnc, Winrm, Unsupported }
 
 impl Protocol {
-    pub fn port(self) -> u16 { match self { Self::Rdp => 3389, Self::Ssh => 22, Self::Vnc => 5900, Self::Unsupported => 0 } }
-    pub fn name(self) -> &'static str { match self { Self::Rdp => "rdp", Self::Ssh => "ssh", Self::Vnc => "vnc", Self::Unsupported => "unsupported" } }
+    pub fn port(self) -> u16 { match self { Self::Rdp => 3389, Self::Ssh => 22, Self::Vnc => 5900, Self::Winrm => 5985, Self::Unsupported => 0 } }
+    pub fn name(self) -> &'static str { match self { Self::Rdp => "rdp", Self::Ssh => "ssh", Self::Vnc => "vnc", Self::Winrm => "winrm", Self::Unsupported => "unsupported" } }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +159,9 @@ pub struct Overrides {
     pub ssh_key_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view_only: Option<bool>,
+    // WinRM over HTTPS instead of HTTP, the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winrm_https: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub smart_size: Option<VncSmartSize>,
 }
@@ -284,6 +287,15 @@ pub fn validate_ssh_target(host: &str, port: u16, username: &str, key_path: &str
     Ok(())
 }
 
+/// WinRM signs in with a Windows account, so the account rules are RDP's.
+pub fn validate_winrm_target(host: &str, port: u16, username: &str, domain: &str) -> Result<(), String> {
+    if host.is_empty() || host.len() > 4096 || host.chars().any(|c| c.is_whitespace() || c.is_control())
+        || host.contains(['/', '\\', '@', '#', '?', '[', ']'])
+        || (host.contains(':') && host.parse::<std::net::Ipv6Addr>().is_err()) { return Err("Invalid WinRM host".into()); }
+    if port == 0 { return Err("Port must be 1–65535".into()); }
+    validate_account(username, domain)
+}
+
 pub fn validate_vnc_target(host: &str, port: u16) -> Result<(), String> {
     if host.is_empty() || host.len() > 4096 || host.chars().any(|c| c.is_whitespace() || c.is_control())
         || host.contains(['/', '\\', '@', '#', '?', '[', ']'])
@@ -345,6 +357,7 @@ pub struct Effective {
     pub ssh_auth: SshAuth,
     pub ssh_key_path: String,
     pub view_only: bool,
+    pub winrm_https: bool,
     pub smart_size: VncSmartSize,
     pub sources: HashMap<String, String>,
     pub unsupported: Vec<NativeUnsupported>,
@@ -425,14 +438,15 @@ impl Document {
             apply!(cache_bitmaps); apply!(wallpaper); apply!(themes); apply!(font_smoothing); apply!(full_resolution); apply!(scale_factor);
             apply!(security_protocol); apply!(server_auth); apply!(use_credssp); apply!(idle_minutes); apply!(load_balance_info);
             apply!(gateway_usage); apply!(gateway_host); apply!(gateway_port); apply!(gateway_username); apply!(gateway_domain); apply!(gateway_credentials); apply!(sound); apply!(clipboard); apply!(shared_folder);
-            apply!(ssh_auth); apply!(ssh_key_path); apply!(view_only); apply!(smart_size);
+            apply!(ssh_auth); apply!(ssh_key_path); apply!(view_only); apply!(smart_size); apply!(winrm_https);
         }
         let protocol = overrides.protocol.unwrap_or(Protocol::Rdp);
-        for field in ["protocol", "host", "port", "username", "description", "icon", "domain", "console_session", "resolution", "automatic_resize", "color_depth", "cache_bitmaps", "wallpaper", "themes", "font_smoothing", "full_resolution", "scale_factor", "security_protocol", "server_auth", "use_credssp", "idle_minutes", "load_balance_info", "gateway_usage", "gateway_host", "gateway_port", "gateway_username", "gateway_domain", "gateway_credentials", "sound", "clipboard", "shared_folder", "ssh_auth", "ssh_key_path", "view_only", "smart_size"] {
+        let winrm_https = overrides.winrm_https.unwrap_or(false);
+        for field in ["protocol", "host", "port", "username", "description", "icon", "domain", "console_session", "resolution", "automatic_resize", "color_depth", "cache_bitmaps", "wallpaper", "themes", "font_smoothing", "full_resolution", "scale_factor", "security_protocol", "server_auth", "use_credssp", "idle_minutes", "load_balance_info", "gateway_usage", "gateway_host", "gateway_port", "gateway_username", "gateway_domain", "gateway_credentials", "sound", "clipboard", "shared_folder", "ssh_auth", "ssh_key_path", "view_only", "smart_size", "winrm_https"] {
             sources.entry(field.into()).or_insert("default".into());
         }
         Ok(Effective {
-            protocol, host: overrides.host.unwrap_or_default(), port: overrides.port.unwrap_or_else(|| protocol.port()),
+            protocol, host: overrides.host.unwrap_or_default(), port: overrides.port.unwrap_or_else(|| if protocol == Protocol::Winrm && winrm_https { 5986 } else { protocol.port() }),
             username: overrides.username.unwrap_or_default(), description: overrides.description.unwrap_or_default(), icon: overrides.icon.unwrap_or_default(), domain: overrides.domain.unwrap_or_default(),
             console_session: overrides.console_session.unwrap_or(false), resolution: overrides.resolution.unwrap_or_default(), automatic_resize: overrides.automatic_resize.unwrap_or(true),
             color_depth: overrides.color_depth.unwrap_or_default(), cache_bitmaps: overrides.cache_bitmaps.unwrap_or(false),
@@ -445,6 +459,7 @@ impl Document {
             gateway_username: overrides.gateway_username.unwrap_or_default(), gateway_domain: overrides.gateway_domain.unwrap_or_default(),
             gateway_credentials: overrides.gateway_credentials.unwrap_or_default(), sound: overrides.sound.unwrap_or_default(), clipboard: overrides.clipboard.unwrap_or(clipboard_default),
             shared_folder: overrides.shared_folder.unwrap_or_default(), ssh_auth: overrides.ssh_auth.unwrap_or_default(), ssh_key_path: overrides.ssh_key_path.unwrap_or_default(), view_only: overrides.view_only.unwrap_or(false),
+            winrm_https,
             smart_size: overrides.smart_size.unwrap_or_default(), sources, unsupported,
         })
     }

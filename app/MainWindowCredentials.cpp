@@ -72,12 +72,12 @@ void MainWindow::promptCredentials(Attempt attempt) {
     }
     PromptCredentialProvider provider;
     const bool freshTemporary = attempt->profile.isEmpty() && !attempt->replacing;
-    credentialDialog_ = provider.request(credentialHost(), {attempt->target.endpoint(), attempt->target.username, !attempt->replacing || !attempt->profile.isEmpty(), attempt->target.domain, true, freshTemporary},
+    credentialDialog_ = provider.request(credentialHost(), {attempt->target.endpoint(), attempt->target.username, !attempt->replacing || !attempt->profile.isEmpty(), attempt->target.domain, attempt->target.protocol == "rdp", freshTemporary, attempt->target.protocol},
         [this, attempt](std::optional<TransientCredentials> credentials) {
             if (!validAttempt(attempt)) return; credentialDialog_.clear();
             if (!credentials) { cancelCredentials(); return; }
             auto target = attempt->target; target.username = credentials->username; target.domain = credentials->domain;
-            if (!normalizeSessionTarget(target)) { cancelCredentials(); fail("Invalid RDP username or target."); return; }
+            if (!normalizeSessionTarget(target)) { cancelCredentials(); fail("Invalid " + protocolLabel(target.protocol) + " username or target."); return; }
             attempt->save = credentials->save;
             if (attempt->save && !credentials->password.isEmpty()) attempt->savePassword = Secret(credentials->password);
             attempt->credentials = std::move(credentials); finishCredentials(attempt);
@@ -119,10 +119,16 @@ void MainWindow::finishCredentials(Attempt attempt) {
     if (!attempt->credentials) return;
     auto target = attempt->target;
     if (!attempt->replacing || !attempt->profile.isEmpty()) { target.username = attempt->credentials->username; target.domain = attempt->credentials->domain; }
-    const auto normalized = normalizeSessionTarget(target); if (!normalized) { cancelCredentials(); fail("Invalid RDP username or target."); return; }
+    const auto normalized = normalizeSessionTarget(target); if (!normalized) { cancelCredentials(); fail("Invalid " + protocolLabel(target.protocol) + " username or target."); return; }
+    std::optional<rust::Box<rm::ssh::Authentication>> password;
+    if (normalized->protocol == "winrm") {
+        if (normalized->username.isEmpty()) { cancelCredentials(); fail("WinRM requires a username."); return; }
+        try { password = sshPasswordAuthentication(Secret(std::move(attempt->credentials->password))); }
+        catch (const std::exception&) { cancelCredentials(); fail("The WinRM password must be at most 4096 UTF-8 bytes."); return; }
+    }
     clearCredentialDialog(); credentialAttempt_.reset(); credentialPage_.clear();
     auto credentials = std::move(attempt->credentials); attempt->credentials.reset();
-    attachSession(attempt->profile, *normalized, false, attempt->owner, attempt->page, std::move(credentials), attempt->document);
+    attachSession(attempt->profile, *normalized, false, attempt->owner, attempt->page, std::move(credentials), attempt->document, std::move(password));
     saveAttempt(attempt, *normalized); updateFileActions();
     if (folderConnect_) QTimer::singleShot(0, this, [this] { continueFolderConnect(); });
 }

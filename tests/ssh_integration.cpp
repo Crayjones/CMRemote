@@ -19,6 +19,7 @@
 #include <QContextMenuEvent>
 #include <QMenu>
 #include <QTabBar>
+#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QFile>
@@ -288,6 +289,26 @@ private slots:
         QCOMPARE(pane->id(), session); QVERIFY(pane->target() == target); QCOMPARE(authCount(), authenticated); QCOMPARE(window.sessionCount(), size_t(1));
         QCOMPARE(contents(path), xmlBytes); QCOMPARE(contents(trust), trustBytes); QCOMPARE(contents(settings), settingsBytes);
         QCOMPARE(endpoint->reads, 0); QCOMPARE(endpoint->writes, 0); QCOMPARE(endpoint->watches, 0);
+        window.close(); QTRY_VERIFY(!window.isVisible());
+    }
+    void sshRemoteCopyThroughShell() {
+        QTemporaryDir directory(temporaryPath()); QVERIFY(directory.isValid()); const auto path = directory.filePath("connections.xml"); QVERIFY(fixture(path));
+        auto endpoint = std::make_shared<TestClipboardEndpoint>();
+        MainWindow window(path, true, nullptr, endpoint, directory.filePath("trust.json"), directory.filePath("appearance.json"), directory.filePath("preferences.json"));
+        QVERIFY(show(window)); auto* pane = launch(window); QVERIFY(pane); QVERIFY(approve(pane)); QVERIFY(ready(pane)); auto* view = pane->findChild<TerminalView*>();
+        view->setFocus(); QTRY_VERIFY(view->hasFocus());
+        const auto copy = [&](const QString& text) { command(view, "printf '\\033]52;c;%s\\007' \"$(printf '" + text + "' | base64)\"; printf '" + text + "' > marker"); };
+        copy("refused"); QTRY_COMPARE(oracle("/marker").value("text").toString(), QString("refused")); QTest::qWait(200); QCOMPARE(endpoint->writes, 0);
+        window.findChild<QAction*>("actionTerminalAppearance")->trigger(); QTRY_VERIFY(window.findChild<OptionsDialog*>());
+        auto* dialog = window.findChild<OptionsDialog*>(); auto* box = dialog->findChild<QCheckBox*>("remoteCopy"); QVERIFY(box && !box->isChecked());
+        box->setChecked(true); dialog->accept(); QTRY_VERIFY(!window.findChild<OptionsDialog*>());
+        QVERIFY(show(window)); view->setFocus(); QTRY_VERIFY(view->hasFocus());
+        copy("allowed"); QTRY_COMPARE(endpoint->text.value_or(QString()), QString("allowed"));
+        // tmux forwards its own copies to a terminal that supports them, without configuration.
+        command(view, "tmux -L owned-copy -f /dev/null new-session -s owned"); QTRY_VERIFY(view->screen()->alternate()); QTest::qWait(500);
+        command(view, "tmux -L owned-copy set-buffer -w 'copied in tmux'"); QTRY_COMPARE(endpoint->text.value_or(QString()), QString("copied in tmux"));
+        command(view, "tmux -L owned-copy kill-server"); QTRY_VERIFY(!view->screen()->alternate());
+        QCOMPARE(endpoint->reads, 0); QCOMPARE(endpoint->watches, 0);
         window.close(); QTRY_VERIFY(!window.isVisible());
     }
     void sshScrollbackDragSelectionThroughShell() {

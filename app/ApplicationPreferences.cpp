@@ -21,11 +21,12 @@ PreferenceReply access(const QString& path, bool write, PreferenceValues values)
             (object.contains("show_panels") && !object.value("show_panels").isBool()) ||
             (object.contains("command_as_control") && !object.value("command_as_control").isBool()) ||
             (object.contains("auto_update") && !object.value("auto_update").isBool()) ||
+            (object.contains("remote_copy") && !object.value("remote_copy").isBool()) ||
             (object.contains("theme") && !QStringList{"system", "light", "dark"}.contains(object.value("theme").toString())) ||
             (object.contains("style") && !QStringList{"modern", "classic"}.contains(object.value("style").toString()))) {
             reply.result = {false, "Application preferences are invalid. The file was not changed.", {}}; return reply;
         }
-        for (auto it = object.begin(); it != object.end(); ++it) if (!QStringList{"version", "categorized", "property_help", "quick_connect", "lock_toolbars", "connection_defaults", "openh264", "show_panels", "command_as_control", "auto_update", "theme", "style"}.contains(it.key())) {
+        for (auto it = object.begin(); it != object.end(); ++it) if (!QStringList{"version", "categorized", "property_help", "quick_connect", "lock_toolbars", "connection_defaults", "openh264", "show_panels", "command_as_control", "auto_update", "theme", "style", "remote_copy"}.contains(it.key())) {
             reply.result = {false, "Application preferences contain unsupported fields. The file was not changed.", {}}; return reply;
         }
         ConnectionDefaults defaults;
@@ -35,7 +36,8 @@ PreferenceReply access(const QString& path, bool write, PreferenceValues values)
             defaults = *parsed;
         }
         if (!write) reply.values = {object.value("categorized").toBool(), object.value("property_help").toBool(), object.value("quick_connect").toBool(), object.value("lock_toolbars").toBool(), defaults, object.value("openh264").toBool(true),
-            object.value("command_as_control").toBool(false), object.value("auto_update").toBool(true), object.value("theme").toString("light"), object.value("style").toString("classic")};
+            object.value("command_as_control").toBool(false), object.value("auto_update").toBool(true), object.value("theme").toString("light"), object.value("style").toString("classic"),
+            object.value("remote_copy").toBool(false)};
     }
     if (write) {
         if (!QStringList{"system", "light", "dark"}.contains(values.theme)) { reply.result = {false, "The theme is invalid. The file was not changed.", {}}; return reply; }
@@ -44,7 +46,8 @@ PreferenceReply access(const QString& path, bool write, PreferenceValues values)
         const auto encoded = QJsonDocument(QJsonObject{{"version", 1}, {"categorized", values.categorized},
             {"property_help", values.propertyHelp}, {"quick_connect", values.quickConnect}, {"lock_toolbars", values.lockToolbars},
             {"connection_defaults", values.defaults.json()}, {"openh264", values.openh264},
-            {"command_as_control", values.commandAsControl}, {"auto_update", values.autoUpdate}, {"theme", values.theme}, {"style", values.style}}).toJson(QJsonDocument::Compact);
+            {"command_as_control", values.commandAsControl}, {"auto_update", values.autoUpdate}, {"theme", values.theme}, {"style", values.style},
+            {"remote_copy", values.remoteCopy}}).toJson(QJsonDocument::Compact);
         if (bytes != encoded) reply.result = file.replace(encoded, 65536, "application preferences");
     }
     return reply;

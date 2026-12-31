@@ -3,7 +3,7 @@
  <class>OptionsDialog</class>
  <widget class="QDialog" name="OptionsDialog">
   <property name="windowTitle"><string>Settings</string></property>
-  <property name="minimumSize"><size><width>720</width><height>560</height></size></property>
+  <property name="minimumSize"><size><width>720</width><height>640</height></size></property>
   <layout class="QVBoxLayout" name="layout">
    <item><layout class="QHBoxLayout" name="pagesLayout">
     <item><widget class="QListWidget" name="categories">
@@ -31,6 +31,8 @@
      <widget class="QWidget" name="terminalPage"><layout class="QVBoxLayout" name="terminalLayout">
       <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property>
       <property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
+      <item><widget class="QCheckBox" name="remoteCopy"><property name="text"><string>Let remote programs copy text to this computer's clipboard</string></property></widget></item>
+      <item><widget class="QLabel" name="remoteCopyHelp"><property name="text"><string>For tmux, Neovim and other programs that copy with OSC 52, in the SSH tab you are using. They can never read the clipboard. Any server you connect to can then replace what you copied, so check text before pasting it into a shell.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
      </layout></widget>
      <widget class="QWidget" name="panelsPage"><layout class="QVBoxLayout" name="panelsLayout">
       <item><widget class="QLabel" name="panelsTitle"><property name="text"><string>Toolbars</string></property></widget></item>
@@ -50,8 +52,8 @@
       <item><widget class="QLabel" name="keyboardTitle"><property name="text"><string>Keyboard</string></property></widget></item>
       <item><widget class="QCheckBox" name="commandAsControl"><property name="text"><string>Command key sends Control (Control key sends Windows)</string></property></widget></item>
       <item><widget class="QLabel" name="commandAsControlHelp"><property name="text"><string>Applies to RDP and VNC desktops. When off, Control sends Control and Command sends the Windows/Super key.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-      <item><widget class="QLabel" name="vncTitle"><property name="text"><string>VNC certificates</string></property></widget></item>
-      <item><widget class="QLabel" name="vncHelp"><property name="text"><string>Servers using a VeNCrypt X509 type are verified like websites: certificate authorities your system trusts (Keychain on macOS) are always accepted, and the certificate must name the host you connect to. Import a private certificate authority to trust every server it issued. Changes here are saved immediately.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+      <item><widget class="QLabel" name="vncTitle"><property name="text"><string>Server certificates</string></property></widget></item>
+      <item><widget class="QLabel" name="vncHelp"><property name="text"><string>WinRM servers over HTTPS and VNC servers using a VeNCrypt X509 type are verified like websites: certificate authorities your system trusts (Keychain on macOS) are always accepted, and the certificate must name the host you connect to. Import a private certificate authority to trust every server it issued. Changes here are saved immediately.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
       <item><widget class="QLabel" name="vncAuthoritiesTitle"><property name="text"><string>Imported certificate authorities</string></property></widget></item>
       <item><widget class="QListWidget" name="vncAuthorities"><property name="maximumSize"><size><width>16777215</width><height>88</height></size></property></widget></item>
       <item><layout class="QHBoxLayout" name="vncAuthorityButtons">

@@ -773,7 +773,7 @@ private slots:
     void dropdownSelectionCommitsOnce() {
         QTemporaryDir dir; const auto path = dir.filePath("p"); SaveWindow window(path, true); OPEN_CONNECTION(window);
         QVERIFY(gridLocal(window, "port")); QCOMPARE(gridValue(window, "port").toInt(), 3389);
-        const auto writes = window.writes(); auto* combo = qobject_cast<QComboBox*>(gridEditor(window, "protocol")); QVERIFY(combo); QCOMPARE(combo->count(), 3);
+        const auto writes = window.writes(); auto* combo = qobject_cast<QComboBox*>(gridEditor(window, "protocol")); QVERIFY(combo); QCOMPARE(combo->count(), 4);
         QTest::keyClick(combo, Qt::Key_Down); QTest::keyClick(combo, Qt::Key_Return);
         QTRY_COMPARE(gridValue(window, "protocol").toString(), QString("ssh")); QVERIFY(waitGridSaved(window)); QCOMPARE(window.writes(), writes + 1);
         const auto saved = storedXml(path)["profiles"].toArray().first().toObject()["overrides"].toObject();

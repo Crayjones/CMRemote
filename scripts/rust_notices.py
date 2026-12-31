@@ -15,15 +15,22 @@ REVIEWED_LICENSES = {
     'MIT OR Apache-2.0 OR BSD-1-Clause', 'MIT OR Apache-2.0 OR LGPL-2.1-or-later',
     '0BSD OR MIT OR Apache-2.0', 'Unlicense', 'MIT OR Zlib OR Apache-2.0',
     'Apache-2.0 AND ISC', '(MIT OR Apache-2.0) AND Unicode-3.0',
-    'Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT',
+    'Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT', 'Apache-2.0 OR ISC OR MIT',
+    'Unicode-3.0', 'CDLA-Permissive-2.0',
 }
 UPSTREAM_NOTICES = {
     ('delegate', '0.13.5'): ['rust-notice-delegate-apache', 'rust-notice-delegate-mit'],
+    ('jni', '0.22.5'): ['rust-notice-jni-apache', 'rust-notice-jni-mit'],
+    ('jni-macros', '0.22.5'): ['rust-notice-jni-apache', 'rust-notice-jni-mit'],
+    ('jni-sys-macros', '0.4.1'): ['rust-notice-jni-sys-apache', 'rust-notice-jni-sys-mit'],
     ('pageant', '0.2.4'): ['rust-notice-pageant'],
-    ('russh', '0.64.1'): ['rust-notice-russh'],
+    ('russh', '0.65.4'): ['rust-notice-russh'],
     ('russh-cryptovec', '0.62.0'): ['rust-notice-russh-cryptovec'],
     ('russh-util', '0.52.0'): ['rust-notice-russh-util'],
+    ('rustls-platform-verifier-android', '0.2.0'): ['rust-notice-rustls-platform-verifier-apache', 'rust-notice-rustls-platform-verifier-mit'],
 }
+# Patched copies in vendor/. scripts/verify-dependencies.py compares them with their archives.
+VENDORED = {'psrp-rs': '5.1.1', 'winrm-rs': '3.1.0'}
 
 
 def lock_checksums(data):
@@ -62,6 +69,18 @@ def archive_notices(crate, name, version, expected):
     return notices
 
 
+def vendored_notices(name, package, artifacts):
+    directory = ROOT / 'vendor' / name
+    if package['version'] != VENDORED[name] or package['license'] not in REVIEWED_LICENSES:
+        raise ValueError('Unreviewed vendored Rust dependency: ' + name)
+    notices = {path.name: path.read_bytes() for path in sorted(directory.glob('LICENSE*')) if path.is_file() and not path.is_symlink()}
+    if not notices:
+        raise ValueError('Missing Rust license notices: ' + name)
+    notices['SOURCE-PROVENANCE'] = (directory / 'SOURCE-PROVENANCE').read_bytes()
+    return {'name': name, 'version': package['version'], 'license': package['license'],
+            'checksum': artifacts[name]['sha256'], 'notices': notices}
+
+
 def collect(metadata, lock_bytes, cargo_home, artifacts, cache):
     checksums = lock_checksums(lock_bytes)
     records = []
@@ -69,6 +88,10 @@ def collect(metadata, lock_bytes, cargo_home, artifacts, cache):
         if package['source'] is None:
             if (package['name'] == 'remotemanager-core'
                     and Path(package['manifest_path']) == ROOT / 'core/Cargo.toml'):
+                continue
+            if (package['name'] in VENDORED
+                    and Path(package['manifest_path']) == ROOT / 'vendor' / package['name'] / 'Cargo.toml'):
+                records.append(vendored_notices(package['name'], package, artifacts))
                 continue
             raise ValueError('Unreviewed path Rust dependency: ' + package['name'])
         name, version = package['name'], package['version']
@@ -122,7 +145,7 @@ def stage(destination, env):
         manifest.append({**{k: v for k, v in record.items() if k != 'notices'}, 'notices': hashes})
     (destination / 'manifest.json').write_text(json.dumps({
         'schema': 1, 'cargo_lock_sha256': hashlib.sha256(lock_bytes).hexdigest(), 'packages': manifest,
-        'scope': 'All locked registry packages, including build and non-native target dependencies; not a security audit.'
+        'scope': 'All locked registry packages and the vendored crates, including build and non-native target dependencies; not a security audit.'
     }, indent=2) + '\n')
     return len(records)
 

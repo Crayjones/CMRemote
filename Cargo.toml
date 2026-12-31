@@ -1,8 +1,16 @@
 [workspace]
 members = ["core"]
+# Third-party sources, not workspace members: they build like any other dependency.
+exclude = ["vendor"]
 resolver = "2"
 
 # The app links the dev (debug) core. Optimize third-party crates so SSH crypto
 # runs at release speed while the workspace crate stays debuggable.
 [profile.dev.package."*"]
 opt-level = 3
+
+# WinRM client crates with small fixes that upstream does not have yet.
+# Each vendor/<crate>/SOURCE-PROVENANCE lists them.
+[patch.crates-io]
+psrp-rs = { path = "vendor/psrp-rs" }
+winrm-rs = { path = "vendor/winrm-rs" }

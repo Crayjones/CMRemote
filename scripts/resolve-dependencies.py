@@ -23,10 +23,10 @@ def fetch(url, name):
 
 
 lock = {'schema_version': 1, 'versions': {
-    'rust': '1.99.0', 'cxx': '1.0.202', 'qt': '6.12.0', 'cmake': '4.4.4',
+    'rust': '1.100.0', 'cxx': '1.0.202', 'qt': '6.12.0', 'cmake': '4.4.4',
     'ninja': '1.13.2', 'freerdp': '3.32.1', 'openssl': '3.5.9', 'zlib': '1.3.2',
     'aqtinstall': '3.3.0', 'py7zr': '1.0.0',
-    'russh': '0.64.1', 'tokio': '1.48.0', 'ring': '0.17.14', 'libvterm': '0.3.3'},
+    'russh': '0.65.4', 'tokio': '1.48.0', 'ring': '0.17.14', 'libghostty-vt': '1.1.0', 'zig': '0.17.1'},
     'artifacts': {}}
 a = lock['artifacts']
 # Reviewed notices omitted by upstream crate archives retain their exact revision pins.
@@ -40,9 +40,11 @@ a['freerdp'] = fetch('https://pub.freerdp.com/releases/freerdp-3.32.1.tar.gz', '
 a['openssl'] = fetch('https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz', 'openssl.tar.gz')
 a['zlib'] = fetch('https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz', 'zlib.tar.gz')
 for key, version, url, filename in (
-    ('libvterm', '0.3.3', 'https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.tar.gz', 'libvterm-0.3.3.tar.gz'),
+    ('libghostty-vt', '1.1.0', 'https://release.files.ghostty.org/libghostty-vt/1.1.0/libghostty-vt-1.1.0.tar.gz', 'libghostty-vt-1.1.0.tar.gz'),
     ('libvncclient', '0.9.15', 'https://github.com/LibVNC/libvncserver/archive/refs/tags/LibVNCServer-0.9.15.tar.gz', 'libvncserver-0.9.15.tar.gz'),
-    ('russh', '0.64.1', 'https://static.crates.io/crates/russh/russh-0.64.1.crate', 'russh-0.64.1.crate'),
+    ('russh', '0.65.4', 'https://static.crates.io/crates/russh/russh-0.65.4.crate', 'russh-0.65.4.crate'),
+    ('psrp-rs', '5.1.1', 'https://static.crates.io/crates/psrp-rs/psrp-rs-5.1.1.crate', 'psrp-rs-5.1.1.crate'),
+    ('winrm-rs', '3.1.0', 'https://static.crates.io/crates/winrm-rs/winrm-rs-3.1.0.crate', 'winrm-rs-3.1.0.crate'),
     ('sdl3', '3.2.26', 'https://github.com/libsdl-org/SDL/releases/download/release-3.2.26/SDL3-3.2.26.tar.gz', 'SDL3-3.2.26.tar.gz'),
     ('sdl3_ttf', '3.2.2', 'https://github.com/libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2.tar.gz', 'SDL3_ttf-3.2.2.tar.gz'),
     ('freetype_comparator', '2.13.3', 'https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz', 'freetype-2.13.3.tar.xz'),
@@ -50,9 +52,13 @@ for key, version, url, filename in (
 ):
     lock['versions'][key] = version
     a[key] = fetch(url, filename)
+a['libghostty-vt-deps'] = fetch('https://release.files.ghostty.org/libghostty-vt/1.1.0/libghostty-vt-1.1.0-deps.tar.gz', 'libghostty-vt-1.1.0-deps.tar.gz')
+for host, name in [('macos-arm64', 'aarch64-macos'), ('macos-amd64', 'x86_64-macos'), ('linux-arm64', 'aarch64-linux'), ('linux-amd64', 'x86_64-linux')]:
+    archive = 'zig-' + name + '-0.17.1.tar.xz'
+    a['zig-' + host] = fetch('https://ziglang.org/download/0.17.1/' + archive, archive)
 for package, version in [('cxx', '1.0.202'), ('cxx-build', '1.0.202')]:
     a[package] = fetch('https://static.crates.io/crates/{0}/{0}-{1}.crate'.format(package, version), package + '.crate')
-a['rust-manifest'] = fetch('https://static.rust-lang.org/dist/channel-rust-1.99.0.toml', 'rust-1.99.0.toml')
+a['rust-manifest'] = fetch('https://static.rust-lang.org/dist/channel-rust-1.100.0.toml', 'rust-1.100.0.toml')
 for package in ['cmake', 'ninja']:
     data = json.loads((CACHE / (package + '.json')).read_text())
     for asset in data['assets']:

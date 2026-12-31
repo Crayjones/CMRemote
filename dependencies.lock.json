@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "versions": {
-    "rust": "1.99.0",
+    "rust": "1.100.0",
     "cxx": "1.0.202",
     "qt": "6.12.0",
     "cmake": "4.4.4",
@@ -11,10 +11,11 @@
     "zlib": "1.3.2",
     "aqtinstall": "3.3.0",
     "py7zr": "1.0.0",
-    "russh": "0.64.1",
+    "russh": "0.65.4",
     "tokio": "1.48.0",
     "ring": "0.17.14",
-    "libvterm": "0.3.3",
+    "libghostty-vt": "1.1.0",
+    "zig": "0.17.1",
     "libvncclient": "0.9.15",
     "sdl3": "3.2.26",
     "sdl3_ttf": "3.2.2",
@@ -24,7 +25,9 @@
     "appimage_runtime": "20251108",
     "flatpak_kde_runtime": "6.11",
     "llvm_mingw": "20260602",
-    "nsis_ubuntu": "3.09"
+    "nsis_ubuntu": "3.09",
+    "psrp-rs": "5.1.1",
+    "winrm-rs": "3.1.0"
   },
   "artifacts": {
     "rust-notice-delegate-apache": {
@@ -43,7 +46,7 @@
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
     },
     "rust-notice-russh": {
-      "url": "https://raw.githubusercontent.com/warp-tech/russh/e5d80a07dc554480b6ea3b2e14adfc190407b627/LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/warp-tech/russh/4977b1afba8802137ac93f3e2c8bf916c35f437c/LICENSE.txt",
       "file": "rust-notice-russh.txt",
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
     },
@@ -56,6 +59,36 @@
       "url": "https://raw.githubusercontent.com/warp-tech/russh/3d09c20c52a542ffa327723d3a44cb1edd9b0ca4/LICENSE-2.0.txt",
       "file": "rust-notice-russh-util.txt",
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "rust-notice-jni-apache": {
+      "url": "https://raw.githubusercontent.com/jni-rs/jni-rs/f396f5a9d21583e62df38d78bb66b705167bdde3/LICENSE-APACHE",
+      "file": "rust-notice-jni-apache.txt",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "rust-notice-jni-mit": {
+      "url": "https://raw.githubusercontent.com/jni-rs/jni-rs/f396f5a9d21583e62df38d78bb66b705167bdde3/LICENSE-MIT",
+      "file": "rust-notice-jni-mit.txt",
+      "sha256": "fea1d5bf3dd71605ce5d7d2ff695c1837e914c77195e523a86b5391716477960"
+    },
+    "rust-notice-jni-sys-apache": {
+      "url": "https://raw.githubusercontent.com/jni-rs/jni-sys/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-APACHE",
+      "file": "rust-notice-jni-sys-apache.txt",
+      "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    },
+    "rust-notice-jni-sys-mit": {
+      "url": "https://raw.githubusercontent.com/jni-rs/jni-sys/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-MIT",
+      "file": "rust-notice-jni-sys-mit.txt",
+      "sha256": "1d85bd754b04ceec93e98e890edd1fa3c6a22e81bcb32135806beeccefa51cd1"
+    },
+    "rust-notice-rustls-platform-verifier-apache": {
+      "url": "https://raw.githubusercontent.com/rustls/rustls-platform-verifier/252e25161a91af476cbea620e29d277592d27ec7/LICENSE-APACHE",
+      "file": "rust-notice-rustls-platform-verifier-apache.txt",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "rust-notice-rustls-platform-verifier-mit": {
+      "url": "https://raw.githubusercontent.com/rustls/rustls-platform-verifier/252e25161a91af476cbea620e29d277592d27ec7/LICENSE-MIT",
+      "file": "rust-notice-rustls-platform-verifier-mit.txt",
+      "sha256": "1c7cf76689c837a68ed8d704994e52a0f2940c087958f860d17f3186afbdcc0c"
     },
     "freerdp": {
       "url": "https://pub.freerdp.com/releases/freerdp-3.32.1.tar.gz",
@@ -72,10 +105,35 @@
       "file": "zlib.tar.gz",
       "sha256": "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"
     },
-    "libvterm": {
-      "url": "https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.tar.gz",
-      "file": "libvterm-0.3.3.tar.gz",
-      "sha256": "09156f43dd2128bd347cbeebe50d9a571d32c64e0cf18d211197946aff7226e0"
+    "libghostty-vt": {
+      "url": "https://release.files.ghostty.org/libghostty-vt/1.1.0/libghostty-vt-1.1.0.tar.gz",
+      "file": "libghostty-vt-1.1.0.tar.gz",
+      "sha256": "e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570"
+    },
+    "libghostty-vt-deps": {
+      "url": "https://release.files.ghostty.org/libghostty-vt/1.1.0/libghostty-vt-1.1.0-deps.tar.gz",
+      "file": "libghostty-vt-1.1.0-deps.tar.gz",
+      "sha256": "a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8"
+    },
+    "zig-macos-arm64": {
+      "url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+      "file": "zig-aarch64-macos-0.17.1.tar.xz",
+      "sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d"
+    },
+    "zig-macos-amd64": {
+      "url": "https://ziglang.org/download/0.17.1/zig-x86_64-macos-0.17.1.tar.xz",
+      "file": "zig-x86_64-macos-0.17.1.tar.xz",
+      "sha256": "9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7"
+    },
+    "zig-linux-arm64": {
+      "url": "https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz",
+      "file": "zig-aarch64-linux-0.17.1.tar.xz",
+      "sha256": "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795"
+    },
+    "zig-linux-amd64": {
+      "url": "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
+      "file": "zig-x86_64-linux-0.17.1.tar.xz",
+      "sha256": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
     },
     "libvncclient": {
       "url": "https://github.com/LibVNC/libvncserver/archive/refs/tags/LibVNCServer-0.9.15.tar.gz",
@@ -83,9 +141,9 @@
       "sha256": "62352c7795e231dfce044beb96156065a05a05c974e5de9e023d688d8ff675d7"
     },
     "russh": {
-      "url": "https://static.crates.io/crates/russh/russh-0.64.1.crate",
-      "file": "russh-0.64.1.crate",
-      "sha256": "ba61e87b9ec9a39a59a6bbed4c0b8ff7fb07073405b24a767a1f2c8560ac8f58"
+      "url": "https://static.crates.io/crates/russh/russh-0.65.4.crate",
+      "file": "russh-0.65.4.crate",
+      "sha256": "569d8c45e20c123af2fc5ecb4803fde0a98572449ba4c24ed97741d7b02fedf7"
     },
     "sdl3": {
       "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.2.26/SDL3-3.2.26.tar.gz",
@@ -118,9 +176,9 @@
       "sha256": "4fde53ca86b9704a943fef0f1e1d836239a6aedca5de3c65fa9f97ec0bd46d39"
     },
     "rust-manifest": {
-      "url": "https://static.rust-lang.org/dist/channel-rust-1.99.0.toml",
-      "file": "rust-1.99.0.toml",
-      "sha256": "ce6dddc886364f8d786514771212cebe9b731ba82d6b859951c6b0ccc516b6a2"
+      "url": "https://static.rust-lang.org/dist/channel-rust-1.100.0.toml",
+      "file": "rust-1.100.0.toml",
+      "sha256": "3051e859570f64a8c5acb9d09e87425db52c7d97287c67e8f6d57d7d34ef9258"
     },
     "cmake-linux-arm64": {
       "url": "https://github.com/Kitware/CMake/releases/download/v4.4.4/cmake-4.4.4-linux-aarch64.tar.gz",
@@ -271,6 +329,16 @@
       "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20260602/llvm-mingw-20260602-ucrt-ubuntu-22.04-x86_64.tar.xz",
       "file": "llvm-mingw-20260602-ucrt-ubuntu-22.04-x86_64.tar.xz",
       "sha256": "9d191203f9768ead60662d3ae53cdf28e0a28b1e6d44b7f329b9202cb2add337"
+    },
+    "psrp-rs": {
+      "url": "https://static.crates.io/crates/psrp-rs/psrp-rs-5.1.1.crate",
+      "file": "psrp-rs-5.1.1.crate",
+      "sha256": "8a6cf0e0cbbb69ec42ff22b484801aed25fbb675c336f474a5de414f18e88e64"
+    },
+    "winrm-rs": {
+      "url": "https://static.crates.io/crates/winrm-rs/winrm-rs-3.1.0.crate",
+      "file": "winrm-rs-3.1.0.crate",
+      "sha256": "705c519d7ba4319777de56d5294309f6601623bb501fd231829745d258c9ac38"
     }
   }
 }

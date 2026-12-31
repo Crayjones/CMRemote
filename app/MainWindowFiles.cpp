@@ -554,7 +554,7 @@ void MainWindow::saveTargetToFile(const SessionTarget& target, std::shared_ptr<S
         const auto input = QString::fromUtf8(QJsonDocument(request).toJson(QJsonDocument::Compact));
         // The saved password is bound to this connection's endpoint and account.
         std::optional<SessionTarget> account;
-        if (password) account = target.protocol == "ssh" ? normalizeSshTarget(target) : target.protocol == "rdp" ? normalizeRdpTarget(target) : std::nullopt;
+        if (password) account = target.protocol == "ssh" ? normalizeSshTarget(target) : target.protocol == "rdp" || target.protocol == "winrm" ? normalizeSessionTarget(target) : std::nullopt;
         guard([this, id, parent, input, password = account ? password : nullptr, account] {
             if (parent.isEmpty() ? selectConnectionFile(id) : selectConnectionProfile({id, parent})) writeFileProfile(rm::ProfileChange::Create, input, {}, false, password, account);
         });
@@ -685,7 +685,7 @@ std::optional<SessionTarget> MainWindow::attemptTarget(const DocumentContext& do
     if (!folder.isEmpty() && target.username.isEmpty()) {
         const auto source = doc.profiles().value(folder).value("effective").toObject();
         target.username = source.value("username").toString();
-        if (target.protocol == "rdp" && target.domain.isEmpty()) target.domain = source.value("domain").toString();
+        if ((target.protocol == "rdp" || target.protocol == "winrm") && target.domain.isEmpty()) target.domain = source.value("domain").toString();
     }
     return normalizeSessionTarget(target);
 }

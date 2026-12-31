@@ -31,6 +31,15 @@ def audit_loads(bundle):
                     raise RuntimeError(f'{path.relative_to(bundle)} ({arch}) needs {dependency}, which the app does not ship')
 
 
+def audit_architecture(bundle):
+    found = {str(path.relative_to(bundle)): subprocess.check_output(['lipo', '-archs', str(path)], text=True).split()
+             for path in macho_files(bundle)}
+    expected = found['Contents/MacOS/RemoteManager']
+    different = sorted(name for name, archs in found.items() if archs != expected)
+    if len(expected) != 1 or different:
+        raise RuntimeError('The app is for one architecture, but it ships others: ' + (', '.join(different) or ' '.join(expected)))
+
+
 def runnable(arch):
     return subprocess.run(['arch', '-' + arch, '/usr/bin/true'], capture_output=True).returncode == 0
 
@@ -70,6 +79,7 @@ def main():
         # A relocated copy proves nothing resolves through the original build path.
         subprocess.run(['ditto', str(args.bundle), str(bundle)], check=True)
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True)
+        audit_architecture(bundle)
         audit_loads(bundle)
         print('Every Mach-O dependency is shipped in the bundle or provided by macOS')
         smoke(bundle, temp)

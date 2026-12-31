@@ -15,10 +15,18 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #include <algorithm>
+#include <optional>
 #include <vector>
 
 namespace {
-int defaultPort(const QString& protocol) { return protocol == "ssh" ? 22 : protocol == "vnc" ? 5900 : 3389; }
+// The port that belongs to a protocol, or to WinRM's HTTPS setting, before and after one of them changes.
+struct PortChange { int before, after; };
+std::optional<PortChange> portChange(const QString& key, const QJsonValue& from, const QVariant& to, const QJsonObject& effective) {
+    const auto protocol = effective.value("protocol").toString(); const bool https = effective.value("winrm_https").toBool();
+    if (key == "protocol") return PortChange{protocolDefaultPort(from.toString(), https), protocolDefaultPort(to.toString(), https)};
+    if (key == "winrm_https" && protocol == "winrm") return PortChange{protocolDefaultPort(protocol, from.toBool()), protocolDefaultPort(protocol, to.toBool())};
+    return std::nullopt;
+}
 struct Field { const char* key; const char* label; const char* category; const char* type; const char* help; bool inherited; const char* protocol = nullptr; };
 const std::vector<Field> documentFields{
     {"name", "Name", "Display", "", "", false},
@@ -32,13 +40,14 @@ const std::vector<Field> fields = {
     {"icon", "Icon", "Display", "choice", "The icon is saved by name. Unavailable imported icons are preserved and shown with a default icon.", true},
     {"parent", "Parent", "Display", "choice", "Choose the folder this connection inherits its settings from.", false},
     {"host", "Hostname/IP", "Connection", "text", "Remote hostname or IP address. An empty local value is an explicit override.", true},
-    {"username", "Username", "Connection", "text", "SSH sends this username literally; Domain is inactive. VNC sends it for the VeNCrypt Plain security types (Plain, TLSPlain, X509Plain) and ignores it otherwise. For RDP with a separate Domain, use an unqualified username. A qualified RDP username or UPN requires an empty Domain.", true, "rdp,ssh,vnc"},
+    {"username", "Username", "Connection", "text", "SSH sends this username literally; Domain is inactive. VNC sends it for the VeNCrypt Plain security types (Plain, TLSPlain, X509Plain) and ignores it otherwise. WinRM signs in with a Windows account, like RDP. For RDP and WinRM with a separate Domain, use an unqualified username. A qualified RDP username or UPN requires an empty Domain.", true, "rdp,ssh,vnc,winrm"},
     {"password", "Password", "Connection", "password", "Saved password. Type a new one to replace it; saved passwords are never shown.", true},
-    {"domain", "Domain", "Connection", "text", "RDP account domain, at most 256 UTF-8 bytes. Empty preserves qualified usernames or UPNs. Preserved but inactive for SSH and VNC; never joined to the SSH username.", true, "rdp"},
+    {"domain", "Domain", "Connection", "text", "Windows account domain for RDP and WinRM, at most 256 UTF-8 bytes. Empty preserves qualified usernames or UPNs. Preserved but inactive for SSH and VNC; never joined to the SSH username.", true, "rdp,winrm"},
     {"ssh_auth", "SSH authentication", "Connection", "choice", "Choose whether to sign in with a password or a private key.", true, "ssh"},
     {"ssh_key_path", "SSH key file", "Connection", "text", "Enter the path to your private key file.", true, "ssh"},
     {"protocol", "Protocol", "Protocol", "choice", "RDP connects through embedded FreeRDP; SSH uses an embedded terminal. VNC uses an embedded LibVNCClient desktop that fills the panel when the server can resize. VNC security follows the server: VeNCrypt X509 types are encrypted and verify the server certificate like a website (system-trusted certificate authorities, ones imported under Settings → Remote Desktop, or a certificate you chose to always trust); the anonymous TLS types are encrypted but unverified; None, VncAuth and VeNCrypt Plain are unencrypted, so use a VPN or SSH tunnel outside your local network (a public address is flagged in Notifications). VNC uses the saved Password when the server asks for one, and the Username for the VeNCrypt Plain types; anything missing is asked for. Proxies, chat and file transfer are unsupported.", true},
     {"port", "Port", "Protocol", "port", "TCP port, 1–65535. Inherits the parent override or protocol default.", true},
+    {"winrm_https", "Use HTTPS", "Protocol", "bool", "Yes connects over HTTPS (port 5986) and checks the server's certificate before signing in. The server needs an HTTPS listener. No uses HTTP (port 5985): the session is still encrypted, but nothing proves which server answered.", true, "winrm"},
     {"console_session", "Use console session", "Protocol", "bool", "Request the server's console/admin session. The server may ignore this preference.", true, "rdp"},
     {"security_protocol", "Security Protocol", "Protocol", "choice", "Choose the RDP security negotiation; Automatic lets the server choose and NLA requires Use CredSSP.", true, "rdp"},
     {"server_auth", "Server Authentication", "Protocol", "choice", "Choose how the server's identity certificate is checked.", true, "rdp"},
@@ -341,7 +350,7 @@ void ProfileEditor::render() {
         else value = (local && !defaults_ ? overrides.value(key) : effective_.value(key)).toVariant();
         if (!inheritance_) {
             if (boolean) options = {choice("No", false), choice("Yes", true)};
-            if (key == "protocol") options = {choice("RDP", "rdp"), choice("SSH", "ssh"), choice("VNC", "vnc")};
+            if (key == "protocol") options = {choice("RDP", "rdp"), choice("SSH", "ssh"), choice("VNC", "vnc"), choice("WinRM", "winrm")};
             if (key == "ssh_auth") options = {choice("Password", "password"), choice("Private key", "private_key")};
             if (key == "resolution") {
                 // mRemoteNG's names: Fit to Panel, Smart Size, Fullscreen, then 1.77's fixed sizes.
@@ -420,11 +429,11 @@ void ProfileEditor::edited(const QString& key, const QVariant& value) {
             }
         } else if (inheritance_) defaults.inheritance[key] = value.toBool();
         else {
-            const auto previous = defaults.effective().value(key);
+            const auto settings = defaults.effective(); const auto previous = settings.value(key);
             if (previous == QJsonValue::fromVariant(value)) { render(); return; }
             defaults.values[key] = QJsonValue::fromVariant(value); defaults.inheritance[key] = false;
-            if (key == "protocol" && defaults.values.contains("port") && defaults.values.value("port").toInt() == defaultPort(previous.toString()))
-                defaults.values["port"] = defaultPort(value.toString());
+            if (const auto port = portChange(key, previous, value, settings); port && defaults.values.contains("port") && defaults.values.value("port").toInt() == port->before)
+                defaults.values["port"] = port->after;
         }
         if (draft_ == defaults.json()) return;
         draft_ = defaults.json(); effective_ = defaults.effective(); valid_ = ConnectionDefaults::parse(draft_).has_value();
@@ -465,9 +474,9 @@ void ProfileEditor::edited(const QString& key, const QVariant& value) {
             overrides[key] = QJsonValue::fromVariant(value);
             // A port still at the old protocol's default follows the new one (RDP 3389 → SSH 22).
             // A port that only comes from the protocol default already follows it.
-            if (key == "protocol" && effective_.value("port").toInt() == defaultPort(current.toString()) &&
+            if (const auto port = portChange(key, current, value, effective_); port && effective_.value("port").toInt() == port->before &&
                 effective_.value("sources").toObject().value("port").toString() != "default")
-                overrides["port"] = defaultPort(value.toString());
+                overrides["port"] = port->after;
         }
         draft_["overrides"] = overrides;
     }

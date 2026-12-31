@@ -98,6 +98,7 @@ impl StreamControl {
     }
 }
 impl StreamCommands {
+    pub async fn cancelled(&self) { self.control.cancelled().await }
     pub async fn next_command(&mut self) -> Result<StreamCommand, Failure> {
         let shared = &self.control.shared;
         loop {

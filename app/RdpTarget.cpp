@@ -33,7 +33,8 @@ QJsonObject RdpOptions::json() const {
 }
 QJsonObject SessionTarget::overrides() const {
     auto result = protocol == "vnc" ? QJsonObject{{"view_only", viewOnly}, {"smart_size", smartSize ? "aspect" : "off"}} :
-        protocol == "ssh" ? QJsonObject{{"ssh_auth", sshAuth}, {"ssh_key_path", sshKeyPath}} : options.json();
+        protocol == "ssh" ? QJsonObject{{"ssh_auth", sshAuth}, {"ssh_key_path", sshKeyPath}} :
+        protocol == "winrm" ? QJsonObject{{"winrm_https", winrmHttps}} : options.json();
     result.insert("protocol", protocol); result.insert("host", host); result.insert("port", int(port));
     result.insert("username", username);
     if (protocol != "vnc") result.insert("domain", protocol == "ssh" ? QString() : domain);
@@ -55,6 +56,9 @@ rm::SshTarget bridgeSshTarget(const SessionTarget& target) {
 rm::VncTarget bridgeVncTarget(const SessionTarget& target) {
     return {target.host.toUtf8().toStdString(), target.port, target.viewOnly};
 }
+rm::WinrmTarget bridgeWinrmTarget(const SessionTarget& target) {
+    return {target.host.toUtf8().toStdString(), target.port, target.username.toUtf8().toStdString(), target.domain.toUtf8().toStdString(), target.winrmHttps};
+}
 SessionTarget sessionTarget(const rm::SessionInfo& info) {
     const auto& o = info.options;
     return {qstr(info.host), info.port, qstr(info.username), qstr(info.domain),
@@ -62,7 +66,7 @@ SessionTarget sessionTarget(const rm::SessionInfo& info) {
          qstr(o.security_protocol), qstr(o.server_auth), o.use_credssp, o.idle_minutes, qstr(o.load_balance_info), qstr(o.gateway_usage),
          qstr(o.gateway_host), o.gateway_port, qstr(o.gateway_username), qstr(o.gateway_domain), qstr(o.gateway_credentials), qstr(o.sound), o.clipboard,
          qstr(o.shared_folder), o.full_resolution, o.scale_factor},
-        qstr(info.protocol), qstr(info.ssh_auth), qstr(info.ssh_key_path), info.view_only};
+        qstr(info.protocol), qstr(info.ssh_auth), qstr(info.ssh_key_path), info.view_only, true, info.winrm_https};
 }
 SessionTarget sessionTarget(const QJsonObject& e) {
     return {e.value("host").toString(), quint16(e.value("port").toInt()), e.value("username").toString(), e.value("domain").toString(),
@@ -74,7 +78,7 @@ SessionTarget sessionTarget(const QJsonObject& e) {
          e.value("gateway_domain").toString(), e.value("gateway_credentials").toString("same"), e.value("sound").toString("local"), e.value("clipboard").toBool(),
          e.value("shared_folder").toString(), e.value("full_resolution").toBool(), quint16(qBound(0, e.value("scale_factor").toInt(0), 500))},
          e.value("protocol").toString("rdp"), e.value("ssh_auth").toString("password"), e.value("ssh_key_path").toString(), e.value("view_only").toBool(),
-         e.value("smart_size").toString("aspect") != "off"};
+         e.value("smart_size").toString("aspect") != "off", e.value("winrm_https").toBool()};
 }
 std::optional<SessionTarget> normalizeSshTarget(const SessionTarget& target) {
     if (target.protocol != "ssh") return std::nullopt;
@@ -101,7 +105,15 @@ std::optional<SessionTarget> normalizeVncTarget(const SessionTarget& target) {
         return normalized;
     } catch (const rust::Error&) { return std::nullopt; }
 }
+std::optional<SessionTarget> normalizeWinrmTarget(const SessionTarget& target) {
+    if (target.protocol != "winrm") return std::nullopt;
+    try {
+        const auto result = rm::normalize_winrm_target(bridgeWinrmTarget(target));
+        auto normalized = target; normalized.host = qstr(result.host); return normalized;
+    } catch (const rust::Error&) { return std::nullopt; }
+}
 std::optional<SessionTarget> normalizeSessionTarget(const SessionTarget& target) {
+    if (target.protocol == "winrm") return normalizeWinrmTarget(target);
     if (target.protocol == "vnc") return normalizeVncTarget(target);
     return target.protocol == "ssh" ? normalizeSshTarget(target) : normalizeRdpTarget(target);
 }
@@ -116,15 +128,16 @@ static std::optional<SessionTarget> parseTarget(const QString& endpoint, const Q
     } else if (text.count(':') == 1) {
         host = text.section(':', 0, 0); portText = text.section(':', 1); explicitPort = true;
     } else { host = text; }
-    uint port = protocol == "vnc" ? 5900 : protocol == "ssh" ? 22 : 3389;
+    uint port = uint(protocolDefaultPort(protocol));
     if (explicitPort) {
         if (portText.isEmpty()) return std::nullopt;
         for (const auto ch : portText) if (ch < '0' || ch > '9') return std::nullopt;
         bool ok = false; port = portText.toUInt(&ok); if (!ok || port == 0 || port > 65535) return std::nullopt;
     }
-    SessionTarget target{host, quint16(port), {}}; target.protocol = protocol;
+    SessionTarget target{host, quint16(port), {}}; target.protocol = protocol; target.winrmHttps = protocol == "winrm" && (port == 5986 || port == 443);
     return normalizeSessionTarget(target);
 }
 std::optional<SessionTarget> parseRdpTarget(const QString& endpoint) { return parseTarget(endpoint, "rdp"); }
 std::optional<SessionTarget> parseSshTarget(const QString& endpoint) { return parseTarget(endpoint, "ssh"); }
 std::optional<SessionTarget> parseVncTarget(const QString& endpoint) { return parseTarget(endpoint, "vnc"); }
+std::optional<SessionTarget> parseWinrmTarget(const QString& endpoint) { return parseTarget(endpoint, "winrm"); }

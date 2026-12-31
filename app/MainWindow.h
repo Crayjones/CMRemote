@@ -283,7 +283,7 @@ private:
     void openSettings(int page);
     void applyPreferences(PreferenceValues values);
     PreferenceValues currentPreferences() const;
-    bool commandAsControl_ = false, autoUpdate_ = true;
+    bool commandAsControl_ = false, autoUpdate_ = true, remoteCopy_ = false;
     QString theme_ = "light", style_ = "classic";
     QString appliedLook_;
     void applyThemeStyle();

@@ -26,7 +26,7 @@ QIcon profile(const QJsonObject& profile) {
     // Modern tells protocols apart when no catalog icon was chosen.
     if (lookIsModern() && !folder && !names().contains(name)) {
         const auto protocol = effective.value("protocol").toString("rdp");
-        return ModernTheme::icon("connection-" + (QStringList{"ssh", "vnc"}.contains(protocol) ? protocol : QString("rdp")));
+        return ModernTheme::icon("connection-" + (QStringList{"ssh", "vnc", "winrm"}.contains(protocol) ? protocol : QString("rdp")));
     }
     return resolve(name, folder);
 }

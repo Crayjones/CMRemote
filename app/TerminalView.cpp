@@ -18,27 +18,6 @@
 
 namespace {
 constexpr qsizetype pasteBytes = 1024 * 1024;
-VTermModifier modifiers(Qt::KeyboardModifiers value) {
-    int flags = 0;
-    if (value & Qt::ShiftModifier) flags |= VTERM_MOD_SHIFT;
-    if (value & Qt::AltModifier) flags |= VTERM_MOD_ALT;
-    if (value & Qt::ControlModifier) flags |= VTERM_MOD_CTRL;
-    return static_cast<VTermModifier>(flags);
-}
-VTermKey terminalKey(int key) {
-    switch (key) {
-    case Qt::Key_Return: case Qt::Key_Enter: return VTERM_KEY_ENTER;
-    case Qt::Key_Tab: case Qt::Key_Backtab: return VTERM_KEY_TAB;
-    case Qt::Key_Backspace: return VTERM_KEY_BACKSPACE;
-    case Qt::Key_Escape: return VTERM_KEY_ESCAPE;
-    case Qt::Key_Up: return VTERM_KEY_UP; case Qt::Key_Down: return VTERM_KEY_DOWN;
-    case Qt::Key_Left: return VTERM_KEY_LEFT; case Qt::Key_Right: return VTERM_KEY_RIGHT;
-    case Qt::Key_Insert: return VTERM_KEY_INS; case Qt::Key_Delete: return VTERM_KEY_DEL;
-    case Qt::Key_Home: return VTERM_KEY_HOME; case Qt::Key_End: return VTERM_KEY_END;
-    case Qt::Key_PageUp: return VTERM_KEY_PAGEUP; case Qt::Key_PageDown: return VTERM_KEY_PAGEDOWN;
-    default: return key >= Qt::Key_F1 && key <= Qt::Key_F35 ? static_cast<VTermKey>(VTERM_KEY_FUNCTION(key - Qt::Key_F1 + 1)) : VTERM_KEY_NONE;
-    }
-}
 Qt::KeyboardModifiers terminalModifiers(Qt::KeyboardModifiers flags) {
 #ifdef Q_OS_MACOS
     // Qt swaps physical Control and Command on macOS.
@@ -46,6 +25,10 @@ Qt::KeyboardModifiers terminalModifiers(Qt::KeyboardModifiers flags) {
 #else
     return flags & (Qt::ShiftModifier | Qt::AltModifier | Qt::ControlModifier);
 #endif
+}
+bool remoteButton(Qt::MouseButton button) { return button == Qt::LeftButton || button == Qt::MiddleButton || button == Qt::RightButton; }
+TerminalScreen::MouseButton screenButton(Qt::MouseButton button) {
+    return button == Qt::LeftButton ? TerminalScreen::MouseButton::Left : button == Qt::MiddleButton ? TerminalScreen::MouseButton::Middle : TerminalScreen::MouseButton::Right;
 }
 int controlByte(int key) {
     if (key >= Qt::Key_A && key <= Qt::Key_Z) return key - Qt::Key_A + 1;
@@ -67,13 +50,13 @@ bool commandModifier(Qt::KeyboardModifiers flags) {
     return flags & Qt::MetaModifier;
 #endif
 }
-VTermKey commandNavigation(const QKeyEvent& event, bool alternate) {
+int commandNavigation(const QKeyEvent& event, bool alternate) {
 #ifdef Q_OS_MACOS
-    if (alternate && event.modifiers() == Qt::ControlModifier && (event.key() == Qt::Key_Home || event.key() == Qt::Key_End)) return terminalKey(event.key());
+    if (alternate && event.modifiers() == Qt::ControlModifier && (event.key() == Qt::Key_Home || event.key() == Qt::Key_End)) return event.key();
 #else
     Q_UNUSED(event); Q_UNUSED(alternate);
 #endif
-    return VTERM_KEY_NONE;
+    return 0;
 }
 }
 TerminalView::TerminalView(QWidget* parent) : QWidget(parent) {
@@ -104,10 +87,10 @@ void TerminalView::updateBlink() {
 }
 bool TerminalView::event(QEvent* event) {
     const auto type = event->type();
-    if (type == QEvent::FocusOut || type == QEvent::WindowDeactivate || type == QEvent::Hide || type == QEvent::UngrabMouse) stopDrag();
+    if (type == QEvent::FocusOut || type == QEvent::WindowDeactivate || type == QEvent::Hide || type == QEvent::UngrabMouse) { stopDrag(); releaseRemoteButtons(); }
     if (screen_ && type == QEvent::ShortcutOverride) {
         const auto* key = static_cast<QKeyEvent*>(event);
-        if (localShortcut(*key) != Shortcut::None || (inputEnabled_ && (!commandModifier(key->modifiers()) || commandNavigation(*key, screen_->alternate()) != VTERM_KEY_NONE))) { event->accept(); return true; }
+        if (localShortcut(*key) != Shortcut::None || (inputEnabled_ && (!commandModifier(key->modifiers()) || commandNavigation(*key, screen_->alternate())))) { event->accept(); return true; }
     }
     if (screen_ && type == QEvent::KeyPress) {
         auto* key = static_cast<QKeyEvent*>(event);
@@ -129,10 +112,20 @@ void TerminalView::initializeTerminal(std::shared_ptr<ClipboardEndpoint> clipboa
     scroll_->show();
     pasteTimer_ = new QTimer(this); pasteTimer_->setInterval(5);
     connect(pasteTimer_, &QTimer::timeout, this, &TerminalView::pumpPaste);
+    // A program can copy thousands of times a second; the clipboard gets the last text.
+    remoteCopyTimer_ = new QTimer(this); remoteCopyTimer_->setSingleShot(true); remoteCopyTimer_->setInterval(20);
+    connect(remoteCopyTimer_, &QTimer::timeout, this, [this] { endpoint_->writeText(std::exchange(remoteCopy_, {})); });
+    applyRemoteCopy();
     connect(screen_, &TerminalScreen::changed, this, &TerminalView::refreshScreen);
     connect(screen_, &TerminalScreen::appearanceChanged, this, qOverload<>(&TerminalView::update));
     connect(screen_, &TerminalScreen::outgoing, this, [this](const QByteArray& bytes) { if (inputEnabled_) send(bytes); });
     connect(screen_, &TerminalScreen::encodingFailed, this, [this] { emit inputError("Terminal output encoding exceeds supported limits."); });
+    connect(screen_, &TerminalScreen::titleChanged, this, &TerminalView::titleChanged);
+    connect(screen_, &TerminalScreen::bell, this, [this] {
+        // A program can ring thousands of times a second.
+        if (lastBell_.isValid() && lastBell_.elapsed() < 1000) return;
+        lastBell_.start(); emit bell();
+    });
     selectionTimer_ = new QTimer(this); selectionTimer_->setObjectName("terminalSelectionScroll"); selectionTimer_->setInterval(50);
     connect(selectionTimer_, &QTimer::timeout, this, [this] {
         const int step = dragScrollStep();
@@ -144,6 +137,7 @@ void TerminalView::initializeTerminal(std::shared_ptr<ClipboardEndpoint> clipboa
 }
 bool TerminalView::append(const QByteArray& bytes) { return screen_ && screen_->feed(bytes); }
 void TerminalView::setInputEnabled(bool enabled) {
+    if (!enabled) releaseRemoteButtons();
     inputEnabled_ = enabled;
     if (!enabled && pasteTimer_) { pasteTimer_->stop(); pendingPaste_.clear(); pasteOffset_ = 0; }
     update();
@@ -154,13 +148,14 @@ void TerminalView::refreshScreen() {
     const int history = screen_->historyLines();
     const quint64 end = origin + quint64(history + screen_->cells().height());
     const bool epochChanged = selectionEpoch_ != screen_->selectionEpoch();
-    // Retained history is immutable. Live-grid edits cannot safely keep a cell anchor.
+    lineOrigin_ = origin; historyEnd_ = origin + quint64(history);
+    // Retained history is immutable. Live rows can be rewritten under the selection, which
+    // then no longer shows what the user picked.
     if (epochChanged || (selection_ && (selectionStart_.line < origin || selectionEnd_.line < origin ||
         selectionStart_.line >= end || selectionEnd_.line >= end ||
-        (contentRevision_ != screen_->contentRevision() && (selectionStart_.line >= historyEnd_ || selectionEnd_.line >= historyEnd_))))) {
+        (contentRevision_ != screen_->contentRevision() && selectedText(selectionLive_) != selectionLiveText_)))) {
         selection_ = false; stopDrag();
     }
-    lineOrigin_ = origin; historyEnd_ = origin + quint64(history);
     contentRevision_ = screen_->contentRevision(); selectionEpoch_ = screen_->selectionEpoch();
     {
         const QSignalBlocker blocker(scroll_);
@@ -175,7 +170,10 @@ void TerminalView::updateCells() {
     if (cell != cellSize_) stopDrag(); cellSize_ = cell;
     const int scrollbarWidth = scroll_->sizeHint().width(); scroll_->setGeometry(width() - scrollbarWidth, 0, scrollbarWidth, height());
     const int rows = std::clamp(height() / cellSize_.height(), 1, 256), columns = std::clamp((width() - scrollbarWidth) / cellSize_.width(), 1, 512);
-    const auto old = screen_->cells(); screen_->resizeCells(rows, columns);
+    const auto old = screen_->cells(); const bool follow = scroll_->value() == scroll_->maximum(); int line = scroll_->value();
+    screen_->resizeCells(rows, columns, cellSize_, &line);
+    // Rewrapping moves lines; keep showing the text the user scrolled back to.
+    if (!follow) scroll_->setValue(line);
     if (old != screen_->cells()) emit cellsChanged(quint16(rows), quint16(columns));
 }
 void TerminalView::resizeEvent(QResizeEvent* event) {
@@ -189,14 +187,17 @@ void TerminalView::paintEvent(QPaintEvent*) {
     }
     painter.fillRect(rect(), appearance_.background); const auto size = screen_->cells(); const int first = scroll_->value(); const QFontMetricsF metrics(font());
     for (int row = 0; row < size.height(); ++row) {
+        const auto cells = screen_->lineCells(first + row);
         for (int column = 0; column < size.width(); ++column) {
-            const auto cell = screen_->lineCell(first + row, column); if (!cell.width) continue;
+            const auto& cell = cells[size_t(column)]; if (!cell.width) continue;
             const QRect area(column * cellSize_.width(), row * cellSize_.height(), std::max(1, cell.width) * cellSize_.width(), cellSize_.height());
             const bool highlight = selected(first + row, column) || (cell.width == 2 && selected(first + row, column + 1));
-            painter.fillRect(area, highlight ? appearance_.selectionBackground : cell.background);
+            const auto& background = highlight ? appearance_.selectionBackground : cell.background;
+            if (background != appearance_.background) painter.fillRect(area, background);
+            if (cell.conceal || (cell.text == QLatin1String(" ") && !cell.underline && !cell.strike)) continue;
             painter.setPen(highlight ? appearance_.selectionForeground : cell.foreground);
             auto face = font(); face.setBold(cell.bold); face.setItalic(cell.italic); face.setUnderline(cell.underline); face.setStrikeOut(cell.strike); painter.setFont(face);
-            if (!cell.conceal) { painter.save(); painter.setClipRect(area); painter.drawText(QPointF(area.left(), area.top() + metrics.ascent()), cell.text); painter.restore(); }
+            { painter.save(); painter.setClipRect(area); painter.drawText(QPointF(area.left(), area.top() + metrics.ascent()), cell.text); painter.restore(); }
         }
     }
     if (screen_->cursorVisible() && cursorOn_ && first == screen_->historyLines()) {
@@ -215,7 +216,7 @@ void TerminalView::paintEvent(QPaintEvent*) {
 }
 bool TerminalView::send(const QByteArray& bytes) {
     if (!inputEnabled_ || !inputSink_ || bytes.isEmpty()) return false;
-    if (!pendingPaste_.isEmpty() || bytes.size() > 32768 || !inputSink_(bytes)) { emit inputError("SSH input was not accepted. The input queue is full or the session stopped."); return false; }
+    if (!pendingPaste_.isEmpty() || bytes.size() > 32768 || !inputSink_(bytes)) { emit inputError("Input was not accepted. The input queue is full or the session stopped."); return false; }
     return true;
 }
 TerminalView::Shortcut TerminalView::localShortcut(const QKeyEvent& event) const {
@@ -279,20 +280,21 @@ void TerminalView::keyPressEvent(QKeyEvent* event) {
     if (commandModifier(event->modifiers())) {
         // The local scrollback keys still navigate full-screen remote applications.
         const auto key = commandNavigation(*event, screen_->alternate());
-        if (inputEnabled_ && key != VTERM_KEY_NONE) {
-            send(screen_->encodeKey(key, VTermModifier(VTERM_MOD_CTRL | VTERM_MOD_SHIFT))); event->accept(); return;
+        if (inputEnabled_ && key) {
+            send(screen_->encodeKey(key, Qt::ControlModifier | Qt::ShiftModifier)); event->accept(); return;
         }
         event->ignore(); return;
     }
-    if (inputEnabled_) {
-        bool typed = false; const auto key = terminalKey(event->key()); const int control = (flags & Qt::ControlModifier) ? controlByte(event->key()) : -1;
+    if (inputEnabled_ && screen_->enhancedKeyboard()) {
+        if (send(enhancedKey(*event, event->isAutoRepeat() ? TerminalScreen::KeyAction::Repeat : TerminalScreen::KeyAction::Press))) followInput();
+    } else if (inputEnabled_) {
+        bool typed = false; const int control = (flags & Qt::ControlModifier) ? controlByte(event->key()) : -1;
         if (control >= 0) {
             QByteArray bytes(1, char(control)); if (flags & Qt::AltModifier) bytes.prepend('\x1b'); typed = send(bytes);
             // Ctrl+L clears the shell's screen; drop the retained history above it too.
             if (typed && control == 0x0c && !(flags & Qt::AltModifier) && !screen_->alternate()) screen_->clearHistory();
-        } else if (key != VTERM_KEY_NONE) {
-            auto modifier = modifiers(flags); if (event->key() == Qt::Key_Backtab) modifier = VTermModifier(modifier | VTERM_MOD_SHIFT);
-            typed = send(screen_->encodeKey(key, modifier));
+        } else if (TerminalScreen::specialKey(event->key())) {
+            typed = send(screen_->encodeKey(event->key(), event->key() == Qt::Key_Backtab ? flags | Qt::ShiftModifier : flags));
         } else {
             auto text = event->text();
             // Meta letter keys may contain a composed character, ESC, or no native text.
@@ -300,14 +302,30 @@ void TerminalView::keyPressEvent(QKeyEvent* event) {
                 if (event->key() >= Qt::Key_A && event->key() <= Qt::Key_Z) text = QString(QChar((flags & Qt::ShiftModifier ? 'A' : 'a') + event->key() - Qt::Key_A));
                 else if (event->key() >= Qt::Key_Space && event->key() <= Qt::Key_AsciiTilde) text = QString(QChar(event->key()));
             }
-            // libvterm encodes Shift+Space as CSI 32;2u, which shells print as "2u";
-            // like xterm, Shift does not change Space.
-            auto modifier = modifiers(flags);
-            if (event->key() == Qt::Key_Space) modifier = VTermModifier(modifier & ~VTERM_MOD_SHIFT);
-            typed = send(screen_->encodeText(text, modifier));
+            // Like xterm, Shift does not change Space; encoded with Shift, shells print "2u".
+            typed = send(screen_->encodeText(text, event->key() == Qt::Key_Space ? flags & ~Qt::ShiftModifier : flags));
         }
         if (typed) followInput();
     }
+    event->accept();
+}
+QByteArray TerminalView::enhancedKey(const QKeyEvent& event, TerminalScreen::KeyAction action) {
+    auto flags = terminalModifiers(event.modifiers()); const int key = event.key(); QString text;
+    if (key == Qt::Key_Backtab) flags |= Qt::ShiftModifier;
+    if (!TerminalScreen::specialKey(key)) {
+        text = event.text();
+        // The protocol names the key itself, not the control or composed character it makes.
+        if (flags & (Qt::ControlModifier | Qt::AltModifier)) {
+            text.clear();
+            if (key >= Qt::Key_Space && key <= Qt::Key_AsciiTilde) text = flags & Qt::ShiftModifier ? QString(QChar(key)) : QString(QChar(key)).toLower();
+        }
+    }
+    return screen_->encodeKeyEvent(key, text, flags, action);
+}
+void TerminalView::keyReleaseEvent(QKeyEvent* event) {
+    if (!screen_ || !inputEnabled_ || !screen_->enhancedKeyboard() || event->isAutoRepeat() || commandModifier(event->modifiers())) { QWidget::keyReleaseEvent(event); return; }
+    // Empty unless the program asked for releases.
+    if (const auto bytes = enhancedKey(*event, TerminalScreen::KeyAction::Release); !bytes.isEmpty()) send(bytes);
     event->accept();
 }
 void TerminalView::inputMethodEvent(QInputMethodEvent* event) {
@@ -332,30 +350,53 @@ TerminalView::SelectionCell TerminalView::selectionCell(QPoint cell) const {
 }
 void TerminalView::selectCells(QPoint start, QPoint end) {
     if (!screen_) return;
-    stopDrag(); selectionStart_ = selectionCell(start); selectionEnd_ = selectionCell(end); selection_ = true; update();
+    stopDrag(); selectionStart_ = selectionCell(start); selectionEnd_ = selectionCell(end); selection_ = true; captureSelection(); update();
 }
 bool TerminalView::selected(int line, int column) const {
     if (!selection_) return false;
     auto first = selectionStart_, last = selectionEnd_; if (last < first) std::swap(first, last);
     const SelectionCell cell{column, lineOrigin() + quint64(line)}; return !(cell < first) && !(last < cell);
 }
-QString TerminalView::selectionText() const {
+// Remembers the selected text still on the live grid, from which later output is judged.
+void TerminalView::captureSelection() {
+    selectionLive_ = std::max(std::min(selectionStart_.line, selectionEnd_.line), lineOrigin() + quint64(screen_->historyLines()));
+    selectionLiveText_ = selectedText(selectionLive_);
+}
+QString TerminalView::selectionText() const { return selectedText(0); }
+QString TerminalView::selectedText(quint64 from) const {
     if (!screen_ || !selection_) return {};
     auto first = selectionStart_, last = selectionEnd_; if (last < first) std::swap(first, last);
+    if (last.line < from) return {};
+    if (first.line < from) first = {0, from};
     const int firstRow = int(first.line - lineOrigin()), lastRow = int(last.line - lineOrigin());
     QString text;
     for (int line = firstRow; line <= lastRow; ++line) {
+        const auto cells = screen_->lineCells(line);
         QString part; const int begin = line == firstRow ? first.column : 0, end = line == lastRow ? last.column : screen_->cells().width() - 1;
         for (int column = begin; column <= end; ++column) {
-            const auto cell = screen_->lineCell(line, column);
-            if (cell.width == 0 && column == begin && column > 0) part += screen_->lineCell(line, column - 1).text;
+            const auto& cell = cells[size_t(column)];
+            if (cell.width == 0 && column == begin && column > 0) part += cells[size_t(column - 1)].text;
             else part += cell.text;
         }
         while (part.endsWith(' ')) part.chop(1); text += part; if (line != lastRow) text += '\n';
     }
     return text;
 }
-bool TerminalView::copySelection() { if (!screen_ || !selection_ || !endpoint_) return false; endpoint_->writeText(selectionText()); return true; }
+bool TerminalView::copySelection() {
+    if (!screen_ || !selection_ || !endpoint_) return false;
+    remoteCopyTimer_->stop(); endpoint_->writeText(selectionText()); return true;
+}
+void TerminalView::setRemoteCopyAllowed(bool allowed) { remoteCopyAllowed_ = allowed; applyRemoteCopy(); }
+void TerminalView::applyRemoteCopy() {
+    if (!screen_) return;
+    if (!remoteCopyAllowed_) { remoteCopyTimer_->stop(); screen_->setClipboardWriter({}); return; }
+    screen_->setClipboardWriter([this](const QString& text) {
+        // A session in the background must not replace what the user copied elsewhere.
+        if (!inputEnabled_ || !hasFocus()) return false;
+        remoteCopy_ = text; if (!remoteCopyTimer_->isActive()) remoteCopyTimer_->start();
+        return true;
+    });
+}
 bool TerminalView::pasteClipboard() {
     if (!screen_ || !inputEnabled_ || !inputSink_ || !endpoint_ || !pendingPaste_.isEmpty()) return false;
     const auto text = endpoint_->readText(); if (!text || text->isEmpty()) return false;
@@ -396,18 +437,41 @@ int TerminalView::dragScrollStep() const {
 }
 void TerminalView::updateDrag() {
     if (!dragging_ || !selection_) return;
-    selectionEnd_ = selectionCell(cellAt(dragPosition_));
+    selectionEnd_ = selectionCell(cellAt(dragPosition_)); captureSelection();
     if (dragScrollStep()) { if (!selectionTimer_->isActive()) selectionTimer_->start(); }
     else selectionTimer_->stop();
     update();
 }
+// Shift keeps the mouse local, as in xterm; so does looking at scrollback, which the
+// remote program cannot see.
+bool TerminalView::remoteMouse(Qt::KeyboardModifiers flags) const {
+    return screen_ && inputEnabled_ && !dragging_ && screen_->mouseTracking() && !(flags & Qt::ShiftModifier) && scroll_->value() == scroll_->maximum();
+}
+QPoint TerminalView::remoteCell(QPoint position) const { const auto cell = cellAt(position); return QPoint(cell.x(), cell.y() - scroll_->value()); }
+// Mouse reports during a paste would land inside the pasted text.
+void TerminalView::sendMouse(const QByteArray& bytes) { if (!bytes.isEmpty() && pendingPaste_.isEmpty()) send(bytes); }
+void TerminalView::releaseRemoteButtons() {
+    for (const auto button : {Qt::LeftButton, Qt::MiddleButton, Qt::RightButton})
+        if (remoteButtons_ & button) sendMouse(screen_->encodeMouseButton(screenButton(button), false, remotePosition_));
+    remoteButtons_ = Qt::NoButton;
+}
 void TerminalView::mousePressEvent(QMouseEvent* event) {
+    if (remoteMouse(event->modifiers()) && remoteButton(event->button())) {
+        setFocus(); remoteButtons_ |= event->button(); remotePosition_ = remoteCell(event->position().toPoint());
+        sendMouse(screen_->encodeMouseButton(screenButton(event->button()), true, remotePosition_, terminalModifiers(event->modifiers())));
+        event->accept(); return;
+    }
     if (screen_ && event->button() == Qt::LeftButton) {
         setFocus(); dragPosition_ = event->position().toPoint(); const auto cell = cellAt(dragPosition_);
         selectCells(cell, cell); dragging_ = true; event->accept();
     } else QWidget::mousePressEvent(event);
 }
 void TerminalView::mouseMoveEvent(QMouseEvent* event) {
+    if (remoteButtons_ && !(event->buttons() & remoteButtons_)) releaseRemoteButtons();
+    if (remoteButtons_ || remoteMouse(event->modifiers())) {
+        remotePosition_ = remoteCell(event->position().toPoint());
+        sendMouse(screen_->encodeMouseMove(remotePosition_, terminalModifiers(event->modifiers()))); event->accept(); return;
+    }
     if (screen_ && dragging_) {
         if (!(event->buttons() & Qt::LeftButton)) stopDrag();
         else { dragPosition_ = event->position().toPoint(); updateDrag(); }
@@ -415,6 +479,11 @@ void TerminalView::mouseMoveEvent(QMouseEvent* event) {
     } else QWidget::mouseMoveEvent(event);
 }
 void TerminalView::mouseReleaseEvent(QMouseEvent* event) {
+    if (remoteButtons_ & event->button()) {
+        remoteButtons_ &= ~event->button(); remotePosition_ = remoteCell(event->position().toPoint());
+        sendMouse(screen_->encodeMouseButton(screenButton(event->button()), false, remotePosition_, terminalModifiers(event->modifiers())));
+        event->accept(); return;
+    }
     if (event->button() == Qt::LeftButton && dragging_) {
         dragPosition_ = event->position().toPoint(); updateDrag(); stopDrag(); event->accept();
     } else QWidget::mouseReleaseEvent(event);
@@ -430,6 +499,19 @@ void TerminalView::wheelEvent(QWheelEvent* event) {
     if (dragging_) dragPosition_ = event->position().toPoint();
     const bool pixel = !event->pixelDelta().isNull();
     const int vertical = pixel ? event->pixelDelta().y() : event->angleDelta().y();
+    const bool mouse = remoteMouse(event->modifiers());
+    if (mouse || (inputEnabled_ && !dragging_ && screen_->alternateScroll() && !(event->modifiers() & Qt::ShiftModifier))) {
+        // A notch is one wheel click for programs that track the mouse, and three arrow
+        // presses for full-screen programs that do not (less, man), as in xterm.
+        qint64 steps = 0;
+        if (pixel) { pixelRemainder_ += vertical; steps = pixelRemainder_ / cellSize_.height(); pixelRemainder_ %= cellSize_.height(); angleRemainder_ = 0; }
+        else { angleRemainder_ += qint64(vertical) * (mouse ? 1 : 3); steps = angleRemainder_ / 120; angleRemainder_ %= 120; pixelRemainder_ = 0; }
+        const auto cell = remoteCell(event->position().toPoint()); QByteArray bytes;
+        for (qint64 step = std::min<qint64>(std::abs(steps), 50); step > 0; --step)
+            bytes += mouse ? screen_->encodeMouseButton(steps > 0 ? TerminalScreen::MouseButton::WheelUp : TerminalScreen::MouseButton::WheelDown, true, cell, terminalModifiers(event->modifiers()))
+                           : screen_->encodeKey(steps > 0 ? Qt::Key_Up : Qt::Key_Down);
+        sendMouse(bytes); event->accept(); return;
+    }
     qint64 rows = 0;
     if ((vertical > 0 && scroll_->value() == scroll_->minimum()) || (vertical < 0 && scroll_->value() == scroll_->maximum())) {
         pixelRemainder_ = 0; angleRemainder_ = 0;
@@ -445,6 +527,8 @@ void TerminalView::wheelEvent(QWheelEvent* event) {
 }
 void TerminalView::contextMenuEvent(QContextMenuEvent* event) {
     if (!screen_) return;
+    // The remote program gets the right button; Shift+right-click still opens this menu.
+    if (event->reason() == QContextMenuEvent::Mouse && remoteMouse(event->modifiers())) { event->accept(); return; }
     auto* menu = new QMenu(this); menu->setAttribute(Qt::WA_DeleteOnClose);
 #ifdef Q_OS_MACOS
     const auto clipboard = Qt::KeyboardModifiers(Qt::ControlModifier);

@@ -61,16 +61,19 @@ def verify_performance_api(sources):
 
 
 SSH_API = {
-    'libvterm': {
-        'LICENSE': ['The MIT License', 'Copyright (c) 2008 Paul Evans'],
-        'include/vterm.h': ['VTERM_VERSION_MAJOR 0', 'VTERM_VERSION_MINOR 3',
-            'vterm_input_write', 'vterm_output_set_callback', 'vterm_screen_get_cell',
-            'vterm_keyboard_key', 'vterm_keyboard_unichar', 'vterm_keyboard_start_paste',
-            'vterm_keyboard_end_paste', 'vterm_set_utf8', 'vterm_set_size',
-            'sb_pushline', 'sb_popline', 'vterm_screen_enable_altscreen'],
+    'libghostty-vt': {
+        'LICENSE': ['MIT License', 'Mitchell Hashimoto, Ghostty contributors'],
+        'LIB_VERSION': ['1.1.0'],
+        'include/ghostty/vt/terminal.h': ['ghostty_terminal_vt_write(', 'ghostty_terminal_resize(',
+            'ghostty_terminal_grid_ref_track(', 'GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES',
+            'GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT', 'GHOSTTY_TERMINAL_OPT_WRITE_PTY',
+            # Remote clipboard reads stay off because the callback is never registered.
+            'Set to NULL (the default) to ignore OSC 52 read requests'],
+        'include/ghostty/vt/key/encoder.h': ['ghostty_key_encoder_encode(', 'ghostty_key_encoder_set_from_terminal('],
+        'include/ghostty/vt/mouse/encoder.h': ['ghostty_mouse_encoder_encode(', 'GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL'],
     },
     'russh': {
-        'Cargo.toml': ['version = "0.64.1"', 'license = "Apache-2.0"', 'rust-version = "1.89"'],
+        'Cargo.toml': ['version = "0.65.4"', 'license = "Apache-2.0"', 'rust-version = "1.89"'],
         'src/client/mod.rs': ['fn check_server_key', 'async { Ok(false) }',
             'pub async fn connect_stream', 'pub async fn authenticate_password',
             'pub async fn authenticate_publickey', 'pub async fn disconnect'],
@@ -80,6 +83,30 @@ SSH_API = {
         'src/keys/mod.rs': ['pub use ssh_key', 'pub fn load_secret_key'],
     },
 }
+
+
+# Crates built from vendor/ instead of the registry, and the only files patched in each.
+VENDORED_CRATES = {
+    'psrp-rs': {'src/clixml/encode.rs', 'src/host.rs', 'src/runspace/pool.rs', 'src/transport.rs'},
+    'winrm-rs': {'src/soap/envelope.rs'},
+}
+
+
+def verify_vendored(name, archived, directory):
+    """The copy is the published archive, apart from marked patches and SOURCE-PROVENANCE."""
+    if any(path.is_symlink() for path in directory.rglob('*')):
+        raise ValueError(name + ': vendored copy contains a link')
+    present = {str(path.relative_to(directory)): path for path in directory.rglob('*') if path.is_file() and path.name != '.DS_Store'}
+    if set(present) != set(archived) | {'SOURCE-PROVENANCE'}:
+        raise ValueError(name + ': vendored files differ from the archive')
+    provenance = present['SOURCE-PROVENANCE'].read_text()
+    for path, data in archived.items():
+        copy = present[path].read_bytes()
+        if path not in VENDORED_CRATES[name]:
+            if copy != data:
+                raise ValueError(name + ': unlisted change in ' + path)
+        elif copy == data or b'CMRemote patch' not in copy or path not in provenance:
+            raise ValueError(name + ': missing or unmarked patch in ' + path)
 
 
 VNC_API = {
@@ -131,7 +158,7 @@ def download(url):
                 raise ValueError('artifact redirected outside HTTPS')
             return response.read()
     except urllib.error.URLError as error:
-        # Apple's older Python TLS cannot negotiate with the libvterm host.
+        # Apple's older Python TLS cannot negotiate with some hosts.
         if (not isinstance(error.reason, ssl.SSLError)
                 or isinstance(error.reason, ssl.SSLCertVerificationError)
                 or 'TLSV1_ALERT_PROTOCOL_VERSION' not in str(error.reason)):
@@ -194,6 +221,11 @@ def audit(cache, lock):
             prefix = key + '-' + lock['versions'][key] + '/'
             sources[key] = {path: archive.extractfile(prefix + path).read().decode() for path in files}
     verify_ssh_api(sources)
+    for name in VENDORED_CRATES:
+        with tarfile.open(cache / lock['artifacts'][name]['file']) as archive:
+            prefix = name + '-' + lock['versions'][name] + '/'
+            verify_vendored(name, {member.name[len(prefix):]: archive.extractfile(member).read() for member in archive.getmembers() if member.isfile()},
+                            ROOT / 'vendor' / name)
     with tarfile.open(cache / lock['artifacts']['libvncclient']['file']) as archive:
         prefix = 'libvncserver-LibVNCServer-' + lock['versions']['libvncclient'] + '/'
         verify_vnc_api({path: archive.extractfile(prefix + path).read().decode() for path in VNC_API})
@@ -209,7 +241,7 @@ def main():
     cache = cache_dir(args.platform)
     cache.mkdir(parents=True, exist_ok=True)
     lock = json.loads((ROOT / 'dependencies.lock.json').read_text())
-    required = ['freerdp', 'libvncclient', 'cxx', 'cxx-build', 'rust-manifest'] + list(PERFORMANCE_API) + list(SSH_API)
+    required = ['freerdp', 'libvncclient', 'cxx', 'cxx-build', 'rust-manifest'] + list(PERFORMANCE_API) + list(SSH_API) + list(VENDORED_CRATES) + ['libghostty-vt-deps']
     required += [key for key in lock['artifacts'] if key.startswith('rust-notice-')]
     required += ['qt-metadata-' + p for p in ('macos', 'linux-arm64', 'linux-amd64')]
     for key in required:
@@ -220,7 +252,7 @@ def main():
             verify_bytes((cache / a['file']).read_bytes(), a['sha256'])
     audit(cache, lock)
     assert before == dict(os.environ)
-    print('PASS: pinned source checksums, FreeRDP/russh/libvterm/LibVNCClient APIs, license artifacts, minimal Qt packages, cxx toolchain, containment')
+    print('PASS: pinned source checksums, FreeRDP/russh/libghostty-vt/LibVNCClient APIs, vendored WinRM crates, license artifacts, minimal Qt packages, cxx toolchain, containment')
 
 
 if __name__ == '__main__':

@@ -1,0 +1,23 @@
+psrp-rs 5.1.1
+Upstream: https://crates.io/crates/psrp-rs/5.1.1
+Archive SHA-256: 8a6cf0e0cbbb69ec42ff22b484801aed25fbb675c336f474a5de414f18e88e64
+License: MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE, unchanged)
+
+Retained: every file of the crate archive, with the local patches below. Cargo.toml in the
+repository root selects this copy. scripts/verify-dependencies.py compares it with the archive:
+only the files named here may differ. The patches are marked "CMRemote patch" in the source and
+have not been sent upstream.
+
+src/transport.rs: a command that the server ends after a stop signal is reported as Stopped.
+Upstream read the shell's stream instead and waited until its timeout, so Ctrl+C during
+heavy output could hang the session.
+
+src/clixml/encode.rs: Command::merging_errors_to_output also sets MergeError. Servers since
+PowerShell 3 read the merge from that field; upstream sent None there, which cancelled it.
+
+src/runspace/pool.rs: RunspacePool::set_host_info, because the terminal can be resized while the
+pool is open.
+
+src/host.rs: PsHost::write_colored keeps the colours of Write-Host, and PsHost::prompt_typed
+gives the .NET type of each field. Without the type, Read-Host -AsSecureString was
+shown while typed and answered as plain text. Both default to the upstream methods.

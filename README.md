@@ -14,7 +14,8 @@ CMRemote is an open-source, tabbed remote connection manager for macOS, Windows 
 ## Features
 
 - **RDP** — remote desktops with H.264/AVC support, shared folders, and text and file copy/paste.
-- **SSH** — embedded terminal with password and private-key authentication.
+- **SSH** — embedded terminal with password and private-key authentication, mouse support and rewrapping scrollback.
+- **WinRM** — an interactive PowerShell prompt on Windows computers, over HTTP or HTTPS.
 - **VNC** — VNC/RFB connections, including VeNCrypt TLS and X509, clipboard text and resize-to-fit.
 - Organize connections in folders with inherited settings.
 - Open mRemoteNG connection XML files, with optional file-password protection.
@@ -56,7 +57,7 @@ Builds are not yet signed with Apple or Microsoft certificates. See the release 
 ## Getting started
 
 1. Create a connection file or open an existing mRemoteNG XML file from **File**.
-2. Add a connection, choose RDP, SSH or VNC, and enter its host and account details.
+2. Add a connection, choose RDP, SSH, VNC or WinRM, and enter its host and account details.
 3. Connect to open a session tab, or use **Quick Connect** for a temporary session.
 
 H.264 uses Cisco OpenH264, downloaded separately on first launch. Control it under **Options → Remote Desktop**. VNC to a Mac (Screen Sharing or Remote Management) signs in with the macOS account name and password through Apple Remote Desktop authentication. VncAuth, Apple Remote Desktop and VeNCrypt Plain sessions are unencrypted; prefer the VeNCrypt TLS/X509 types or use a trusted network or secure tunnel.

@@ -31,13 +31,23 @@ SshWorker::SshWorker(SessionTarget target, rust::Box<rm::ssh::Authentication> au
             if (const auto state = weak.lock(); state && state->generation == value) drain(state, owner);
         }, Qt::QueuedConnection);
     });
-    rm::ssh::BackendTarget snapshot;
-    snapshot.host = owned(target.host); snapshot.port = target.port; snapshot.username = owned(target.username);
-    snapshot.auth = owned(target.sshAuth); snapshot.key_path = owned(target.sshKeyPath); snapshot.rows = 24; snapshot.columns = 80;
-    snapshot.command = owned(command);
     std::optional<rust::Box<rm::ssh::Backend>> backend;
-    try { backend.emplace(rm::ssh::new_backend(std::move(snapshot), std::move(authentication), sink, generation)); }
-    catch (...) { delete delivery; throw; }
+    const bool winrm = target.protocol == "winrm";
+    try {
+        if (winrm) {
+            rm::ssh::WinrmTarget snapshot;
+            snapshot.host = owned(target.host); snapshot.port = target.port; snapshot.username = owned(target.username);
+            snapshot.domain = owned(target.domain); snapshot.https = target.winrmHttps; snapshot.rows = 24; snapshot.columns = 80;
+            phase_ = Phase::Connecting; // it looks its own host name up
+            backend.emplace(rm::ssh::new_winrm_backend(std::move(snapshot), std::move(authentication), sink, generation));
+        } else {
+            rm::ssh::BackendTarget snapshot;
+            snapshot.host = owned(target.host); snapshot.port = target.port; snapshot.username = owned(target.username);
+            snapshot.auth = owned(target.sshAuth); snapshot.key_path = owned(target.sshKeyPath); snapshot.rows = 24; snapshot.columns = 80;
+            snapshot.command = owned(command);
+            backend.emplace(rm::ssh::new_backend(std::move(snapshot), std::move(authentication), sink, generation));
+        }
+    } catch (...) { delete delivery; throw; }
     state->control.emplace((*backend)->control());
     auto* worker = QThread::create([backend = std::move(*backend)]() mutable { rm::ssh::run_backend(std::move(backend)); });
     state->worker = worker; worker->setObjectName("sshTransportWorker");
@@ -53,6 +63,7 @@ SshWorker::SshWorker(SessionTarget target, rust::Box<rm::ssh::Authentication> au
         }).detach();
     }, Qt::QueuedConnection);
     ++liveWorkers; worker->start();
+    if (winrm) return;
     lookup_ = QHostInfo::lookupHost(target.host, this, [this, generation](const QHostInfo& info) {
         lookup_ = -1;
         if (generation != generation_ || state_->stopping || state_->retired || !state_->control) return;
@@ -101,7 +112,11 @@ void SshWorker::drain(const std::shared_ptr<State>& state, const QPointer<SshWor
             if (phase == Phase::Failed || phase == Phase::Cancelled || phase == Phase::Disconnected) owner->abortLookup();
             emit owner->phaseChanged(phase, text(event.error), state->generation);
         }
-        if (current() && !state->stopping && event.host_pending) {
+        if (current() && !state->stopping && event.host_pending && text(event.host_key.algorithm) == "x509") {
+            const auto der = [](const auto& bytes) { return QByteArray(reinterpret_cast<const char*>(bytes.data()), qsizetype(bytes.size())); };
+            QList<QByteArray> chain; for (const auto& certificate : event.host_chain) chain << der(certificate.bytes);
+            emit owner->hostCertificate(text(event.host_request), der(event.host_key.key), std::move(chain), state->generation);
+        } else if (current() && !state->stopping && event.host_pending) {
             SshHostKey key;
             key.host = text(event.host_key.host); key.port = event.host_key.port; key.algorithm = text(event.host_key.algorithm);
             key.key = QByteArray(reinterpret_cast<const char*>(event.host_key.key.data()), qsizetype(event.host_key.key.size())); key.fingerprint = text(event.host_key.fingerprint);

@@ -10,13 +10,13 @@ QJsonObject baseline() {
         {"cache_bitmaps", false}, {"wallpaper", true}, {"themes", true}, {"font_smoothing", true}, {"full_resolution", false}, {"scale_factor", 0},
         {"security_protocol", "auto"}, {"server_auth", "warn"}, {"use_credssp", true}, {"idle_minutes", 0}, {"load_balance_info", ""},
         {"gateway_usage", "never"}, {"gateway_host", ""}, {"gateway_port", 443}, {"gateway_username", ""}, {"gateway_domain", ""}, {"gateway_credentials", "same"}, {"sound", "local"}, {"clipboard", true}, {"shared_folder", ""},
-        {"ssh_auth", "password"}, {"ssh_key_path", ""}, {"view_only", false}, {"smart_size", "aspect"}};
+        {"ssh_auth", "password"}, {"ssh_key_path", ""}, {"view_only", false}, {"smart_size", "aspect"}, {"winrm_https", false}};
 }
 }
 QJsonObject ConnectionDefaults::effective() const {
     auto result = baseline();
     for (auto it = values.begin(); it != values.end(); ++it) result[it.key()] = it.value();
-    if (!values.contains("port")) result["port"] = result.value("protocol") == "ssh" ? 22 : result.value("protocol") == "vnc" ? 5900 : 3389;
+    if (!values.contains("port")) result["port"] = protocolDefaultPort(result.value("protocol").toString(), result.value("winrm_https").toBool());
     return result;
 }
 QJsonObject ConnectionDefaults::overrides() const {
@@ -40,7 +40,7 @@ std::optional<ConnectionDefaults> ConnectionDefaults::parse(const QJsonObject& o
     for (auto it = result.inheritance.begin(); it != result.inheritance.end(); ++it)
         if ((!defaults.contains(it.key()) && it.key() != "password") || !it.value().isBool()) return {};
     const auto e = result.effective(); const auto protocol = e.value("protocol").toString();
-    if (!QStringList{"rdp", "ssh", "vnc"}.contains(protocol) ||
+    if (!supportedProtocol(protocol) ||
         !QStringList{"password", "private_key"}.contains(e.value("ssh_auth").toString()) ||
         !rdpResolutions().contains(e.value("resolution").toString())) return {};
     const double port = e.value("port").toDouble(), colors = e.value("color_depth").toDouble();
@@ -54,7 +54,7 @@ std::optional<ConnectionDefaults> ConnectionDefaults::parse(const QJsonObject& o
         !QStringList{"local", "remote", "none"}.contains(e.value("sound").toString()) ||
         !QStringList{"aspect", "off"}.contains(e.value("smart_size").toString())) return {};
     const auto username = e.value("username").toString(), domain = e.value("domain").toString();
-    if (protocol == "rdp") {
+    if (protocol == "rdp" || protocol == "winrm") {
         if (!domain.isEmpty() && (username.contains('\\') || username.contains('@'))) return {};
         for (auto c : domain) if (c.isSpace() || QString("\\/@:").contains(c)) return {};
     }

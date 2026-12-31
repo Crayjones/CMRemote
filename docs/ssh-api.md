@@ -1,6 +1,6 @@
 # Embedded SSH2 and terminal appearance
 
-Saved SSH2 profiles and SSH Quick Connect use the production MainWindow, a russh transport and a GUI-owned libvterm terminal. No external PuTTY/ssh process or window reparenting is involved. Native Cocoa and Linux ARM64 XCB acceptance uses owned OpenSSH/vim fixtures; [validation](validation.md) separates that evidence from component tests and package smoke.
+Saved SSH2 profiles and SSH Quick Connect use the production MainWindow, a russh transport and a GUI-owned libghostty-vt terminal. No external PuTTY/ssh process or window reparenting is involved. Native Cocoa and Linux ARM64 XCB acceptance uses owned OpenSSH/vim fixtures; [validation](validation.md) separates that evidence from component tests and package smoke.
 
 ## Metadata and authentication
 
@@ -34,7 +34,7 @@ Unknown keys offer **Trust and save / Connect once / Cancel**. Changed keys show
 
 ## Transport and ownership
 
-`SshWorker` is a GUI-affine facade over a standalone QThread/current-thread Tokio backend. No worker borrows Core, a QWidget or libvterm state. Qt performs asynchronous hostname lookup; abort invalidates delivery, without claiming that the OS resolver always stops immediately. Rust receives owned resolved addresses while retaining the configured hostname for trust.
+`SshWorker` is a GUI-affine facade over a standalone QThread/current-thread Tokio backend. No worker borrows Core, a QWidget or terminal-emulator state. Qt performs asynchronous hostname lookup; abort invalidates delivery, without claiming that the OS resolver always stops immediately. Rust receives owned resolved addresses while retaining the configured hostname for trust.
 
 Connect/handshake/authentication/channel operations have cancellation-aware stage deadlines: 30 seconds ordinarily, 120 seconds for host approval, with a five-second connection attempt per resolved address. Connected is published only after authentication and successful PTY (`xterm-256color`) and shell replies. Refused requests, EOF and failures end the session. Unsolicited forwarding/X11/agent channels are denied; there is no exec, tunnel or startup-command interface. Public failures are fixed messages, not raw library/server diagnostics.
 
@@ -55,13 +55,23 @@ Stop uses a separate cancellation signal, independent of data capacity. Normal f
 
 ## Terminal and clipboard
 
-`TerminalScreen` owns libvterm on the GUI thread. `TerminalView` renders UTF-8/wide/combining cells, attributes, cursor and alternate screen; it encodes keyboard/IME and bracketed paste through libvterm. Logical font metrics drive bounded rows/columns and PTY resize, not framebuffer pixels. Scrollback is limited to 10000 lines/16 MiB; paste is limited to 1 MiB UTF-8 and drains incrementally under backpressure.
+`TerminalScreen` owns libghostty-vt on the GUI thread and keeps its types out of every header. `TerminalView` renders UTF-8/wide/combining cells, attributes, cursor and alternate screen; it encodes keyboard, mouse, IME and bracketed paste through `TerminalScreen`. Logical font metrics drive bounded rows/columns and PTY resize, not framebuffer pixels. Resizing rewraps the primary screen and its history; the alternate screen is redrawn by its program. Scrollback is limited to about 10000 lines or 16 MiB, whichever comes first; the library drops old lines in blocks, so it can briefly hold slightly more; paste is limited to 1 MiB UTF-8 and drains incrementally under backpressure.
 
-Selection and **Copy/Paste** require direct user actions through the injected `ClipboardEndpoint`. Disconnected text can still be copied; inactive input/paste is disabled. There is no automatic terminal clipboard synchronization. OSC selection callbacks are unregistered; remote titles, OSC/DCS and hyperlinks cannot access the host clipboard or open/execute local resources. Tests use in-memory endpoints and never the real host clipboard. RDP's renderer and opt-in CLIPRDR behavior remain separate.
+Selection and **Copy/Paste** require direct user actions through the injected `ClipboardEndpoint`. Disconnected text can still be copied; inactive input/paste is disabled. There is no automatic terminal clipboard synchronization. Remote titles, OSC/DCS and hyperlinks cannot read the host clipboard or open/execute local resources; writing to it is an opt-in setting, described below. Tests use in-memory endpoints and never the real host clipboard. RDP's renderer and opt-in CLIPRDR behavior remain separate.
+
+### Mouse, title and bell
+
+While a program tracks the mouse, clicks, drags and the wheel go to it. Hold **Shift** to select text or open the context menu instead. Scrolling back through history also keeps the mouse local. In full-screen programs that do not track the mouse, such as `less`, each wheel notch sends three arrow keys. The program's title appears as the tab's tooltip; the tab keeps its own name. The bell is the system beep, at most once per second.
+
+Remote programs can never read the clipboard. They can write to it (OSC 52, as tmux and Neovim do) only after the user turns on **Settings → Terminal → Let remote programs copy text to this computer's clipboard**, and only from the focused, connected terminal. It is off by default because host keys are accepted without verification, so any server, or an impostor, could replace what the user copied. Only plain UTF-8 text up to 1 MiB is accepted, control characters other than tabs and line breaks are removed, and requests to clear the clipboard are ignored. Remote programs also cannot show notifications, move windows or read the title back. Inline images are off because the view does not draw them.
+
+### Keepalive
+
+An idle connection sends a keepalive every 30 seconds. After three go unanswered, the session is reported as disconnected. Any data from the server counts as an answer.
 
 ## Indexed and truecolor output
 
-SGR `38;5;n` and `48;5;n` retain indexed foreground/background values in libvterm cells. `TerminalScreen::convert` resolves them for live, retained-history and alternate-screen cells; `TerminalView` paints the resulting QColor directly:
+SGR `38;5;n` and `48;5;n` retain indexed foreground/background values in terminal cells. `TerminalScreen::lineCells` resolves them for live, retained-history and alternate-screen cells; `TerminalView` paints the resulting QColor directly:
 
 - **0–15:** configured ANSI palette, with the existing optional bold-to-bright foreground rule for 0–7.
 - **16–231:** standard xterm 6×6×6 cube, using channel levels `0,95,135,175,215,255`.
@@ -70,7 +80,7 @@ SGR `38;5;n` and `48;5;n` retain indexed foreground/background values in libvter
 
 Index 28 is `(0,135,0)`, `#008700`, matching equivalent truecolor in either channel. SGR 39/49 restores configured foreground/background defaults; SGR 0 resets colors and attributes. Theme changes affect defaults and indices 0–15, not extended indices or direct RGB. OSC 4 dynamic palette overrides are not implemented.
 
-The pinned libvterm 0.3.3 lookup instead uses cube levels `0,51,102,153,204,255` and a grayscale ramp spanning 0–255. Delegating extended resolution to it caused index 28 to become `#006600` while direct RGB remained `#008700`. The local resolver corrects all extended indices without changing the parser, raw-cell storage, renderer, dependency, SSH PTY (`xterm-256color`), terminfo or tmux configuration. Owned shell/tmux acceptance checks final received colors; it does not claim tmux preserves the original SGR encoding. See [T52 verification](validation.md#standard-xterm-indexed-colors--t52-2026-10-11).
+`TerminalScreen` resolves indices itself instead of using the library's palette, so themes apply to text already on screen and programs cannot replace the configured colors. Owned shell/tmux acceptance checks final received colors; it does not claim tmux preserves the original SGR encoding. See [T52 verification](validation.md#standard-xterm-indexed-colors--t52-2026-10-11).
 
 ## Scrollback selection
 
@@ -86,7 +96,7 @@ Alternate-screen programs allow selection within visible cells only, with no pri
 
 ## Keyboard routing
 
-Focused terminal input claims Qt shortcut overrides and handles Tab/back-tab before widget focus traversal. Physical Ctrl+A–Z emits conventional C0 bytes independent of Qt's letter/control/empty event text; Ctrl+I/J/M are Tab/LF/CR, not CSI-u. Ctrl+Space/@ and the standard 2–8 punctuation aliases cover NUL, ESC, FS, GS, RS, US and DEL. Alt/Option ASCII editing keys are normalized to one ESC prefix; ordinary Unicode/IME commits stay unchanged. Special keys retain libvterm modifier/application-cursor encoding. Qt maps physical Control to MetaModifier and Command to ControlModifier on macOS; unrelated Command application shortcuts remain available.
+Focused terminal input claims Qt shortcut overrides and handles Tab/back-tab before widget focus traversal. Physical Ctrl+A–Z emits conventional C0 bytes independent of Qt's letter/control/empty event text; Ctrl+I/J/M are Tab/LF/CR, not CSI-u. Ctrl+Space/@ and the standard 2–8 punctuation aliases cover NUL, ESC, FS, GS, RS, US and DEL. Alt/Option ASCII editing keys are normalized to one ESC prefix; ordinary Unicode/IME commits stay unchanged. Special keys use xterm's modifier and application-cursor encoding. When a program requests the Kitty keyboard protocol or modifyOtherKeys, every key follows that protocol until the program turns it off. Qt maps physical Control to MetaModifier and Command to ControlModifier on macOS; unrelated Command application shortcuts remain available.
 
 Remote programs interpret these bytes. The examples below describe Bash/readline's conventional emacs bindings, not local shell emulation or a guarantee for every remote configuration.
 

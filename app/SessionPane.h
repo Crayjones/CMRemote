@@ -48,6 +48,10 @@ public:
     void event(const QString& kind, const QString& text);
     void startRdp(RdpConfig config);
     SshWorker* startSsh(rust::Box<rm::ssh::Authentication> authentication, SshHostKeyService* trust);
+    // The certificates that decide whether a WinRM server is trusted over HTTPS: imported
+    // authorities (DER) and the one always trusted for this host and port.
+    struct ServerTrust { QList<QByteArray> authorities; std::optional<VncCertificate> pinned; };
+    SshWorker* startWinrm(rust::Box<rm::ssh::Authentication> authentication, ServerTrust trust);
     // clipboard: share text from the start (the connection's Clipboard setting).
     // options: trusted authorities and the pinned certificate for this host; the username
     // defaults to the connection's (a username typed into the prompt wins for this tab).
@@ -71,13 +75,15 @@ signals:
     void resized(QString id, QSize size);
     void state(QString id, QString state);
     void clipboardSharingChanged(bool enabled);
+    // Title set by the remote program: untrusted plain text, possibly empty.
+    void terminalTitleChanged(QString title);
     void vncSmartSizeChanged(bool enabled);
     // Security or diagnostic message for the Notifications panel.
     void notice(QString text);
     // Outcome of a remote → host file copy for the Notifications panel.
     void fileTransferNotice(QString text, bool success);
-    // The user chose Always trust for this VNC server certificate (DER).
-    void vncCertificateTrusted(QString host, quint16 port, QByteArray certificate);
+    // The user chose Always trust for this VNC or WinRM server certificate (DER).
+    void certificateTrusted(QString host, quint16 port, QByteArray certificate);
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 private:
@@ -85,6 +91,8 @@ private:
     void finishFileTransfer();
     void stageRemoteFiles();
     void cancelSshTrust();
+    SshWorker* startTerminal(rust::Box<rm::ssh::Authentication> authentication);
+    void reviewCertificate(const QString& request, const QByteArray& certificate, const QList<QByteArray>& chain, quint64 generation, const ServerTrust& trust);
     void inspectSshHost(const QString& request, SshHostKey key, quint64 generation);
     void sshTrustReply(const QString& request, SshHostKey key, quint64 generation, SshHostKeyReply reply);
     void decideSshHost(const QString& request, SshHostKey key, quint64 generation, SshHostKeyDecision decision);
@@ -103,6 +111,7 @@ private:
     QString vncUsername_;
     QPointer<SshHostKeyService> sshTrust_;
     QPointer<QDialog> sshDialog_;
+    QPointer<QDialog> certificateDialog_;
     QString sshHostRequest_, sshTrustRequest_;
     std::shared_ptr<ClipboardEndpoint> terminalClipboard_;
     quint64 connectionGeneration_ = 0;

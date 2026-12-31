@@ -6,7 +6,7 @@ pub mod projection;
 pub mod session;
 pub mod ssh;
 
-use bridge::ffi::{PreparedDocument, PreparedProfile, ProfileChange, RdpTarget, SshTarget, VncTarget, SessionEvent, SessionInfo};
+use bridge::ffi::{PreparedDocument, PreparedProfile, ProfileChange, RdpTarget, SshTarget, VncTarget, WinrmTarget, SessionEvent, SessionInfo};
 use model::{Document, Kind, NewProfile, Profile, ProfileMove};
 use session::{Command, Session};
 use std::collections::HashMap;
@@ -148,6 +148,14 @@ impl Core {
         Ok(info)
     }
     pub fn open_temporary_vnc_session(&mut self, target: &VncTarget, mock: bool) -> Result<SessionInfo, String> {
+        let effective = target.effective()?;
+        let title = if effective.host.contains(':') { format!("[{}]:{}", effective.host, effective.port) }
+                    else { format!("{}:{}", effective.host, effective.port) };
+        let (session, info) = Session::new(None, &title, effective, mock)?;
+        self.sessions.insert(info.id.clone(), session);
+        Ok(info)
+    }
+    pub fn open_temporary_winrm_session(&mut self, target: &WinrmTarget, mock: bool) -> Result<SessionInfo, String> {
         let effective = target.effective()?;
         let title = if effective.host.contains(':') { format!("[{}]:{}", effective.host, effective.port) }
                     else { format!("{}:{}", effective.host, effective.port) };

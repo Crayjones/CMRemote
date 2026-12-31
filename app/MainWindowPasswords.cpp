@@ -13,11 +13,11 @@ std::optional<SessionTarget> passwordAccount(const QJsonObject& effective) {
     if (target.protocol == "ssh") return target.sshAuth == "password" ? normalizeSshTarget(target) : std::nullopt;
     // The VNC password account is host and port only, whatever the Username.
     if (target.protocol == "vnc") { auto account = target; account.viewOnly = false; account.username.clear(); return normalizeVncTarget(account); }
-    return normalizeRdpTarget(target);
+    return normalizeSessionTarget(target);
 }
 QString accountLabel(const QString& name, const SessionTarget& target) {
     if (target.protocol == "vnc") return name + " — VNC — " + target.endpoint();
-    return name + " — " + (target.protocol == "ssh" ? "SSH" : "RDP") + " — " + target.endpoint() + " — " +
+    return name + " — " + protocolLabel(target.protocol) + (target.protocol == "winrm" && !target.winrmHttps ? " over HTTP" : "") + " — " + target.endpoint() + " — " +
         (target.domain.isEmpty() ? target.username : target.domain + "\\" + target.username);
 }
 }

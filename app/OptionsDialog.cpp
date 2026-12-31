@@ -22,7 +22,7 @@ OptionsDialog::OptionsDialog(PreferenceValues values, ApplicationPreferences* st
     ui_->quickConnect->setChecked(values.quickConnect); ui_->lockToolbars->setChecked(values.lockToolbars);
     ui_->openh264->setChecked(values.openh264); ui_->openh264Credit->setText(OpenH264::Credit);
     ui_->autoUpdate->setChecked(values.autoUpdate);
-    ui_->commandAsControl->setChecked(values.commandAsControl);
+    ui_->commandAsControl->setChecked(values.commandAsControl); ui_->remoteCopy->setChecked(values.remoteCopy);
     ui_->clipboard->setChecked(values.defaults.effective().value("clipboard").toBool());
     if (vncTrust_) {
         connect(ui_->vncAuthorityImport, &QPushButton::clicked, this, [this] {
@@ -59,7 +59,7 @@ OptionsDialog::OptionsDialog(PreferenceValues values, ApplicationPreferences* st
     if (codec_) connect(codec_, &OpenH264Codec::stateChanged, this, status);
     status();
     if (terminal) {
-        terminal_ = new TerminalAppearancePage(terminal, ui_->terminalPage); ui_->terminalLayout->addWidget(terminal_);
+        terminal_ = new TerminalAppearancePage(terminal, ui_->terminalPage); ui_->terminalLayout->insertWidget(0, terminal_, 1);
         connect(terminal_, &TerminalAppearancePage::busyChanged, this, &OptionsDialog::updateBusy);
         connect(terminal_, &TerminalAppearancePage::saved, this, [this](bool ok) {
             saving_ = false; updateBusy();
@@ -88,6 +88,7 @@ PreferenceValues OptionsDialog::read() const {
     draft.quickConnect = ui_->quickConnect->isChecked(); draft.lockToolbars = ui_->lockToolbars->isChecked();
     draft.openh264 = ui_->openh264->isChecked();
     draft.commandAsControl = ui_->commandAsControl->isChecked(); draft.autoUpdate = ui_->autoUpdate->isChecked();
+    draft.remoteCopy = ui_->remoteCopy->isChecked();
     // Stored with the connection defaults; connections that never set Clipboard follow it.
     if (ui_->clipboard->isChecked() != values_.defaults.effective().value("clipboard").toBool()) draft.defaults.values["clipboard"] = ui_->clipboard->isChecked();
     return draft;

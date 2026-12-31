@@ -93,7 +93,7 @@ def main():
     common = ['-G', 'Ninja', '-DCMAKE_TOOLCHAIN_FILE=' + str(toolchain), '-DCMAKE_BUILD_TYPE=Release',
               '-DCMAKE_INSTALL_PREFIX=' + str(prefix), '-DCMAKE_INSTALL_LIBDIR=lib',
               '-DCMAKE_PREFIX_PATH=' + str(prefix)]
-    for key in ('openssl', 'zlib', 'openh264', 'freerdp', 'libvterm', 'libvncclient'):
+    for key in ('openssl', 'zlib', 'openh264', 'freerdp', 'libghostty-vt', 'libvncclient'):
         version = versions[key]
         src = bootstrap.libvncclient_source(source, version) if key == 'libvncclient' else source / (key + '-' + version)
         if not src.exists():
@@ -103,14 +103,13 @@ def main():
             contract.update(patch=bootstrap.LIBVNCCLIENT_PATCH, options=bootstrap.libvncclient_options(prefix, 'windows'))
             bootstrap.install_libvncclient(src, builds / key, prefix, cmake, args.jobs, cross, contract, common)
             continue
-        if key == 'libvterm':
-            files = bootstrap.LIBVTERM_FILES
-            if not bootstrap.dependency_current(prefix, key, contract, files):
-                run(cmake, '-S', ROOT / 'cmake/libvterm', '-B', builds / key, *common,
-                    '-DRM_LIBVTERM_SOURCE=' + str(src), env=cross)
-                run(cmake, '--build', builds / key, '--parallel', str(args.jobs), env=cross)
-                run(cmake, '--install', builds / key, env=cross)
-                record(prefix, key, contract, files)
+        if key == 'libghostty-vt':
+            # Zig cross-compiles this itself, for the MinGW ABI that the llvm-mingw toolchain links.
+            contract = {'version': version, 'source': a[key]['sha256'], 'packages': a[key + '-deps']['sha256'],
+                        'target': 'x86_64-windows-gnu', 'zig': versions['zig'],
+                        'options': bootstrap.libghostty_vt_options('x86_64-windows-gnu')}
+            zig, packages = bootstrap.libghostty_vt_tools(source, 'linux-' + arch, versions, artifact)
+            bootstrap.install_libghostty_vt(src, packages, zig, builds / key, prefix, args.jobs, env, contract)
             continue
         if key == 'freerdp':
             bootstrap.patch_freerdp(src)

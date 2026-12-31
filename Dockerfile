@@ -13,7 +13,6 @@ COPY dependencies.lock.json ./
 COPY scripts/bootstrap.py scripts/verify-dependencies.py ./scripts/
 COPY scripts/bootstrap-requirements.txt ./scripts/
 COPY app/shaders/ ./app/shaders/
-COPY cmake/libvterm/ ./cmake/libvterm/
 RUN python3 -m venv .dev/linux/python && \
     .dev/linux/python/bin/pip --cache-dir .dev/linux/cache/pip install -r scripts/bootstrap-requirements.txt && \
     .dev/linux/python/bin/python scripts/bootstrap.py --platform linux && \

@@ -1078,6 +1078,18 @@ private slots:
         auto* dialog = open(restart); QVERIFY(dialog); QVERIFY(!dialog->findChild<QCheckBox*>("openh264")->isChecked());
         dialog->reject();
     }
+    void remoteCopyIsOffUntilChosenAndPersists() {
+        QTemporaryDir dir; const auto preferences = dir.filePath("preferences.json"), appearance = dir.filePath("terminal.json");
+        for (const bool stored : {false, true}) {
+            MainWindow w(dir.filePath("profiles.json"), true, nullptr, {}, {}, appearance, preferences); w.show(); WAIT_STORE(w);
+            auto* action = w.findChild<QAction*>("actionOptions"); QTRY_VERIFY(action->isEnabled()); action->trigger();
+            auto* dialog = w.findChild<QDialog*>("optionsDialog"); QVERIFY(dialog);
+            auto* box = dialog->findChild<QCheckBox*>("remoteCopy"); QVERIFY(box); QCOMPARE(box->isChecked(), stored);
+            box->setChecked(true); dialog->accept(); QTRY_VERIFY(!w.findChild<QDialog*>("optionsDialog"));
+            QFile file(preferences); QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(QJsonDocument::fromJson(file.readAll()).object().value("remote_copy"), QJsonValue(true));
+        }
+    }
     void preferencesStayInExplicitDataDirectory() {
         QTemporaryDir dir; QDir root(dir.path()); QVERIFY(root.mkdir("app-data") && root.mkdir("connections"));
         const auto preferences = root.filePath("app-data/preferences.json"), connections = root.filePath("connections/profiles.json");
@@ -1206,7 +1218,7 @@ private slots:
         QCOMPARE(bar->allowedAreas(), Qt::ToolBarAreas(Qt::TopToolBarArea | Qt::BottomToolBarArea)); QVERIFY(!bar->isFloatable());
         QCOMPARE(button->popupMode(), QToolButton::MenuButtonPopup); QVERIFY(button->menu());
         QStringList names; for (auto* action : button->menu()->actions()) names << action->text();
-        QCOMPARE(names, QStringList({"RDP", "VNC", "SSH"}));
+        QCOMPARE(names, QStringList({"RDP", "VNC", "SSH", "WinRM"}));
         for (auto* action : button->menu()->actions()) QVERIFY(action->isEnabled());
         QVERIFY(button->menu()->actions().at(0)->isChecked()); QCOMPARE(button->text(), QString("RDP"));
         button->menu()->actions().at(2)->trigger(); QCOMPARE(button->text(), QString("SSH")); QCOMPARE(w.quickConnectProtocol(), QString("ssh"));
@@ -1340,6 +1352,8 @@ private slots:
         QCOMPARE(followDefaultPort("[::1]:5900", "vnc", "rdp"), QString("[::1]:3389"));
         QCOMPARE(followDefaultPort("host:8080", "rdp", "ssh"), QString("host:8080"));
         QCOMPARE(followDefaultPort("host", "rdp", "ssh"), QString("host"));
+        QCOMPARE(followDefaultPort("host:3389", "rdp", "winrm"), QString("host:5985"));
+        for (const auto* endpoint : {"host:5986", "host:5985"}) QCOMPARE(followDefaultPort(endpoint, "winrm", "ssh"), QString("host:22"));
         QTemporaryDir dir; MainWindow w(dir.filePath("profiles.json"), true); w.show(); WAIT_STORE(w);
         auto* combo = w.findChild<QComboBox*>("quickConnectCombo"); combo->setCurrentText("server:3389");
         w.setQuickConnectProtocol("ssh"); QCOMPARE(combo->currentText(), QString("server:22"));

@@ -4,11 +4,11 @@
 namespace {
 QString date(const QDateTime& value) { return value.isValid() ? value.toString("yyyy-MM-dd") : QString("unknown"); }
 }
-VncCertificateDialog::VncCertificateDialog(const VncCertificateReview& review, Completion complete, QWidget* parent) : QMessageBox(parent) {
+VncCertificateDialog::VncCertificateDialog(const VncCertificateReview& review, Completion complete, QWidget* parent, const QString& protocol) : QMessageBox(parent) {
     const bool changed = review.previous.has_value();
     const auto& certificate = review.certificate;
     setObjectName("vncCertificateDialog");
-    setWindowTitle(changed ? "VNC server certificate changed" : "Unverified VNC server certificate"); setTextFormat(Qt::PlainText);
+    setWindowTitle(changed ? protocol + " server certificate changed" : "Unverified " + protocol + " server certificate"); setTextFormat(Qt::PlainText);
     setIcon(changed ? QMessageBox::Warning : QMessageBox::Question);
     const auto endpoint = (review.host.contains(':') ? '[' + review.host + ']' : review.host) + ':' + QString::number(review.port);
     QString message = changed ?

@@ -525,7 +525,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 }
 QMenu* MainWindow::sessionMenu(SessionPane* pane) {
     auto* menu = new QMenu(this); menu->setObjectName("sessionContextMenu"); QPointer<SessionPane> target = pane;
-    if (pane->target().protocol == "ssh") menuAction(menu, "actionTerminalAppearance", !closeApproved_, [this] { showTerminalAppearance(); });
+    if (terminalProtocol(pane->target().protocol)) menuAction(menu, "actionTerminalAppearance", !closeApproved_, [this] { showTerminalAppearance(); });
     menuAction(menu, "actionTabReconnect", !transitionPending_, [this, target] { reconnectPane(target); });
     menuAction(menu, "actionDifferentCredentials", !transitionPending_ && !pane->mock() && !pane->profile().isEmpty(), [this, target] { reconnectPane(target, true); });
     menuAction(menu, "actionTabDisconnect", pane->active(), [this, target] { if (target && isOpenPane(target)) disconnectPane(target); });

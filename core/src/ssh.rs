@@ -7,8 +7,23 @@ pub mod stream;
 pub mod transport;
 #[path = "ssh_trust.rs"]
 mod trust;
+#[path = "winrm.rs"]
+pub mod winrm;
+#[path = "winrm_console.rs"]
+pub mod console;
+#[path = "powershell_colors.rs"]
+pub mod powershell_colors;
 pub use trust::{decode_host_keys, encode_host_keys, host_key_identity};
-pub use transport::{Backend, BackendControl};
+pub use transport::BackendControl;
+
+// The application drives every terminal session through one worker and control:
+// WinRM turns PowerShell into the same byte stream that an SSH shell provides.
+pub enum Backend { Ssh(transport::Backend), Winrm(winrm::Backend) }
+impl Backend {
+    pub fn control(&self) -> Box<BackendControl> {
+        match self { Self::Ssh(backend) => backend.control(), Self::Winrm(backend) => backend.control() }
+    }
+}
 
 #[cxx::bridge(namespace = "rm::ssh")]
 pub mod ffi {
@@ -24,6 +39,16 @@ pub mod ffi {
         /// without a PTY (CMRemote's SCP upload).
         command: String,
     }
+    struct WinrmTarget {
+        host: String,
+        port: u16,
+        username: String,
+        domain: String,
+        https: bool,
+        rows: u16,
+        columns: u16,
+    }
+    /// An SSH host key, or a WinRM server's certificate (algorithm "x509", key in DER).
     #[derive(Clone, Debug, PartialEq, Eq)]
     struct HostKeyIdentity {
         host: String,
@@ -39,6 +64,7 @@ pub mod ffi {
         host_pending: bool,
         host_request: String,
         host_key: HostKeyIdentity,
+        host_chain: Vec<OutputPacket>,
         packets: Vec<OutputPacket>,
         ended: bool,
     }
@@ -51,6 +77,7 @@ pub mod ffi {
         type Backend;
         type BackendControl;
         fn new_backend(target: BackendTarget, auth: Box<Authentication>, sink: SharedPtr<EventSink>, generation: u64) -> Result<Box<Backend>>;
+        fn new_winrm_backend(target: WinrmTarget, auth: Box<Authentication>, sink: SharedPtr<EventSink>, generation: u64) -> Result<Box<Backend>>;
         fn control(self: &Backend) -> Box<BackendControl>;
         fn run_backend(backend: Box<Backend>);
         fn input(self: &BackendControl, bytes: &[u8]) -> Result<()>;
@@ -76,12 +103,19 @@ unsafe impl Sync for ffi::EventSink {}
 pub fn new_backend(target: ffi::BackendTarget, auth: Box<Authentication>, sink: cxx::SharedPtr<ffi::EventSink>, generation: u64) -> Result<Box<Backend>, Failure> {
     if sink.is_null() { return Err(Failure::Runtime); }
     let (_, backend) = transport::create(target, auth, move || sink.wake(generation))?;
-    Ok(Box::new(backend))
+    Ok(Box::new(Backend::Ssh(backend)))
 }
-pub fn run_backend(backend: Box<Backend>) { backend.run(); }
+pub fn new_winrm_backend(target: ffi::WinrmTarget, auth: Box<Authentication>, sink: cxx::SharedPtr<ffi::EventSink>, generation: u64) -> Result<Box<Backend>, Failure> {
+    if sink.is_null() { return Err(Failure::Runtime); }
+    let (_, backend) = winrm::create(target, auth.into_password()?, move || sink.wake(generation))?;
+    Ok(Box::new(Backend::Winrm(backend)))
+}
+pub fn run_backend(backend: Box<Backend>) {
+    match *backend { Backend::Ssh(backend) => backend.run(), Backend::Winrm(backend) => backend.run() }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failure { AuthenticationBounds, AuthenticationMethod, KeyPath, KeyFile, KeySize, KeyFormat, KeyKdf, KeyAlgorithm, KeyPassphrase, Cancelled, HostKey, HostCache, StreamBounds, StreamClosed, InputOverload, TerminalSize, Target, Resolve, Connect, Handshake, HostRejected, AuthenticationRejected, Channel, Pty, Shell, Deadline, Runtime }
+pub enum Failure { AuthenticationBounds, AuthenticationMethod, KeyPath, KeyFile, KeySize, KeyFormat, KeyKdf, KeyAlgorithm, KeyPassphrase, Cancelled, HostKey, HostCache, StreamBounds, StreamClosed, InputOverload, TerminalSize, Target, Resolve, Connect, Handshake, HostRejected, AuthenticationRejected, Channel, Pty, Shell, Deadline, Runtime, Winrm }
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -92,10 +126,10 @@ impl std::fmt::Display for Failure {
             Self::Cancelled => "SSH connection cancelled.",
             Self::HostKey => "The SSH server key is unsupported or malformed.",
             Self::HostCache => "The SSH host-key cache is malformed or exceeds supported limits.",
-            Self::StreamBounds => "SSH stream packets must contain 1–32768 bytes.",
-            Self::StreamClosed => "The SSH session no longer accepts input or output.",
-            Self::InputOverload => "The SSH input queue is full. Input was not accepted.",
-            Self::TerminalSize => "SSH terminals require 1–256 rows and 1–512 columns.",
+            Self::StreamBounds => "Stream packets must contain 1–32768 bytes.",
+            Self::StreamClosed => "The session no longer accepts input or output.",
+            Self::InputOverload => "The input queue is full. Input was not accepted.",
+            Self::TerminalSize => "Terminals require 1–256 rows and 1–512 columns.",
             Self::KeySize => "SSH private-key files must be at most 1 MiB.",
             Self::KeyFormat => "The file is not a supported OpenSSH private key.",
             Self::KeyKdf => "OpenSSH bcrypt parameters exceed supported limits.",
@@ -111,7 +145,8 @@ impl std::fmt::Display for Failure {
             Self::Pty => "The SSH server refused the terminal request.",
             Self::Shell => "The SSH server refused the interactive shell request.",
             Self::Deadline => "The SSH connection stage timed out.",
-            Self::Runtime => "The SSH worker could not start.",
+            Self::Runtime => "The session worker could not start.",
+            Self::Winrm => "The WinRM session failed.",
         })
     }
 }

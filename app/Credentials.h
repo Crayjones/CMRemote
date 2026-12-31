@@ -17,7 +17,7 @@ struct TransientCredentials {
     TransientCredentials& operator=(TransientCredentials&&) = default;
     ~TransientCredentials() { password.fill(0); }
 };
-struct CredentialRequest { QString endpoint, username; bool usernameEditable = true; QString domain; bool clipboardOption = true; bool saveOption = false; };
+struct CredentialRequest { QString endpoint, username; bool usernameEditable = true; QString domain; bool clipboardOption = true; bool saveOption = false; QString protocol = "rdp"; };
 class CredentialProvider {
 public:
     using Completion = std::function<void(std::optional<TransientCredentials>)>;

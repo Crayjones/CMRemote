@@ -19,7 +19,7 @@ from env import environment
 CASES = ('savedSshPasswordThroughShell', 'savedSshEncryptedKeyThroughShell', 'temporarySshThroughShell',
          'sshHostKeysAcceptedWithoutPromptThroughShell', 'sshShellVimUnicodeAndResizeThroughShell', 'sshIndependentSessionsAndCancellationThroughShell',
          'sshControlShortcutsThroughShell', 'sshSessionZoomThroughShell', 'sshScrollbackDragSelectionThroughShell', 'sshIndexedColorsThroughShell',
-         'sshScpUploadThroughTransferDialog')
+         'sshScpUploadThroughTransferDialog', 'sshRemoteCopyThroughShell')
 
 
 def checked_output(output, hidden):

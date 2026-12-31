@@ -4,7 +4,15 @@
 #include <QStringList>
 #include <QString>
 #include <optional>
-namespace rm { struct RdpOptions; struct RdpTarget; struct SshTarget; struct VncTarget; struct SessionInfo; }
+namespace rm { struct RdpOptions; struct RdpTarget; struct SshTarget; struct VncTarget; struct WinrmTarget; struct SessionInfo; }
+// The protocols CMRemote can connect with, by their model names.
+inline bool supportedProtocol(const QString& protocol) { return protocol == "rdp" || protocol == "ssh" || protocol == "vnc" || protocol == "winrm"; }
+// Sessions shown in a terminal and driven by SshWorker.
+inline bool terminalProtocol(const QString& protocol) { return protocol == "ssh" || protocol == "winrm"; }
+inline QString protocolLabel(const QString& protocol) { return protocol == "winrm" ? QString("WinRM") : protocol.toUpper(); }
+inline int protocolDefaultPort(const QString& protocol, bool winrmHttps = false) {
+    return protocol == "ssh" ? 22 : protocol == "vnc" ? 5900 : protocol == "winrm" ? (winrmHttps ? 5986 : 5985) : 3389;
+}
 struct RdpOptions {
     QString resolution = "1024x768";
     bool automaticResize = true;
@@ -52,15 +60,19 @@ struct SessionTarget {
     QString protocol = "rdp", sshAuth = "password", sshKeyPath;
     bool viewOnly = false;
     bool smartSize = true; // VNC: fill the panel (SmartSAspect); false keeps the server's size (SmartSNo)
+    bool winrmHttps = false; // over HTTP, nothing proves the server's identity
     bool sameAccount(const SessionTarget& other) const {
         if (protocol != other.protocol || host != other.host || port != other.port) return false;
         // A VNC password belongs to the host and port; the username only matters to VeNCrypt Plain.
         if (protocol == "vnc") return true;
+        // A password approved for HTTPS is not sent over HTTP without asking again.
+        if (protocol == "winrm" && winrmHttps != other.winrmHttps) return false;
         return username == other.username && (protocol == "ssh" ? sshAuth == other.sshAuth : domain == other.domain);
     }
     bool operator==(const SessionTarget& other) const {
         if (!sameAccount(other)) return false;
         if (protocol == "vnc") return viewOnly == other.viewOnly && smartSize == other.smartSize && username == other.username;
+        if (protocol == "winrm") return true;
         return protocol == "ssh" ? sshKeyPath == other.sshKeyPath : options == other.options;
     }
     QString endpoint() const { return (host.contains(':') ? "[" + host + "]" : host) + ":" + QString::number(port); }
@@ -77,12 +89,16 @@ rm::RdpOptions bridgeOptions(const RdpOptions& options);
 rm::RdpTarget bridgeTarget(const SessionTarget& target);
 rm::SshTarget bridgeSshTarget(const SessionTarget& target);
 rm::VncTarget bridgeVncTarget(const SessionTarget& target);
+rm::WinrmTarget bridgeWinrmTarget(const SessionTarget& target);
 SessionTarget sessionTarget(const rm::SessionInfo& info);
 SessionTarget sessionTarget(const QJsonObject& effective);
 std::optional<SessionTarget> normalizeRdpTarget(const SessionTarget& target);
 std::optional<SessionTarget> normalizeSshTarget(const SessionTarget& target);
 std::optional<SessionTarget> normalizeVncTarget(const SessionTarget& target);
+std::optional<SessionTarget> normalizeWinrmTarget(const SessionTarget& target);
 std::optional<SessionTarget> normalizeSessionTarget(const SessionTarget& target);
 std::optional<SessionTarget> parseRdpTarget(const QString& endpoint);
 std::optional<SessionTarget> parseSshTarget(const QString& endpoint);
 std::optional<SessionTarget> parseVncTarget(const QString& endpoint);
+// WinRM uses HTTP unless one of its HTTPS ports is typed: 5986, or 443.
+std::optional<SessionTarget> parseWinrmTarget(const QString& endpoint);

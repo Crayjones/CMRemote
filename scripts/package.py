@@ -34,26 +34,30 @@ def reject_bundled_openh264(destination):
     if shipped: raise RuntimeError('Artifact must not contain OpenH264: ' + ', '.join(str(p) for p in shipped))
 
 
-def stage_libvterm_notice(native, destination, host):
+def stage_libghostty_vt_notice(native, destination, host):
     lock = json.loads((ROOT / 'dependencies.lock.json').read_text())
-    manifest = json.loads((native / '.rm-libvterm.json').read_text())
-    path = 'share/licenses/libvterm/LICENSE'
-    license = (native / path).read_bytes()
-    if manifest.get('contract', {}).get('version') != lock['versions']['libvterm'] or \
-            manifest.get('contract', {}).get('source') != lock['artifacts']['libvterm']['sha256'] or \
-            manifest.get('files', {}).get(path) != hashlib.sha256(license).hexdigest():
-        raise RuntimeError('libvterm notice does not match the pinned installed dependency')
+    manifest = json.loads((native / '.rm-libghostty-vt.json').read_text())
+    contract = manifest.get('contract', {}); artifacts = lock['artifacts']
+    texts = {name: (native / 'share/licenses/libghostty-vt' / name).read_bytes() for name in ('LICENSE', 'THIRD-PARTY.txt')}
+    if contract.get('version') != lock['versions']['libghostty-vt'] or \
+            contract.get('source') != artifacts['libghostty-vt']['sha256'] or \
+            contract.get('packages') != artifacts['libghostty-vt-deps']['sha256'] or \
+            any(manifest.get('files', {}).get('share/licenses/libghostty-vt/' + name) != hashlib.sha256(text).hexdigest()
+                for name, text in texts.items()):
+        raise RuntimeError('libghostty-vt notice does not match the pinned installed dependency')
     relative = 'Contents/Resources/third-party' if host == 'macos' else 'share/third-party'
     notices = destination / relative; notices.mkdir(parents=True, exist_ok=True)
-    (notices / 'libvterm-LICENSE.txt').write_bytes(license)
-    (notices / 'libvterm-NOTICE.txt').write_text(
-        'libvterm ' + lock['versions']['libvterm'] + '\nSource: ' + lock['artifacts']['libvterm']['url'] +
-        '\nSHA-256: ' + lock['artifacts']['libvterm']['sha256'] + '\nLinked statically; no libvterm SDK runtime required.\n')
+    (notices / 'libghostty-vt-LICENSE.txt').write_bytes(texts['LICENSE'])
+    # simdutf, Highway, wuffs, uucode and the Zig runtime are inside the static library.
+    (notices / 'libghostty-vt-THIRD-PARTY.txt').write_bytes(texts['THIRD-PARTY.txt'])
+    (notices / 'libghostty-vt-NOTICE.txt').write_text(
+        'libghostty-vt ' + lock['versions']['libghostty-vt'] + '\nSource: ' + artifacts['libghostty-vt']['url'] +
+        '\nSHA-256: ' + artifacts['libghostty-vt']['sha256'] + '\nLinked statically; no libghostty-vt SDK runtime required.\n')
 
 
 def stage_ssh_notices(native, destination, host, env):
     from rust_notices import stage
-    stage_libvterm_notice(native, destination, host)
+    stage_libghostty_vt_notice(native, destination, host)
     relative = 'Contents/Resources/third-party' if host == 'macos' else 'share/third-party'
     stage(destination / relative / 'rust', env)
 
@@ -218,6 +222,30 @@ def within_prefix(path, prefixes):
                for ancestor in (path, *path.parents) for prefix in existing)
 
 
+def macho_architectures(path):
+    result = subprocess.run(['lipo', '-archs', str(path)], capture_output=True, text=True)
+    return result.stdout.split() if result.returncode == 0 else []
+
+
+def thin_macho_bundle(bundle, target):
+    """Keep only the package's own architecture. Qt ships universal libraries, but each app
+    and disk image is for one CPU. Changing a file voids its signature, so sign afterwards."""
+    machine = {'arm64': 'arm64', 'amd64': 'x86_64'}[target]
+    saved = 0
+    for path in sorted(bundle.rglob('*')):
+        if path.is_symlink() or not path.is_file(): continue
+        found = macho_architectures(path)
+        if not found or found == [machine]: continue
+        relative = str(path.relative_to(bundle))
+        if machine not in found: raise RuntimeError(relative + ' has no ' + machine + ' code: ' + ' '.join(found))
+        before = path.stat()
+        thinned = path.with_name(path.name + '.thin')
+        subprocess.run(['lipo', str(path), '-thin', machine, '-output', str(thinned)], check=True, capture_output=True)
+        thinned.chmod(before.st_mode & 0o777); thinned.replace(path)
+        saved += before.st_size - path.stat().st_size
+    return saved
+
+
 def relocate_macho_bundle(bundle, env):
     executable = bundle / 'Contents/MacOS/RemoteManager'
     prefixes = (ROOT / '.dev', ROOT / 'build', Path(env['RM_QT_PREFIX']), Path(env['RM_NATIVE_PREFIX']))
@@ -328,7 +356,8 @@ def main():
     env = environment()
     host = env['RM_PLATFORM']
     import platform
-    architecture = package_architecture(host, env.get('RM_TARGET_ARCH') or ('arm64' if platform.machine() in ('arm64', 'aarch64') else 'amd64'))
+    target = env.get('RM_TARGET_ARCH') or ('arm64' if platform.machine() in ('arm64', 'aarch64') else 'amd64')
+    architecture = package_architecture(host, target)
     build = Path(env.get('RM_APP_BUILD_DIR', str(Path(env['RM_BUILD_DIR']) / 'app')))
     dist = ROOT / 'dist' / host
     if host == 'linux': dist /= Path(env['RM_BUILD_DIR']).name
@@ -351,6 +380,7 @@ def main():
         reject_bundled_openh264(destination)
         subprocess.run([str(qt / 'bin/macdeployqt'), str(destination), '-always-overwrite',
                         '-libpath=' + str(native / 'lib'), '-codesign=-'], env=env, check=True)
+        print('Removed other architectures:', round(thin_macho_bundle(destination, target) / 1e6, 1), 'MB')
         relocate_macho_bundle(destination, env)
         subprocess.run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(destination), str(archive)], check=True)
     elif host == 'windows':

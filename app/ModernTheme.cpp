@@ -177,7 +177,7 @@ QLabel#sessionMessage { color: #c9ccd2; background: transparent; }
 QLabel#sessionStatus { color: @muted; background: @surface; padding: 6px 12px; border-bottom: 1px solid @border; }
 QLabel#appearanceTitle, QLabel#panelsTitle, QLabel#rdpTitle, QLabel#clipboardTitle, QLabel#keyboardTitle, QLabel#updatesTitle {
     color: @text; font-weight: 600; padding-top: 8px; }
-QLabel#openh264Credit, QLabel#openh264Status, QLabel#openh264Help, QLabel#clipboardHelp, QLabel#commandAsControlHelp, QLabel#autoUpdateHelp { color: @muted; }
+QLabel#openh264Credit, QLabel#openh264Status, QLabel#openh264Help, QLabel#clipboardHelp, QLabel#remoteCopyHelp, QLabel#commandAsControlHelp, QLabel#autoUpdateHelp { color: @muted; }
 QLabel#error { color: @danger; }
 )");
     const auto& t = tokens(dark);
@@ -346,6 +346,7 @@ Glyph glyph(const QString& name, bool dark) {
     }
     if (name == "connection-rdp") return {monitor(), box(2, 3, 20, 14, 2.5), t.accent};
     if (name == "connection-ssh") return {console(), box(2, 3.5, 20, 17, 2.5), ssh};
+    if (name == "connection-winrm") return {console(), box(2, 3.5, 20, 17, 2.5), t.accent};
     if (name == "connection-vnc") return {monitor() + polyline({{9, 12.5}, {12, 9.5}, {15, 12.5}}) + line(12, 9.5, 12, 14), box(2, 3, 20, 14, 2.5), vnc};
     if (name == "status") return {circle(12, 12, 9) + polyline({{8, 12.5}, {11, 15.5}, {16.5, 9}}), {}, ssh};
     return {};
