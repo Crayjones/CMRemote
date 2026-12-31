@@ -18,17 +18,17 @@ CMRemote is an open-source, tabbed remote connection manager for macOS, Windows 
 
 ## Download
 
-[![Download for macOS (Apple silicon)](https://img.shields.io/badge/Download-macOS_(Apple_silicon)-0078D4?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Crayjones/CMRemote/releases/download/v0.2.3/CMRemote-0.2.3-macos-arm64.dmg)
-[![Download for Windows](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge)](https://github.com/Crayjones/CMRemote/releases/download/v0.2.3/CMRemote-0.2.3-windows-x64-setup.exe)
-[![Download for Linux](https://img.shields.io/badge/Download-Linux-0078D4?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/Crayjones/CMRemote/releases/download/v0.2.3/CMRemote-0.2.3-linux-x86_64.flatpak)
+[![Download for macOS (Apple silicon)](https://img.shields.io/badge/Download-macOS_(Apple_silicon)-0078D4?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Crayjones/CMRemote/releases/download/v0.3.0/CMRemote-0.3.0-macos-arm64.dmg)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge)](https://github.com/Crayjones/CMRemote/releases/download/v0.3.0/CMRemote-0.3.0-windows-x64-setup.exe)
+[![Download for Linux](https://img.shields.io/badge/Download-Linux-0078D4?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/Crayjones/CMRemote/releases/download/v0.3.0/CMRemote-0.3.0-linux-x86_64.flatpak)
 
 See [GitHub Releases](https://github.com/Crayjones/CMRemote/releases) for all versions and checksums.
 
 | Platform | Package | Download |
 |---|---|---|
-| macOS 14.4+, Apple silicon or Intel | `.dmg` | [![Download Apple silicon](https://img.shields.io/badge/Download-Apple_silicon-0078D4)](https://github.com/Crayjones/CMRemote/releases/download/v0.2.3/CMRemote-0.2.3-macos-arm64.dmg) [![Download Intel](https://img.shields.io/badge/Download-Intel-0078D4)](https://github.com/Crayjones/CMRemote/releases/download/v0.2.3/CMRemote-0.2.3-macos-x64.dmg) |
-| Windows x64 | Installer or portable `.zip` | [![Download Installer](https://img.shields.io/badge/Download-Installer-0078D4)](https://github.com/Crayjones/CMRemote/releases/download/v0.2.3/CMRemote-0.2.3-windows-x64-setup.exe) [![Download Portable](https://img.shields.io/badge/Download-Portable-0078D4)](https://github.com/Crayjones/CMRemote/releases/download/v0.2.3/CMRemote-0.2.3-windows-x64-portable.zip) |
-| Linux x86_64 | Flatpak, or AppImage (glibc 2.39+, such as Ubuntu 24.04) | [![Download Flatpak](https://img.shields.io/badge/Download-Flatpak-0078D4)](https://github.com/Crayjones/CMRemote/releases/download/v0.2.3/CMRemote-0.2.3-linux-x86_64.flatpak) [![Download AppImage](https://img.shields.io/badge/Download-AppImage-0078D4)](https://github.com/Crayjones/CMRemote/releases/download/v0.2.3/CMRemote-0.2.3-linux-x86_64.appimage) |
+| macOS 14.4+, Apple silicon or Intel | `.dmg` | [![Download Apple silicon](https://img.shields.io/badge/Download-Apple_silicon-0078D4)](https://github.com/Crayjones/CMRemote/releases/download/v0.3.0/CMRemote-0.3.0-macos-arm64.dmg) [![Download Intel](https://img.shields.io/badge/Download-Intel-0078D4)](https://github.com/Crayjones/CMRemote/releases/download/v0.3.0/CMRemote-0.3.0-macos-x64.dmg) |
+| Windows x64 | Installer or portable `.zip` | [![Download Installer](https://img.shields.io/badge/Download-Installer-0078D4)](https://github.com/Crayjones/CMRemote/releases/download/v0.3.0/CMRemote-0.3.0-windows-x64-setup.exe) [![Download Portable](https://img.shields.io/badge/Download-Portable-0078D4)](https://github.com/Crayjones/CMRemote/releases/download/v0.3.0/CMRemote-0.3.0-windows-x64-portable.zip) |
+| Linux x86_64 | Flatpak, or AppImage (glibc 2.39+, such as Ubuntu 24.04) | [![Download Flatpak](https://img.shields.io/badge/Download-Flatpak-0078D4)](https://github.com/Crayjones/CMRemote/releases/download/v0.3.0/CMRemote-0.3.0-linux-x86_64.flatpak) [![Download AppImage](https://img.shields.io/badge/Download-AppImage-0078D4)](https://github.com/Crayjones/CMRemote/releases/download/v0.3.0/CMRemote-0.3.0-linux-x86_64.appimage) |
 
 Builds are not yet signed with Apple or Microsoft certificates. See the release notes for installation instructions.
 
