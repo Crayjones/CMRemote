@@ -8,6 +8,7 @@ import sys
 sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
+DOWNLOAD = re.compile(r'(/releases/download/v)\d+\.\d+\.\d+(/CMRemote-)\d+\.\d+\.\d+(-[A-Za-z0-9_.-]+)')
 PATTERN = re.compile(r'(project\(RemoteManager VERSION )(\d+\.\d+\.\d+)( )')
 
 
@@ -34,10 +35,21 @@ def set_version(version, root=ROOT):
     return version
 
 
+def set_download_links(assets, root=ROOT):
+    """Point README downloads at the current version, only for files that release published."""
+    version, path = current(root), root / 'README.md'
+    def link(match):
+        if not (assets / ('CMRemote-' + version + match.group(3))).is_file(): return match.group(0)
+        return match.group(1) + version + match.group(2) + version + match.group(3)
+    path.write_text(DOWNLOAD.sub(link, path.read_text()))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('version', nargs='?', help='New version, e.g. 0.2.0 (omit to print the current one)')
+    parser.add_argument('--readme-assets', type=Path, metavar='DIR', help='Update README download links to the current version for the release files in DIR')
     args = parser.parse_args()
+    if args.readme_assets: set_download_links(args.readme_assets)
     print(set_version(args.version) if args.version else current())
 
 

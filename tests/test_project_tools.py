@@ -245,6 +245,32 @@ class ProjectTools(unittest.TestCase):
             self.assertTrue(any(call.args[0][0] == 'ldd' and call.args[0][1] == str(provider) for call in calls))
             self.assertTrue(any(call.args[0][:3] == ['patchelf', '--set-rpath', '$ORIGIN/..'] and call.args[0][-1] == str(provider) for call in calls))
 
+    def test_linux_package_bundles_libraries_desktops_and_flatpak_lack(self):
+        with patch.dict('sys.modules', {'env': module('env')}): package = module('package')
+        self.assertFalse(package.LINUX_BUNDLED & package.LINUX_HOST)
+        with self.workspace() as directory:
+            root = Path(directory).resolve(); system = root / 'system'; sdk = root / 'sdk'; destination = root / 'package'
+            for path in (destination / 'bin', destination / 'lib', destination / 'plugins', system, sdk): path.mkdir(parents=True)
+            (destination / 'bin/RemoteManager').write_bytes(b'app')
+            for path in (sdk / 'libQt6Network.so.6', system / 'libgssapi_krb5.so.2', system / 'libkrb5.so.3', system / 'libc.so.6'):
+                path.write_bytes(path.name.encode())
+            links = {'RemoteManager': [sdk / 'libQt6Network.so.6', system / 'libc.so.6'],
+                     'libQt6Network.so.6': [system / 'libgssapi_krb5.so.2'], 'libgssapi_krb5.so.2': [system / 'libkrb5.so.3']}
+            def run(command, **kwargs):
+                linked = links.get(Path(command[-1]).name, [])
+                output = '\n'.join(p.name + (' => ' + str(p) + ' (0x1)' if command[0] == 'ldd' else '') for p in linked)
+                return subprocess.CompletedProcess(command, 0, output, '')
+            with patch.object(package.subprocess, 'run', side_effect=run):
+                bundled = package.stage_linux_libraries(destination, (sdk,), {})
+                self.assertEqual([p.name for p in bundled], ['libgssapi_krb5.so.2', 'libkrb5.so.3'])
+                self.assertEqual({p.name for p in (destination / 'lib').iterdir()},
+                                 {'libQt6Network.so.6', 'libgssapi_krb5.so.2', 'libkrb5.so.3'})
+                package.check_linux_libraries(destination, {})
+                # The v0.2.3 defect: linked, resolvable on the build machine, neither shipped nor on every host.
+                (destination / 'lib/libgssapi_krb5.so.2').unlink()
+                with self.assertRaisesRegex(SystemExit, 'libQt6Network.so.6 needs libgssapi_krb5.so.2'):
+                    package.check_linux_libraries(destination, {})
+
     def test_linux_package_rejects_missing_required_runtime(self):
         missing = ('qt/plugins/xcbglintegrations/libqxcb-glx-integration.so',
                    'qt/plugins/xcbglintegrations/libqxcb-egl-integration.so',
@@ -269,7 +295,7 @@ class ProjectTools(unittest.TestCase):
             self.assertNotIn(str(root), launcher)
             for call in calls:
                 command = call.args[0]
-                if command[0] == 'patchelf':
+                if command[:2] == ['patchelf', '--set-rpath']:
                     self.assertTrue(command[2].startswith('$ORIGIN/'))
                     path = Path(command[-1])
                     resolved = (path.parent / command[2].removeprefix('$ORIGIN/')).resolve()

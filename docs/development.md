@@ -278,6 +278,8 @@ python3 scripts/release.py macos --arch x64 --bundle dist/macos/CMRemote-0.1.0-m
 ./scripts/linux.sh package --arch amd64 --release --artifact-name CMRemote-0.1.0-linux-x86_64
 python3 scripts/docker.py release-image --arch amd64
 python3 scripts/docker.py release --arch amd64 --package dist/linux/amd64/CMRemote-0.1.0-linux-x86_64
+# Launch both on X11 and Wayland in clean containers (the Release workflow does this before publishing).
+python3 scripts/test-linux-release.py --appimage dist/linux/release/CMRemote-0.1.0-linux-x86_64.appimage --flatpak dist/linux/release/CMRemote-0.1.0-linux-x86_64.flatpak
 
 # Windows x64 setup.exe, cross-compiled with llvm-mingw in a Linux container (SDK in .dev/windows).
 python3 scripts/docker.py windows-image
@@ -290,8 +292,8 @@ python3 scripts/docker.py windows python3 scripts/release.py windows --package d
 |---|---|
 | `CMRemote-0.1.0-macos-arm64.dmg` | Mounts; strict signature check; packaged app `--smoke` |
 | `CMRemote-0.1.0-macos-x64.dmg` | Mounts; every Mach-O has x86_64 code; not launched (no Rosetta on the build host) |
-| `CMRemote-0.1.0-linux-x86_64.appimage` | `--smoke` in the x86_64 Ubuntu 24.04 container |
-| `CMRemote-0.1.0-linux-x86_64.flatpak` | Installs from the bundle with its Flathub runtime; every app/plugin library resolves against org.kde.Platform 6.11, and `--smoke` passes through the runtime loader. `flatpak run` itself was not exercised because bubblewrap's seccomp filter cannot load under x86 emulation |
+| `CMRemote-0.1.0-linux-x86_64.appimage` | `--smoke` on X11 and Wayland in clean Ubuntu 24.04 and 26.04 containers holding only stock desktop libraries. Needs glibc 2.39 or newer, so not Ubuntu 22.04 or Debian 12; use the Flatpak there |
+| `CMRemote-0.1.0-linux-x86_64.flatpak` | Installs from the bundle with its Flathub runtime, and `flatpak run … --smoke` passes in the real sandbox on X11 and Wayland. The container uses the machine's own CPU type, because an emulated bubblewrap cannot load its seccomp filter |
 | `CMRemote-0.1.0-windows-x64-setup.exe` | Installer payload matches the packaged tree file-for-file; every DLL is shipped or a Windows system DLL. **Not run on Windows**, and Wine under emulation was too slow to finish |
 
 The Windows installer writes to `Program Files\CMRemote`, adds a Start menu shortcut and an Add/Remove Programs entry, and its uninstaller leaves user settings and connection files in place. The executable keeps its `RemoteManager` name and settings location on every platform.
@@ -301,7 +303,7 @@ The named macOS package is `dist/macos/CMRemote-branding.app` / `CMRemote-brandi
 Without `--artifact-name`, historical default filenames remain:
 
 - macOS: `dist/macos/RemoteManager.app` and `RemoteManager-macos.zip`. Qt frameworks/plugins and native dylibs are deployed and paths checked. Ad-hoc signed for local development; **not notarized or distribution-signed**. Application binary is native ARM64 on this host, not universal.
-- Linux: `dist/linux/arm64/RemoteManager/` and `RemoteManager-linux-arm64.tar.gz` (or `amd64`). Bundled Qt/FreeRDP/OpenSSL/zlib/ICU libraries, XCB GLX/EGL integration plugins and the matching OpenSSL `legacy.so` provider have relative rpaths. Run the **top-level `RemoteManager` launcher**, which selects bundled Qt plugins and OpenSSL modules. Do not use a system OpenSSL provider with the bundled libraries. Requires Ubuntu 24.04-compatible glibc and the system graphics/X11/Wayland libraries listed in `Dockerfile`; this is not an AppImage. An optional SVG-dependent Wayland decoration plugin is omitted because QtSvg is outside the minimal SDK.
+- Linux: `dist/linux/arm64/RemoteManager/` and `RemoteManager-linux-arm64.tar.gz` (or `amd64`). Bundled Qt/FreeRDP/OpenSSL/zlib/ICU libraries, XCB GLX/EGL integration plugins and the matching OpenSSL `legacy.so` provider have relative rpaths. Run the **top-level `RemoteManager` launcher**, which selects bundled Qt plugins and OpenSSL modules. Do not use a system OpenSSL provider with the bundled libraries. The Kerberos, xcb helper, libxkbcommon and libOpenGL libraries that stock desktops or the Flatpak runtime may lack are bundled from Ubuntu, with their copyright files and versions in `share/third-party/linux-libraries/`. Packaging stops if anything links a library that is neither bundled nor in `LINUX_HOST` in `scripts/package.py`. Requires Ubuntu 24.04-compatible glibc and a desktop's OpenGL/EGL, X11 and Wayland client libraries; this is not an AppImage. An optional SVG-dependent Wayland decoration plugin is omitted because QtSvg is outside the minimal SDK.
 
 Linux packages include `share/applications/org.remotemanager.RemoteManager.desktop` and hicolor app icons. The desktop file is a system-install template. For an optional per-user menu entry pointing to the portable launcher and bundled icon, run `python3 install-desktop.py` from the extracted package. Nothing is installed automatically; rerun the installer after relocating the package. Ordinary launches remain `./RemoteManager`.
 
@@ -345,7 +347,7 @@ Releases are built and published by GitHub Actions; nothing needs to be built lo
 
 1. On GitHub, open **Actions → Release → Run workflow**, enter the new version (for example `0.2.0`) and run it from `main`.
 2. The workflow sets that version in `CMakeLists.txt` (the single source the app, installers and About dialog read), commits it, and tags `v0.2.0`.
-3. It builds the macOS arm64 and x64 disk images, the Windows installer and portable zip, and the Linux AppImage and Flatpak from that tag as optimized Release builds, then publishes them with `SHA256SUMS.txt` on the [Releases page](https://github.com/Crayjones/CMRemote/releases). Release notes list the merged changes automatically.
+3. It builds the macOS arm64 and x64 disk images, the Windows installer and portable zip, and the Linux AppImage and Flatpak from that tag as optimized Release builds, then publishes them with `SHA256SUMS.txt` on the [Releases page](https://github.com/Crayjones/CMRemote/releases). Release notes list the merged changes automatically. It then points the README download buttons at the files that release published.
 
 **Build Windows packages** defaults to on. Turn it off when building Windows locally: the workflow still publishes the macOS/Linux assets and their checksums, but does not build or upload Windows packages. Build Windows from the same release tag with `--update-channel github`, then upload its setup/portable files and replace `SHA256SUMS.txt` with one covering all release files.
 

@@ -109,6 +109,25 @@ if __name__ == '__main__':
 
 
 class Versioning(unittest.TestCase):
+    def test_readme_downloads_follow_published_files_only(self):
+        setter = module('set-version')
+        readme = (ROOT / 'README.md').read_text()
+        suffixes = {match[3] for match in setter.DOWNLOAD.finditer(readme)}
+        self.assertEqual(suffixes, {'-macos-arm64.dmg', '-macos-x64.dmg', '-windows-x64-setup.exe', '-windows-x64-portable.zip',
+                                    '-linux-x86_64.flatpak', '-linux-x86_64.appimage'})
+        self.assertEqual(readme.count('/releases/download/'), len(setter.DOWNLOAD.findall(readme)))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); assets = root / 'assets'; assets.mkdir()
+            (root / 'CMakeLists.txt').write_text('project(RemoteManager VERSION 9.8.7 LANGUAGES CXX)')
+            (root / 'README.md').write_text(readme)
+            # A release without Windows packages keeps the previous, working Windows links.
+            for suffix in suffixes:
+                if 'windows' not in suffix: (assets / ('CMRemote-9.8.7' + suffix)).write_bytes(b'')
+            setter.set_download_links(assets, root)
+            updated = (root / 'README.md').read_text()
+            for suffix in suffixes:
+                self.assertEqual('/v9.8.7/CMRemote-9.8.7' + suffix in updated, 'windows' not in suffix, suffix)
+
     def test_set_version_updates_only_the_project_version(self):
         setter = module('set-version')
         with tempfile.TemporaryDirectory() as temp:
@@ -143,6 +162,21 @@ class Versioning(unittest.TestCase):
             name = release.release_name(platform, arch, suffix)
             self.assertTrue(name.startswith('CMRemote-' + release.version() + '-' + platform + '-' + arch))
         self.assertTrue((ROOT / '.github/release-notes.md').is_file())
+
+    def test_linux_installers_launch_on_clean_systems_before_upload(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text()
+        linux = workflow.split('\n  linux:\n', 1)[1].split('\n  windows:\n', 1)[0]
+        check = linux.index('scripts/test-linux-release.py --appimage')
+        self.assertLess(linux.index('docker.py release --arch amd64'), check)
+        self.assertLess(check, linux.index('actions/upload-artifact'))
+        with patch.object(sys, 'path', [str(ROOT / 'scripts')] + sys.path): checker = module('test-linux-release')
+        cases = checker.cases(Path('a'), Path('f'), 'arm64')
+        self.assertEqual([(case[0], case[1]) for case in cases],
+                         [('AppImage on Ubuntu 24.04', 'amd64'), ('AppImage on Ubuntu 26.04', 'amd64'), ('Flatpak', 'arm64')])
+        for case in cases: self.assertRegex(case[2], r'^ubuntu:[0-9.]+@sha256:[0-9a-f]{64}$')
+        # Libraries that packages must bring themselves may not be installed for the check.
+        for name in ('krb5', 'xcb-cursor', 'xcb-icccm', 'xcb-image', 'xcb-keysyms', 'xcb-render-util', 'xkbcommon', 'opengl0'):
+            self.assertNotIn(name, checker.DESKTOP)
 
     def test_release_can_skip_windows_for_a_manual_upload(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text()

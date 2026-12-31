@@ -130,6 +130,10 @@ jobs:
         run: |
           python3 scripts/docker.py release-image --arch amd64
           python3 scripts/docker.py release --arch amd64 --package "dist/linux/amd64/$NAME"
+      - name: Launch both on clean systems
+        env:
+          NAME: CMRemote-${{ needs.prepare.outputs.version }}-linux-x86_64
+        run: python3 scripts/test-linux-release.py --appimage "dist/linux/release/$NAME.appimage" --flatpak "dist/linux/release/$NAME.flatpak"
       - uses: actions/upload-artifact@v6
         with:
           name: linux-x86_64
@@ -200,3 +204,16 @@ jobs:
         run: |
           gh release create "$TAG" assets/* --title "CMRemote $VERSION" --generate-notes \
             --notes-file .github/release-notes.md
+      - name: Point the README downloads at this release
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          git fetch --depth 1 origin main
+          git checkout -B main FETCH_HEAD
+          python3 scripts/set-version.py --readme-assets assets
+          if ! git diff --quiet -- README.md; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Link the README downloads to $TAG" -- README.md
+            git push origin HEAD:main
+          fi

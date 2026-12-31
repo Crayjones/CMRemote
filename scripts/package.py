@@ -242,6 +242,83 @@ def relocate_macho_bundle(bundle, env):
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True, capture_output=True)
 
 
+# Distribution libraries that desktops or the Flatpak runtime may lack: org.kde.Platform has no
+# Kerberos, and stock Ubuntu desktops lack libxcb-cursor and (26.04) libOpenGL and the xcb helpers.
+# libxkbcommon-x11 shares private structures with libxkbcommon, so the two ship together.
+LINUX_BUNDLED = frozenset((
+    'libgssapi_krb5.so.2', 'libkrb5.so.3', 'libk5crypto.so.3', 'libkrb5support.so.0', 'libcom_err.so.2', 'libkeyutils.so.1',
+    'libxcb-cursor.so.0', 'libxcb-icccm.so.4', 'libxcb-image.so.0', 'libxcb-keysyms.so.1', 'libxcb-render-util.so.0',
+    'libxcb-util.so.1', 'libxcb-xkb.so.1', 'libxkbcommon.so.0', 'libxkbcommon-x11.so.0', 'libOpenGL.so.0'))
+# Everything else a package may link: present on Linux desktops and in org.kde.Platform. The C library,
+# graphics drivers' interfaces and the base X11/Wayland libraries must match the host, so they never ship.
+LINUX_HOST = frozenset((
+    'ld-linux-x86-64.so.2', 'ld-linux-aarch64.so.1', 'libc.so.6', 'libdl.so.2', 'libm.so.6', 'libpthread.so.0',
+    'libresolv.so.2', 'librt.so.1', 'libgcc_s.so.1', 'libstdc++.so.6',
+    'libEGL.so.1', 'libGL.so.1', 'libGLX.so.0', 'libGLdispatch.so.0', 'libdrm.so.2',
+    'libX11.so.6', 'libX11-xcb.so.1', 'libICE.so.6', 'libSM.so.6', 'libxcb.so.1', 'libxcb-glx.so.0', 'libxcb-randr.so.0', 'libxcb-render.so.0',
+    'libxcb-shape.so.0', 'libxcb-shm.so.0', 'libxcb-sync.so.1', 'libxcb-xfixes.so.0',
+    'libwayland-client.so.0', 'libwayland-cursor.so.0', 'libwayland-egl.so.1',
+    'libdbus-1.so.3', 'libfontconfig.so.1', 'libfreetype.so.6', 'libglib-2.0.so.0', 'libgthread-2.0.so.0',
+    'libbrotlicommon.so.1', 'libbrotlidec.so.1', 'libzstd.so.1'))
+
+
+def linux_binaries(destination):
+    return [destination / 'bin/RemoteManager'] + [p for p in (destination / 'lib').rglob('*') if p.is_file()] + \
+        list((destination / 'plugins').rglob('*.so'))
+
+
+def stage_linux_libraries(destination, prefixes, env):
+    """Copy SDK and LINUX_BUNDLED dependencies into lib/; return the distribution files used."""
+    pending = linux_binaries(destination)
+    seen, distribution = set(), []
+    while pending:
+        path = pending.pop()
+        result = subprocess.run(['ldd', str(path)], capture_output=True, text=True, env=env, check=True)
+        if 'not found' in result.stdout: raise SystemExit('Missing runtime dependency: ' + result.stdout)
+        for line in result.stdout.splitlines():
+            fields = line.strip().split()
+            if '=>' not in fields or len(fields) < 3: continue
+            dependency = Path(fields[2])
+            if not dependency.is_absolute() or dependency in seen: continue
+            seen.add(dependency)
+            if dependency.is_relative_to(destination): continue
+            sdk = any(dependency.is_relative_to(prefix) for prefix in prefixes)
+            if sdk or dependency.name in LINUX_BUNDLED:
+                target = destination / 'lib' / dependency.name
+                shutil.copy2(dependency.resolve(), target)
+                pending.append(target)
+                if not sdk: distribution.append(dependency)
+    return distribution
+
+
+def check_linux_libraries(destination, env):
+    """Every directly linked library must ship in lib/ or be one that every supported system has."""
+    unexpected = set()
+    for path in linux_binaries(destination):
+        needed = subprocess.run(['patchelf', '--print-needed', str(path)], capture_output=True, text=True, env=env, check=True).stdout
+        unexpected.update(path.name + ' needs ' + name for name in needed.split()
+                          if name not in LINUX_HOST and not (destination / 'lib' / name).is_file())
+    if unexpected:
+        raise SystemExit('Not bundled and not on every supported system (see LINUX_BUNDLED and LINUX_HOST): ' +
+                         '; '.join(sorted(unexpected)))
+
+
+def stage_linux_library_notices(destination, libraries, env):
+    """Ship each bundled distribution library's copyright file and exact package version."""
+    notices = destination / 'share/third-party/linux-libraries'; notices.mkdir(parents=True, exist_ok=True)
+    versions = {}
+    for library in libraries:
+        owner = subprocess.run(['dpkg-query', '-S', str(library.resolve())], capture_output=True, text=True, env=env, check=True).stdout
+        package = owner.split(': ')[0]
+        versions[library.name] = subprocess.run(['dpkg-query', '-W', '-f=${source:Package} ${source:Version}', package],
+                                                capture_output=True, text=True, env=env, check=True).stdout
+        name = package.split(':')[0]
+        shutil.copyfile(Path('/usr/share/doc') / name / 'copyright', notices / (name + '-copyright.txt'))
+    (notices / 'README.txt').write_text('Unmodified libraries from Ubuntu, dynamically linked and replaceable.\n'
+        'Source packages: https://launchpad.net/ubuntu/+source/<name>/<version>\n\n' +
+        ''.join(name + ': ' + versions[name] + '\n' for name in sorted(versions)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--artifact-name', default='RemoteManager', help='Use a separate contained artifact without replacing an existing one')
@@ -310,30 +387,17 @@ def main():
                     if 'not found' in linked: raise SystemExit('Missing plugin runtime dependency: ' + linked)
                     target = destination / 'plugins' / directory / plugin.name
                     target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(plugin, target)
-        pending = [destination / 'bin/RemoteManager', destination / 'lib/ossl-modules/legacy.so'] + list((destination / 'plugins').rglob('*.so'))
-        seen = set()
-        while pending:
-            path = pending.pop()
-            result = subprocess.run(['ldd', str(path)], capture_output=True, text=True, env=env, check=True)
-            if 'not found' in result.stdout: raise SystemExit('Missing runtime dependency: ' + result.stdout)
-            for line in result.stdout.splitlines():
-                fields = line.strip().split()
-                if '=>' not in fields or len(fields) < 3: continue
-                dependency = Path(fields[2])
-                if not dependency.is_absolute() or dependency in seen: continue
-                seen.add(dependency)
-                if any(str(dependency).startswith(str(prefix) + os.sep) for prefix in (qt, native)):
-                    target = destination / 'lib' / dependency.name
-                    shutil.copy2(dependency.resolve(), target)
-                    pending.append(target)
-        for path in [destination / 'bin/RemoteManager'] + [p for p in (destination / 'lib').rglob('*') if p.is_file()] + list((destination / 'plugins').rglob('*.so')):
+        distribution = stage_linux_libraries(destination, (qt, native), env)
+        for path in linux_binaries(destination):
             relative = os.path.relpath(destination / 'lib', path.parent)
             subprocess.run(['patchelf', '--set-rpath', '$ORIGIN/' + relative, str(path)], env=env, check=True)
+        check_linux_libraries(destination, env)
+        stage_linux_library_notices(destination, distribution, env)
         (destination / 'bin/qt.conf').write_text('[Paths]\nPrefix=..\nLibraries=lib\nPlugins=plugins\n')
         launcher = destination / 'RemoteManager'
         launcher.write_text('#!/bin/sh\nset -eu\nDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexport LD_LIBRARY_PATH="$DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nexport QT_PLUGIN_PATH="$DIR/plugins"\nexport OPENSSL_MODULES="$DIR/lib/ossl-modules"\nexec "$DIR/bin/RemoteManager" "$@"\n')
         launcher.chmod(0o755)
-        (destination / 'RUNTIME.txt').write_text('Requires Ubuntu 24.04-compatible glibc and the system graphics/X11/Wayland libraries listed in Dockerfile. Not an AppImage.\nXCB GLX/EGL plugins and the matching OpenSSL legacy provider are bundled. Use the top-level RemoteManager launcher.\nA physical GPU is not required when Mesa software OpenGL (llvmpipe) is available; install libgl1-mesa-dri and libglx-mesa0 on Debian/Ubuntu.\nWayland interaction is unverified.\n')
+        (destination / 'RUNTIME.txt').write_text('Requires Ubuntu 24.04-compatible glibc and a desktop\'s OpenGL/EGL, X11 and Wayland client libraries. Not an AppImage.\nXCB GLX/EGL plugins, the X11 helper and Kerberos libraries and the matching OpenSSL legacy provider are bundled. Use the top-level RemoteManager launcher.\nA physical GPU is not required when Mesa software OpenGL (llvmpipe) is available; install libgl1-mesa-dri and libglx-mesa0 on Debian/Ubuntu.\nWayland interaction is unverified.\n')
         stage_decoder_notice(native, destination, host)
         stage_ssh_notices(native, destination, host, env)
         stage_ui_notices(destination, host, env)

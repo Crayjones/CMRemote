@@ -20,6 +20,7 @@ RHI_CASES = ('rhiPresentsFrameInsideShownMainWindow', 'rhiPresentsFrameAndGrabMa
              'rhiRetainsFrameAfterResourceRelease', 'rhiNullFrameClearsPresentation')
 REQUIRED = ('RemoteManager', 'bin/RemoteManager', 'bin/qt.conf', 'lib/libcrypto.so.3',
             'lib/libssl.so.3', 'lib/libwinpr3.so.3', 'lib/ossl-modules/legacy.so',
+            'lib/libxcb-cursor.so.0', 'lib/libOpenGL.so.0',
             'plugins/platforms/libqxcb.so', 'plugins/xcbglintegrations/libqxcb-glx-integration.so',
             'plugins/xcbglintegrations/libqxcb-egl-integration.so')
 
