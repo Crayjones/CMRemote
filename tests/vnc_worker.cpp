@@ -111,7 +111,7 @@ private slots:
         qInstallMessageHandler(previous); QLoggingCategory::setFilterRules("rm.vnc.debug=false");
         const auto line = lines.first();
         QVERIFY2(line.contains("64x48") && line.contains("Raw ") && line.contains("updates/s") && line.contains("transport CPU"), qPrintable(line));
-        QVERIFY2(!line.contains("0.0 updates/s"), qPrintable(line));
+        QVERIFY2(!line.contains("| 0.0 updates/s"), qPrintable(line));
         worker.stop();
     }
     void staleGenerationCannotSend() {
