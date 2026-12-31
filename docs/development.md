@@ -230,7 +230,7 @@ Logs, package inventory and app-owned widget captures stay in `build/macos/`, in
 
 ## Branding assets
 
-`app/assets/branding/source.png` is the byte-identical supplied logo. PNG sizes, `cmremote.icns`, `cmremote.ico`, and `favicon.ico` preserve its composition and are checked in so every platform builds without an image-processing dependency.
+`app/assets/branding/source.png` is the byte-identical supplied logo. App icons (PNG sizes, `cmremote.icns` and `cmremote.ico`) place its logo on a near-black body that matches Apple's dark icons; the icon does not change with the macOS icon style. `favicon.ico` keeps the original square artwork. All are checked in so every platform builds without an image-processing dependency.
 
 ```sh
 python3 scripts/branding.py verify

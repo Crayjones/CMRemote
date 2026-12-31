@@ -7,6 +7,10 @@
 
 CMRemote is an open-source, tabbed remote connection manager for macOS, Windows and Linux, inspired by [mRemoteNG](https://github.com/mRemoteNG/mRemoteNG). Keep your remote desktops and terminals together in one application.
 
+<p align="center">
+  <img src="docs/images/demo.gif" alt="Opening an RDP desktop, an SSH terminal and a VNC desktop in tabs, then placing two side by side" width="900">
+</p>
+
 ## Features
 
 - **RDP** — remote desktops with H.264/AVC support, shared folders, and text and file copy/paste.
@@ -15,6 +19,23 @@ CMRemote is an open-source, tabbed remote connection manager for macOS, Windows 
 - Organize connections in folders with inherited settings.
 - Open mRemoteNG connection XML files, with optional file-password protection.
 - Arrange sessions in tabs, panels and separate windows.
+
+## Screenshots
+
+| Remote Desktop (RDP) | SSH terminal |
+|:---:|:---:|
+| ![A remote desktop open in a tab](docs/images/rdp.png) | ![htop and a web server log in an SSH tab](docs/images/ssh.png) |
+| **VNC** | **Side by side** |
+| ![A VNC desktop open in a tab](docs/images/vnc.png) | ![RDP and SSH sessions next to each other](docs/images/split-view.png) |
+
+<details>
+<summary>Light theme</summary>
+
+![The same window in the light theme](docs/images/light.png)
+
+</details>
+
+CMRemote starts in the light theme. Choose **Dark** or **Match System** under **Theme** in Settings.
 
 ## Download
 

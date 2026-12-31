@@ -16,9 +16,10 @@ SOURCE_SHA256 = 'cec053a2e3b4297c26a6cd97acce309a7919da14a1ad48b6cef7df6391f5f70
 SIZES = (16, 24, 32, 48, 64, 128, 256, 512, 1024)
 ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
 FAVICON_SIZES = (16, 32, 48)
-# Supplied artwork's slate body (pixels) and fill; app icons recompose it on the macOS icon grid.
-BODY = (226, 231, 803, 790)
-BODY_RGB = (40, 46, 53)
+# Logo width as a share of the icon body: wider at small sizes, where it must stay readable.
+LOGO_SHARE = 0.76
+SMALL_LOGO_SHARE = 0.9
+SMALL_SIZES = (16, 24, 32)
 
 
 def digest(data):
@@ -118,11 +119,14 @@ def generate(source):
     workspace = ROOT / 'build/macos/branding'; workspace.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=workspace) as directory:
         temp = Path(directory)
-        # App icons: transparent macOS grid (824 px squircle, shadow) so docks/taskbars show the shape, not a square.
-        composed = temp / 'composed-1024.png'
-        subprocess.run(['/usr/bin/swift', str(ROOT / 'scripts/branding-compose.swift'), str(master), str(composed),
-                        *map(str, BODY), *map(str, BODY_RGB)], check=True)
+        # App icons: transparent macOS grid (824 px body, shadow) so docks/taskbars show the shape, not a square.
+        composites = {}
+        for share in (LOGO_SHARE, SMALL_LOGO_SHARE):
+            composites[share] = temp / ('composed-' + str(share) + '.png')
+            subprocess.run(['/usr/bin/swift', str(ROOT / 'scripts/branding-compose.swift'), str(master), str(composites[share]), str(share)],
+                           check=True)
         for size in SIZES:
+            composed = composites[SMALL_LOGO_SHARE if size in SMALL_SIZES else LOGO_SHARE]
             output = temp / ('cmremote-' + str(size) + '.png')
             subprocess.run(['/usr/bin/sips', '-z', str(size), str(size), str(composed), '--out', str(output)],
                            check=True, stdout=subprocess.DEVNULL)
@@ -130,7 +134,7 @@ def generate(source):
         for size in FAVICON_SIZES:
             subprocess.run(['/usr/bin/sips', '-z', str(size), str(size), str(master), '--out', str(temp / ('favicon-' + str(size) + '.png'))],
                            check=True, stdout=subprocess.DEVNULL)
-        composed.unlink()
+        for composed in composites.values(): composed.unlink()
         for name, prefix, sizes in [('cmremote.ico', 'cmremote-', ICO_SIZES), ('favicon.ico', 'favicon-', FAVICON_SIZES)]:
             (temp / name).write_bytes(ico_bytes([(size, (temp / (prefix + str(size) + '.png')).read_bytes()) for size in sizes]))
         iconset = temp / 'cmremote.iconset'; iconset.mkdir()
@@ -144,8 +148,8 @@ def generate(source):
                 shutil.copyfile(path, ASSETS / path.name)
     names = asset_names()
     manifest = dict(schema=1, source_name='cmremote Wireless Monogram Icon.png', source_sha256=SOURCE_SHA256,
-                    composition='App icons: supplied body recomposed on the macOS icon grid (transparent 1024 canvas, '
-                                '824 px superellipse, drop shadow). Favicon: original square image, resize only.',
+                    composition='App icons: supplied logo on a near-black, softly lit body on the macOS icon grid (transparent '
+                                '1024 canvas, 824 px continuous-corner body, drop shadow). Favicon: original square image, resize only.',
                     generator='python3 scripts/branding.py generate (macOS swift CoreGraphics, sips, iconutil)',
                     files={name: digest((ASSETS / name).read_bytes()) for name in sorted(names)})
     (ASSETS / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
