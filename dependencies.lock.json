@@ -12,7 +12,7 @@
     "aqtinstall": "3.3.0",
     "py7zr": "1.0.0",
     "russh": "0.65.4",
-    "tokio": "1.48.0",
+    "tokio": "1.51.8",
     "ring": "0.17.14",
     "libghostty-vt": "1.1.0",
     "zig": "0.17.1",
@@ -89,6 +89,31 @@
       "url": "https://raw.githubusercontent.com/rustls/rustls-platform-verifier/252e25161a91af476cbea620e29d277592d27ec7/LICENSE-MIT",
       "file": "rust-notice-rustls-platform-verifier-mit.txt",
       "sha256": "1c7cf76689c837a68ed8d704994e52a0f2940c087958f860d17f3186afbdcc0c"
+    },
+    "rust-notice-gloo-timers-apache": {
+      "url": "https://raw.githubusercontent.com/rustwasm/gloo/74e5ff6cb542a1d63200d8dea77c88926b203eb7/LICENSE-APACHE",
+      "file": "rust-notice-gloo-timers-apache.txt",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "rust-notice-gloo-timers-mit": {
+      "url": "https://raw.githubusercontent.com/rustwasm/gloo/74e5ff6cb542a1d63200d8dea77c88926b203eb7/LICENSE-MIT",
+      "file": "rust-notice-gloo-timers-mit.txt",
+      "sha256": "5a6f5443ea473f130adbdcf84254761d1292bc79759b5253915d4b5e7afbef66"
+    },
+    "rust-notice-lazy-regex-proc-macros": {
+      "url": "https://raw.githubusercontent.com/Canop/lazy-regex/3263b3380ef7ca68f134340a44da87b34311edb8/LICENSE",
+      "file": "rust-notice-lazy-regex-proc-macros.txt",
+      "sha256": "89461664ce2aee7d80ea8fba7118fe7abd490d76ba435cf1d81d3128e060711f"
+    },
+    "rust-notice-suppaftp-apache": {
+      "url": "https://raw.githubusercontent.com/veeso/suppaftp/6238c84db44921b3c76b19bfe81345ba315434cf/LICENSE-APACHE",
+      "file": "rust-notice-suppaftp-apache.txt",
+      "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    },
+    "rust-notice-suppaftp-mit": {
+      "url": "https://raw.githubusercontent.com/veeso/suppaftp/6238c84db44921b3c76b19bfe81345ba315434cf/LICENSE-MIT",
+      "file": "rust-notice-suppaftp-mit.txt",
+      "sha256": "4e883a0c89656afe3aaa559b3d4096a8aaa7534f00937f1c0054e231b2928078"
     },
     "freerdp": {
       "url": "https://pub.freerdp.com/releases/freerdp-3.32.1.tar.gz",

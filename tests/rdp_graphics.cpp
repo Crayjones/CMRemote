@@ -151,6 +151,7 @@ class GraphicsTests : public QObject {
     Q_OBJECT
     static bool useTestDecoder() {
 #ifdef RM_TEST_OPENH264
+        if (!QFile::exists(RM_TEST_OPENH264)) return false; // a cross-compiled test runs without the SDK
         OpenH264::useLibrary(RM_TEST_OPENH264); return true;
 #else
         return false;

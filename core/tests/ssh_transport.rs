@@ -59,7 +59,7 @@ async fn server_with(pty: bool, shell: bool, auth_gate: Option<Arc<tokio::sync::
     (port, counts, task)
 }
 fn target(port: u16) -> BackendTarget {
-    BackendTarget { host: "configured.invalid".into(), port, username: "TEAM\\literal".into(), auth: "password".into(), key_path: String::new(), rows: 24, columns: 80 , command: String::new()}
+    BackendTarget { host: "configured.invalid".into(), port, username: "TEAM\\literal".into(), auth: "password".into(), key_path: String::new(), rows: 24, columns: 80 , command: String::new(), tunnel: false, files: false, via: ssh::ffi::Route::direct() }
 }
 fn worker(port: u16) -> (transport::BackendControl, std::thread::JoinHandle<()>) {
     let auth = ssh::password_auth(b"synthetic-loopback-password".to_vec()).unwrap();

@@ -1,30 +1,11 @@
 //! How a WinRM session reaches and trusts its server, on this computer only. Signing in and
 //! running commands need Windows: see winrm_live.rs.
+mod certificates;
+use certificates::{CERTIFICATES, bytes};
 use remotemanager_core::ssh::{BackendControl, Failure, ffi::WinrmTarget, password_auth, transport::Phase, winrm};
 use std::{sync::Arc, thread, time::{Duration, Instant}};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener, sync::mpsc};
 use tokio_rustls::{TlsAcceptor, rustls::{ServerConfig, crypto::ring, pki_types::{CertificateDer, PrivateKeyDer}}};
-
-// Two self-signed certificates for localhost and their keys, made for these tests.
-const CERTIFICATES: [(&str, &str); 2] = [
-    ("308201763082011ca00302010202141a8df307db3d298d147732e5c76678bf124c7a17300a06082a8648ce3d04030230153113301106035504030c0a77696e726d2e746573743020170d32\
-    36313233313034323535355a180f32313236313230373034323535355a30153113301106035504030c0a77696e726d2e746573743059301306072a8648ce3d020106082a8648ce3d030107\
-    03420004fe3807345fba17c564e75c0a3ea1b94cf8850c800c7ca965e94943beff8e28b1cfd30bd77e7e1a9f6c5b7a4269130a952d17920e84f2adffe9da0f3f55144b22a3483046301d06\
-    03551d0e041604149a98eeb9596b02b9f218d5042d79fcb7ffdb8d8b300f0603551d130101ff040530030101ff30140603551d11040d300b82096c6f63616c686f7374300a06082a8648ce\
-    3d0403020348003045022100ab21321255edf127b0d293a4b3d4a9d3cf9cc94c386da8ca865230ef56328c340220223fb6ed4875f148930bb9de3727e1ec9aa5345b8b3032be40ebed1f68\
-    97ecff",
-    "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02010104202a7bd9bad2ff3dd24c8853097f538e40e88446de522671e740ff4937d13b1b0ca14403420004fe\
-    3807345fba17c564e75c0a3ea1b94cf8850c800c7ca965e94943beff8e28b1cfd30bd77e7e1a9f6c5b7a4269130a952d17920e84f2adffe9da0f3f55144b22"),
-    ("308201773082011ca0030201020214647d6a54c4a3d316b5a54998d59f0d46e3f59acd300a06082a8648ce3d04030230153113301106035504030c0a77696e726d2e746573743020170d32\
-    36313233313034323535355a180f32313236313230373034323535355a30153113301106035504030c0a77696e726d2e746573743059301306072a8648ce3d020106082a8648ce3d030107\
-    03420004fc86a648951efc737287f180e7ced02cf9fe44e04534be885cfe2b32a21fb9a72088d4adddb0c80b4dd7cf37accf60cc38b121f34a3a99491fd350f402862415a3483046301d06\
-    03551d0e0416041457525f80175e9efe583128cd4257b49b2eceee6e300f0603551d130101ff040530030101ff30140603551d11040d300b82096c6f63616c686f7374300a06082a8648ce\
-    3d0403020349003046022100ece851566b2a7ec0e88bf7fedd28fbf04686ec10192b0f804a4195550ea31f0a022100ebfc67c268b297b775df11aabbb5eab5731b4913b004cc60a282b5ce\
-    f3dc3aa5",
-    "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420b7709e9c8943bae9cdc3475fa2e42ec2bafead452d2cafc160b25c313d203efda14403420004fc\
-    86a648951efc737287f180e7ced02cf9fe44e04534be885cfe2b32a21fb9a72088d4adddb0c80b4dd7cf37accf60cc38b121f34a3a99491fd350f402862415"),
-];
-fn bytes(hex: &str) -> Vec<u8> { (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap()).collect() }
 
 /// Serves one certificate per connection, in order. Reports what each connection sent (None: it
 /// did not finish the handshake) and answers a request with 401.
@@ -55,7 +36,7 @@ fn server(certificates: Vec<usize>) -> (u16, mpsc::UnboundedReceiver<Option<Stri
     (port.recv().unwrap(), receive)
 }
 fn target(host: &str, port: u16, https: bool) -> WinrmTarget {
-    WinrmTarget { host: host.into(), port, username: "EXAMPLE\\someone".into(), domain: String::new(), https, rows: 24, columns: 80 }
+    WinrmTarget { host: host.into(), port, username: "EXAMPLE\\someone".into(), domain: String::new(), https, rows: 24, columns: 80, via: remotemanager_core::ssh::ffi::Route::direct() }
 }
 fn start(target: WinrmTarget) -> (BackendControl, thread::JoinHandle<()>) {
     let password = password_auth(b"synthetic-password".to_vec()).unwrap().into_password().unwrap();

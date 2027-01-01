@@ -32,7 +32,7 @@ private slots:
         auto trace = std::make_shared<PerformanceTrace>(true, 1);
         RdpConfig config; config.host = "127.0.0.1"; config.port = quint16(port);
         config.username = "rdpfixture"; config.password = password; config.configDirectory = directory.path();
-        config.options.automaticResize = false; config.performance = trace;
+        config.options.automaticResize = false; config.options.serverAuth = "always"; config.performance = trace;
         const auto policy = qEnvironmentVariable("RM_PERFORMANCE_POLICY", "legacy");
         QVERIFY(policy == "legacy" || policy == "gfx");
         config.graphicsPolicy = policy == "gfx" ? RdpGraphicsPolicy::Gfx : RdpGraphicsPolicy::Legacy;

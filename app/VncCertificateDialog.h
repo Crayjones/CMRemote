@@ -3,7 +3,7 @@
 #include <QMessageBox>
 #include <functional>
 
-// Asks whether to trust a VNC or WinRM server certificate that neither the system nor an imported
+// Asks whether to trust an RDP, VNC, WinRM or FTP server certificate that neither the system nor an imported
 // authority verified. Always trust pins it for this host and port.
 class VncCertificateDialog final : public QMessageBox {
     Q_OBJECT

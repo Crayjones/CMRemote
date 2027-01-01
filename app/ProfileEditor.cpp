@@ -19,12 +19,13 @@
 #include <vector>
 
 namespace {
-// The port that belongs to a protocol, or to WinRM's HTTPS setting, before and after one of them changes.
+// The port that belongs to a protocol, WinRM's HTTPS setting or FTP's encryption, before and after one of them changes.
 struct PortChange { int before, after; };
 std::optional<PortChange> portChange(const QString& key, const QJsonValue& from, const QVariant& to, const QJsonObject& effective) {
-    const auto protocol = effective.value("protocol").toString(); const bool https = effective.value("winrm_https").toBool();
-    if (key == "protocol") return PortChange{protocolDefaultPort(from.toString(), https), protocolDefaultPort(to.toString(), https)};
+    const auto protocol = effective.value("protocol").toString(); const bool https = effective.value("winrm_https").toBool(), implicit = effective.value("ftp_security") == "implicit";
+    if (key == "protocol") return PortChange{protocolDefaultPort(from.toString(), https, implicit), protocolDefaultPort(to.toString(), https, implicit)};
     if (key == "winrm_https" && protocol == "winrm") return PortChange{protocolDefaultPort(protocol, from.toBool()), protocolDefaultPort(protocol, to.toBool())};
+    if (key == "ftp_security" && protocol == "ftp") return PortChange{protocolDefaultPort(protocol, false, from == "implicit"), protocolDefaultPort(protocol, false, to == "implicit")};
     return std::nullopt;
 }
 struct Field { const char* key; const char* label; const char* category; const char* type; const char* help; bool inherited; const char* protocol = nullptr; };
@@ -40,14 +41,20 @@ const std::vector<Field> fields = {
     {"icon", "Icon", "Display", "choice", "The icon is saved by name. Unavailable imported icons are preserved and shown with a default icon.", true},
     {"parent", "Parent", "Display", "choice", "Choose the folder this connection inherits its settings from.", false},
     {"host", "Hostname/IP", "Connection", "text", "Remote hostname or IP address. An empty local value is an explicit override.", true},
-    {"username", "Username", "Connection", "text", "SSH sends this username literally; Domain is inactive. VNC sends it for the VeNCrypt Plain security types (Plain, TLSPlain, X509Plain) and ignores it otherwise. WinRM signs in with a Windows account, like RDP. For RDP and WinRM with a separate Domain, use an unqualified username. A qualified RDP username or UPN requires an empty Domain.", true, "rdp,ssh,vnc,winrm"},
+    {"username", "Username", "Connection", "text", "SSH sends this username literally; Domain is inactive. VNC sends it for the VeNCrypt Plain security types (Plain, TLSPlain, X509Plain) and ignores it otherwise. WinRM signs in with a Windows account, like RDP. For RDP and WinRM with a separate Domain, use an unqualified username. A qualified RDP username or UPN requires an empty Domain.", true, "rdp,ssh,vnc,winrm,sftp,ftp"},
     {"password", "Password", "Connection", "password", "Saved password. Type a new one to replace it; saved passwords are never shown.", true},
     {"domain", "Domain", "Connection", "text", "Windows account domain for RDP and WinRM, at most 256 UTF-8 bytes. Empty preserves qualified usernames or UPNs. Preserved but inactive for SSH and VNC; never joined to the SSH username.", true, "rdp,winrm"},
-    {"ssh_auth", "SSH authentication", "Connection", "choice", "Choose whether to sign in with a password or a private key.", true, "ssh"},
-    {"ssh_key_path", "SSH key file", "Connection", "text", "Enter the path to your private key file.", true, "ssh"},
+    {"ssh_auth", "SSH authentication", "Connection", "choice", "Choose whether to sign in with a password or a private key.", true, "ssh,sftp"},
+    {"ssh_key_path", "SSH key file", "Connection", "text", "Enter the path to your private key file.", true, "ssh,sftp"},
+    {"ssh_tunnel", "SSH tunnel", "Connection", "choice", "Connect through this SSH connection of the same file. Its server looks up Hostname/IP and opens the connection from there. The tunnel closes with the session. The SSH connection can use a tunnel of its own.", true, "rdp,ssh,vnc,winrm,telnet,raw,sftp,ftp"},
     {"protocol", "Protocol", "Protocol", "choice", "RDP connects through embedded FreeRDP; SSH uses an embedded terminal. VNC uses an embedded LibVNCClient desktop that fills the panel when the server can resize. VNC security follows the server: VeNCrypt X509 types are encrypted and verify the server certificate like a website (system-trusted certificate authorities, ones imported under Settings → Remote Desktop, or a certificate you chose to always trust); the anonymous TLS types are encrypted but unverified; None, VncAuth and VeNCrypt Plain are unencrypted, so use a VPN or SSH tunnel outside your local network (a public address is flagged in Notifications). VNC uses the saved Password when the server asks for one, and the Username for the VeNCrypt Plain types; anything missing is asked for. Proxies, chat and file transfer are unsupported.", true},
-    {"port", "Port", "Protocol", "port", "TCP port, 1–65535. Inherits the parent override or protocol default.", true},
+    {"port", "Port", "Protocol", "port", "TCP port, 1–65535. Inherits the parent override or protocol default.", true, "rdp,ssh,vnc,winrm,telnet,raw,sftp,ftp"},
     {"winrm_https", "Use HTTPS", "Protocol", "bool", "Yes connects over HTTPS (port 5986) and checks the server's certificate before signing in. The server needs an HTTPS listener. No uses HTTP (port 5985): the session is still encrypted, but nothing proves which server answered.", true, "winrm"},
+    {"local_echo", "Local echo", "Protocol", "bool", "Yes shows what you type and sends it a line at a time, for services that do not echo. No sends every key at once and shows only what the server returns, for console servers and serial ports shared over TCP.", true, "raw"},
+    {"serial_speed", "Speed", "Protocol", "choice", "Bits per second, as the device's manual gives it. Consoles of network devices usually use 9600, and boards 115200. A wrong speed shows unreadable characters.", true, "serial"},
+    {"serial_format", "Data format", "Protocol", "choice", "Data bits, parity and stop bits. Nearly every console uses 8N1: 8 data bits, no parity, 1 stop bit.", true, "serial"},
+    {"serial_flow", "Flow control", "Protocol", "choice", "How the device asks to pause. With Hardware and a cable without the RTS and CTS lines, nothing that you type is sent.", true, "serial"},
+    {"ftp_security", "Encryption", "Protocol", "choice", "Explicit TLS (port 21) starts encryption before signing in and never continues without it. Implicit TLS (port 990) is for older servers that expect it from the first byte. None sends the password and the files readable to others on the network.", true, "ftp"},
     {"console_session", "Use console session", "Protocol", "bool", "Request the server's console/admin session. The server may ignore this preference.", true, "rdp"},
     {"security_protocol", "Security Protocol", "Protocol", "choice", "Choose the RDP security negotiation; Automatic lets the server choose and NLA requires Use CredSSP.", true, "rdp"},
     {"server_auth", "Server Authentication", "Protocol", "choice", "Choose how the server's identity certificate is checked.", true, "rdp"},
@@ -75,6 +82,7 @@ const std::vector<Field> fields = {
     {"smart_size", "SmartSize Mode", "Appearance", "choice", "On (the default) fills the panel: the server desktop is resized to the panel, like RDP automatic resize; servers that cannot resize, and view-only sessions, are scaled to fit with their aspect ratio. Off keeps the server's own resolution and shows it at actual size, scaled down only when it is larger than the panel. The tab menu's SmartSize toggles it for one session.", true, "vnc"},
     {"view_only", "View Only", "Appearance", "bool", "VNC only. Yes suppresses all remote keyboard and pointer input; No permits input. Inheritance follows the parent view-only setting. The default is No.", true, "vnc"}
 };
+constexpr const char* serialPortHelp = "The name of a serial port on this computer. Right-click to choose from the ports it has now.";
 QVariant choice(const QString& text, const QVariant& value) { return QVariantMap{{"text", text}, {"value", value}}; }
 const std::vector<Field>& fieldsFor(bool documentRoot) { return documentRoot ? documentFields : fields; }
 }
@@ -330,7 +338,9 @@ void ProfileEditor::render() {
         const bool local = defaults_ ? !defaultsDraft().inherits(key) : key == "password" ? !passwordState_.inherited : !field.inherited || (overrides.contains(key) && !overrides.value(key).isNull());
         // Folders group connections; they have no endpoint of their own.
         const bool available = (!field.protocol || QString(field.protocol).split(',').contains(effective_.value("protocol").toString())) &&
-            !(key == "host" && draft_.value("kind") == "folder");
+            !(key == "host" && draft_.value("kind") == "folder") &&
+            // Telnet, RAW and Serial never use a saved password.
+            !(key == "password" && passwordlessProtocol(effective_.value("protocol").toString()));
         const bool defaultHidden = defaults_ && (QStringList{"name", "host", "parent"}.contains(key) || (key == "password" && !inheritance_));
         row.hidden = defaultHidden || !available || (inheritance_ && !field.inherited) || (!inheritance_ && key == "inherit_all");
         row.editable = !row.hidden && available && (inheritance_ ? field.inherited : !QString(field.type).isEmpty()) && (!documentRoot_ || documentEditable_) && (key != "password" || (defaults_ ? inheritance_ : (canEditPassword() && (!inheritance_ || !draft_.value("parent").toString().isEmpty()))));
@@ -350,8 +360,25 @@ void ProfileEditor::render() {
         else value = (local && !defaults_ ? overrides.value(key) : effective_.value(key)).toVariant();
         if (!inheritance_) {
             if (boolean) options = {choice("No", false), choice("Yes", true)};
-            if (key == "protocol") options = {choice("RDP", "rdp"), choice("SSH", "ssh"), choice("VNC", "vnc"), choice("WinRM", "winrm")};
+            if (key == "protocol") options = {choice("RDP", "rdp"), choice("SSH", "ssh"), choice("VNC", "vnc"), choice("WinRM", "winrm"), choice("Telnet", "telnet"), choice("RAW", "raw"), choice("Serial", "serial"), choice("SFTP", "sftp"), choice("FTP", "ftp")};
+            if (key == "ftp_security") options = {choice("Explicit TLS", "explicit"), choice("Implicit TLS", "implicit"), choice("None (unencrypted)", "none")};
+            if (key == "serial_format") for (const auto& name : serialFormats()) options << choice(name, name);
+            if (key == "serial_flow") options = {choice("None", "none"), choice("Hardware (RTS/CTS)", "hardware"), choice("Software (XON/XOFF)", "software")};
+            if (key == "serial_speed") {
+                // A speed from the file that is not in the list stays available.
+                QList<int> speeds{300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1500000};
+                if (const int current = value.toInt(); !speeds.contains(current)) { speeds << current; std::sort(speeds.begin(), speeds.end()); }
+                for (const int speed : speeds) options << choice(QString::number(speed), speed);
+            }
             if (key == "ssh_auth") options = {choice("Password", "password"), choice("Private key", "private_key")};
+            if (key == "ssh_tunnel") {
+                // A connection cannot go through itself, and a tunnel is found by its name.
+                options = {choice("None", QString())}; QStringList names;
+                for (auto profile = profiles_.cbegin(); profile != profiles_.cend(); ++profile)
+                    if (profile.key() != id() && profile->value("kind") == "connection" && profile->value("effective").toObject().value("protocol") == "ssh") names << profile->value("name").toString();
+                names.removeDuplicates(); names.sort(Qt::CaseInsensitive);
+                for (const auto& name : names) options << choice(name, name);
+            }
             if (key == "resolution") {
                 // mRemoteNG's names: Fit to Panel, Smart Size, Fullscreen, then 1.77's fixed sizes.
                 options = {choice("Fit to Panel", "fit"), choice("Smart Size", "smart_size"), choice("Fullscreen", "fullscreen")};
@@ -363,7 +390,7 @@ void ProfileEditor::render() {
                 for (const int percent : {100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500}) options << choice(QString::number(percent) + "%", percent);
             }
             if (key == "security_protocol") options = {choice("Automatic", "auto"), choice("NLA / CredSSP", "nla"), choice("Extended NLA", "ext"), choice("TLS", "tls"), choice("Legacy RDP Security", "rdp")};
-            if (key == "server_auth") options = {choice("Always connect, even if authentication fails", "always"), choice("Don't connect if authentication fails", "required"), choice("Accept unverified certificates for this session", "warn")};
+            if (key == "server_auth") options = {choice("Always connect, even if authentication fails", "always"), choice("Don't connect if authentication fails", "required"), choice("Ask if authentication fails", "warn")};
             if (key == "smart_size") options = {choice("On (fill the panel)", "aspect"), choice("Off (actual size)", "off")};
             if (key == "sound") options = {choice("Bring to this computer", "local"), choice("Leave at remote computer", "remote"), choice("Do not play", "none")};
             if (key == "gateway_usage") options = {choice("Never", "never"), choice("Always", "always"), choice("Detect", "detect")};
@@ -376,7 +403,8 @@ void ProfileEditor::render() {
             }
         }
         row.value = value; row.options = options; row.local = local && !inheritance_;
-        property->setPropertyName(inheritance_ && field.inherited && key != "inherit_all" ? "Inherit " + QString(field.label) : QString(field.label));
+        const bool port = key == "host" && effective_.value("protocol") == "serial"; const QString label(port ? "Serial port" : field.label);
+        property->setPropertyName(inheritance_ && field.inherited && key != "inherit_all" ? "Inherit " + label : label);
         if (row.cell == Cell::Choice) {
             QStringList names; QMap<int, QIcon> icons; int index = -1;
             for (const auto& option : options) {
@@ -392,7 +420,7 @@ void ProfileEditor::render() {
         } else if (row.cell == Cell::Number) manager_->setValue(property, value.toInt());
         else manager_->setValue(property, value.toString());
         property->setEnabled(available); property->setModified(row.local);
-        const auto reference = configDescription(field.key); const auto tip = reference.isEmpty() ? QString(field.help) : reference;
+        const auto reference = port ? QString(serialPortHelp) : configDescription(field.key); const auto tip = reference.isEmpty() ? QString(field.help) : reference;
         property->setValueToolTip(tip); property->setDescriptionToolTip(tip);
         if (auto* item = grid_->items(property).value(0)) grid_->setItemVisible(item, !row.hidden);
     }
@@ -515,8 +543,12 @@ void ProfileEditor::setIcon(const QString& name) {
     setInheritance(false); edited("icon", name);
 }
 void ProfileEditor::setSshKeyPath(const QString& path) {
-    if (documentRoot_ || id().isEmpty() || (draft_.value("kind") != "folder" && effective_.value("protocol") != "ssh")) return;
+    if (documentRoot_ || id().isEmpty() || (draft_.value("kind") != "folder" && !sshProtocol(effective_.value("protocol").toString()))) return;
     setInheritance(false); edited("ssh_key_path", path);
+}
+void ProfileEditor::setSerialPort(const QString& name) {
+    if (documentRoot_ || id().isEmpty() || draft_.value("kind") == "folder" || effective_.value("protocol") != "serial") return;
+    setInheritance(false); edited("host", name);
 }
 void ProfileEditor::setSharedFolder(const QString& path) {
     if (documentRoot_ || id().isEmpty() || (draft_.value("kind") != "folder" && effective_.value("protocol") != "rdp")) return;
@@ -535,8 +567,9 @@ void ProfileEditor::requirePasswordReentry() {
     cancelEdit(); passwordReentry_ = passwordPending_; render(); emit changed();
 }
 bool ProfileEditor::canEditPassword() const {
-    const bool privateKey = draft_.value("kind") == "connection" && effective_.value("protocol") == "ssh" && effective_.value("ssh_auth") == "private_key";
-    return !documentRoot_ && !id().isEmpty() && !privateKey && passwordEditable_ && bool(passwordHandler_);
+    const bool privateKey = draft_.value("kind") == "connection" && sshProtocol(effective_.value("protocol").toString()) && effective_.value("ssh_auth") == "private_key";
+    const bool noAccount = draft_.value("kind") == "connection" && passwordlessProtocol(effective_.value("protocol").toString());
+    return !documentRoot_ && !id().isEmpty() && !privateKey && !noAccount && passwordEditable_ && bool(passwordHandler_);
 }
 void ProfileEditor::passwordEdited(PasswordEdit edit) {
     if (!canEditPassword()) return;
@@ -557,7 +590,7 @@ void ProfileEditor::showHelp() {
     const auto key = keys_.value(item->property());
     for (const auto& field : (documentRoot_ ? documentFields : fields)) if (key == field.key) {
         // One short description per property, like mRemoteNG's grid.
-        const auto reference = documentRoot_ ? QString() : configDescription(key);
+        const auto reference = documentRoot_ ? QString() : key == "host" && effective_.value("protocol") == "serial" ? QString(serialPortHelp) : configDescription(key);
         QString help = reference.isEmpty() ? QString(field.help) : reference;
         if (inheritance_ && !documentRoot_) help.prepend("Description of inherited property: ");
         // The root's Name row shows which file is open; other rows keep their one-line description.

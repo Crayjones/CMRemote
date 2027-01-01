@@ -1,4 +1,4 @@
-use super::{Authentication, AuthenticationKind, Failure, ffi::{BackendTarget, HostKeyIdentity}, stream::{self, StreamCommand, StreamControl, StreamDrain, StreamWorker}};
+use super::{Authentication, AuthenticationKind, Failure, ffi::{BackendTarget, HostKeyIdentity, Route}, stream::{self, StreamCommand, StreamControl, StreamDrain, StreamWorker}};
 use russh::{client, Channel, ChannelMsg, ChannelReadHalf};
 use russh::keys::{PublicKeyOrCertificate, PrivateKeyWithHashAlg, HashAlg};
 use std::{future::Future, net::{IpAddr, SocketAddr}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}, time::Duration};
@@ -10,6 +10,8 @@ const TRUST: Duration = Duration::from_secs(120);
 // after this many unanswered probes. Any received data counts as an answer.
 const KEEPALIVE: Duration = Duration::from_secs(30);
 const KEEPALIVE_UNANSWERED: usize = 3;
+// A desktop needs more data under way than a terminal, above all on a distant server.
+const TUNNEL_WINDOW: u32 = 2 * 1024 * 1024;
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,13 +22,13 @@ pub struct HostChallenge { pub request: String, pub identity: HostKeyIdentity, p
 pub struct BackendDrain { pub phase: Phase, pub error: Option<Failure>, pub host: Option<HostChallenge>, pub stream: StreamDrain }
 struct PendingHost { request: String, answer: oneshot::Sender<bool> }
 // detail replaces the generic text of error.
-struct Metadata { error: Option<Failure>, detail: Option<String>, host: Option<HostChallenge>, pending_host: Option<PendingHost>, resolved: Option<oneshot::Sender<Vec<IpAddr>>> }
+struct Metadata { error: Option<Failure>, detail: Option<String>, host: Option<HostChallenge>, pending_host: Option<PendingHost>, resolved: Option<oneshot::Sender<Vec<IpAddr>>>, route: Route }
 struct Wake { pending: AtomicBool, callback: Box<dyn Fn() + Send + Sync> }
 impl Wake {
     fn notify(&self) { if !self.pending.swap(true, Ordering::AcqRel) { (self.callback)(); } }
 }
 #[derive(Clone)]
-pub struct BackendControl { stream: StreamControl, metadata: Arc<Mutex<Metadata>>, phase: watch::Sender<Phase>, wake: Arc<Wake> }
+pub struct BackendControl { stream: StreamControl, metadata: Arc<Mutex<Metadata>>, phase: watch::Sender<Phase>, wake: Arc<Wake>, files: Arc<super::files::Queue> }
 pub struct Backend { target: BackendTarget, auth: Option<Box<Authentication>>, control: BackendControl, output: StreamWorker, resolved: Option<oneshot::Receiver<Vec<IpAddr>>>, keepalive: Duration }
 
 pub fn create(target: BackendTarget, auth: Box<Authentication>, wake: impl Fn() + Send + Sync + 'static) -> Result<(BackendControl, Backend), Failure> {
@@ -40,7 +42,7 @@ pub fn create(target: BackendTarget, auth: Box<Authentication>, wake: impl Fn() 
         _ => return Err(Failure::AuthenticationMethod),
     }
     let (control, output) = BackendControl::new(wake);
-    let (send, resolved) = oneshot::channel(); control.metadata.lock().unwrap().resolved = Some(send);
+    let resolved = control.expect_addresses();
     let backend = Backend { target, auth: Some(auth), control: control.clone(), output, resolved: Some(resolved), keepalive: KEEPALIVE };
     Ok((control, backend))
 }
@@ -49,8 +51,8 @@ impl BackendControl {
         let wake = Arc::new(Wake { pending: AtomicBool::new(false), callback: Box::new(wake) });
         let stream_wake = wake.clone(); let (stream, output) = stream::byte_stream(move || stream_wake.notify());
         let (phase, _) = watch::channel(Phase::Resolving);
-        let metadata = Arc::new(Mutex::new(Metadata { error: None, detail: None, host: None, pending_host: None, resolved: None }));
-        (Self { stream, metadata, phase, wake }, output)
+        let metadata = Arc::new(Mutex::new(Metadata { error: None, detail: None, host: None, pending_host: None, resolved: None, route: Route::direct() }));
+        (Self { stream, metadata, phase, wake, files: Arc::default() }, output)
     }
     pub fn poll(&self) -> super::ffi::BackendEvent {
         let drained = self.drain();
@@ -76,6 +78,19 @@ impl BackendControl {
         self.stream.input(bytes)
     }
     pub fn resize(&self, rows: u16, columns: u16) -> Result<(), Failure> { self.stream.resize(rows, columns) }
+    pub fn send_break(&self) -> Result<(), Failure> {
+        if *self.phase.borrow() != Phase::Connected { return Err(Failure::StreamClosed); }
+        self.stream.send_break()
+    }
+    /// For file sessions: queues a request. Its events carry the same id.
+    pub fn file_request(&self, request: super::ffi::FileRequest) -> Result<(), Failure> {
+        if *self.phase.borrow() != Phase::Connected { return Err(Failure::StreamClosed); }
+        self.files.request(request); Ok(())
+    }
+    pub fn file_cancel(&self, id: u64) { if self.files.cancel(id) { self.wake.notify(); } }
+    pub fn file_events(&self) -> Vec<super::ffi::FileEvent> { self.files.events() }
+    pub(crate) fn files(&self) -> &super::files::Queue { &self.files }
+    pub(crate) fn file_event(&self, event: super::ffi::FileEvent) { self.files.publish(event); self.wake.notify(); }
     pub fn stop(&self) { self.stream.stop(); }
     pub fn stats(&self) -> stream::StreamStats { self.stream.stats() }
     pub fn resolved(&self, addresses: Vec<String>) -> bool {
@@ -99,6 +114,28 @@ impl BackendControl {
         let (error, host) = { let mut metadata = self.metadata.lock().unwrap(); (metadata.error, metadata.host.take()) };
         BackendDrain { phase: *self.phase.borrow(), error, host, stream: self.stream.drain() }
     }
+    // The owner looks the host name up and answers through resolved().
+    pub(crate) fn expect_addresses(&self) -> oneshot::Receiver<Vec<IpAddr>> {
+        let (send, receive) = oneshot::channel(); self.metadata.lock().unwrap().resolved = Some(send); receive
+    }
+    pub fn route(&self) -> Route { self.metadata.lock().unwrap().route.clone() }
+    // Announces that a tunnel is ready for the sessions behind it.
+    pub(crate) fn publish(&self, route: Route) { self.metadata.lock().unwrap().route = route; self.phase(Phase::Connected); }
+    // Through a tunnel, the jump host looks the name up: it may only exist there.
+    pub(crate) async fn open_socket(&self, addresses: oneshot::Receiver<Vec<IpAddr>>, host: &str, port: u16, via: &Route) -> Result<TcpStream, Failure> {
+        if !via.is_direct() { self.phase(Phase::Connecting); return self.guard(STAGE, super::tunnel::connect(via, host, port)).await; }
+        let addresses = self.guard(STAGE, async { addresses.await.map_err(|_| Failure::Resolve) }).await?;
+        if addresses.is_empty() { return Err(Failure::Resolve); }
+        self.phase(Phase::Connecting);
+        let socket = self.guard(STAGE, async {
+            for address in addresses {
+                if let Ok(Ok(socket)) = timeout(Duration::from_secs(5), TcpStream::connect(SocketAddr::new(address, port))).await { return Ok(socket); }
+            }
+            Err(Failure::Connect)
+        }).await?;
+        socket.set_nodelay(true).map_err(|_| Failure::Connect)?; Ok(socket)
+    }
+    pub(crate) async fn cancelled(&self) { self.stream.cancelled().await }
     pub(crate) fn phase(&self, phase: Phase) { self.phase.send_replace(phase); self.wake.notify(); }
     // Publishes text as the reason for a failure.
     pub(crate) fn describe(&self, text: String) { self.metadata.lock().unwrap().detail = Some(text); }
@@ -149,19 +186,9 @@ impl Backend {
         self.control.complete(result); self.output.finish();
     }
     async fn connect(&mut self) -> Result<(), Failure> {
-        let addresses = self.control.guard(STAGE, async {
-            self.resolved.take().ok_or(Failure::Resolve)?.await.map_err(|_| Failure::Resolve)
-        }).await?;
-        if addresses.is_empty() { return Err(Failure::Resolve); }
-        self.control.phase(Phase::Connecting);
-        let socket = self.control.guard(STAGE, async {
-            for address in addresses {
-                if let Ok(Ok(socket)) = timeout(Duration::from_secs(5), TcpStream::connect(SocketAddr::new(address, self.target.port))).await { return Ok(socket); }
-            }
-            Err(Failure::Connect)
-        }).await?;
-        socket.set_nodelay(true).map_err(|_| Failure::Connect)?;
-        let config = Arc::new(client::Config { window_size: 256 * 1024, maximum_packet_size: stream::PACKET_BYTES as u32, channel_buffer_size: 8,
+        let resolved = self.resolved.take().ok_or(Failure::Resolve)?;
+        let socket = self.control.open_socket(resolved, &self.target.host, self.target.port, &self.target.via).await?;
+        let config = Arc::new(client::Config { window_size: if self.target.tunnel || self.target.files { TUNNEL_WINDOW } else { 256 * 1024 }, maximum_packet_size: stream::PACKET_BYTES as u32, channel_buffer_size: 8,
             keepalive_interval: Some(self.keepalive), keepalive_max: KEEPALIVE_UNANSWERED, ..Default::default() });
         self.control.phase(Phase::Handshaking);
         let handler = Handler { control: self.control.clone(), host: self.target.host.clone(), port: self.target.port };
@@ -191,7 +218,9 @@ impl Backend {
             },
         };
         if !result.success() { return Err(Failure::AuthenticationRejected); }
+        if self.target.tunnel { return super::tunnel::serve(&self.control, connection).await; }
         self.control.phase(Phase::Opening);
+        if self.target.files { return super::sftp::serve(&self.control, connection).await; }
         let channel = self.control.guard(STAGE, async { connection.channel_open_session().await.map_err(|_| Failure::Channel) }).await?;
         let (mut reader, writer) = channel.split();
         if self.target.command.is_empty() {
@@ -241,6 +270,7 @@ impl Backend {
                 match commands.next_command().await? {
                     StreamCommand::Input(bytes) => control.guard(STAGE, async { writer.data_bytes(bytes).await.map_err(|_| Failure::Channel) }).await?,
                     StreamCommand::Resize(size) => control.guard(STAGE, async { writer.window_change(size.columns.into(), size.rows.into(), 0, 0).await.map_err(|_| Failure::Channel) }).await?,
+                    StreamCommand::Break => {},
                 }
             }
         };

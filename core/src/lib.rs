@@ -6,7 +6,7 @@ pub mod projection;
 pub mod session;
 pub mod ssh;
 
-use bridge::ffi::{PreparedDocument, PreparedProfile, ProfileChange, RdpTarget, SshTarget, VncTarget, WinrmTarget, SessionEvent, SessionInfo};
+use bridge::ffi::{PreparedDocument, PreparedProfile, ProfileChange, RdpTarget, SshTarget, VncTarget, WinrmTarget, TelnetTarget, SerialTarget, FtpTarget, SessionEvent, SessionInfo};
 use model::{Document, Kind, NewProfile, Profile, ProfileMove};
 use session::{Command, Session};
 use std::collections::HashMap;
@@ -159,6 +159,28 @@ impl Core {
         let effective = target.effective()?;
         let title = if effective.host.contains(':') { format!("[{}]:{}", effective.host, effective.port) }
                     else { format!("{}:{}", effective.host, effective.port) };
+        let (session, info) = Session::new(None, &title, effective, mock)?;
+        self.sessions.insert(info.id.clone(), session);
+        Ok(info)
+    }
+    pub fn open_temporary_telnet_session(&mut self, target: &TelnetTarget, mock: bool) -> Result<SessionInfo, String> {
+        let effective = target.effective()?;
+        let title = if effective.host.contains(':') { format!("[{}]:{}", effective.host, effective.port) }
+                    else { format!("{}:{}", effective.host, effective.port) };
+        let (session, info) = Session::new(None, &title, effective, mock)?;
+        self.sessions.insert(info.id.clone(), session);
+        Ok(info)
+    }
+    pub fn open_temporary_ftp_session(&mut self, target: &FtpTarget, mock: bool) -> Result<SessionInfo, String> {
+        let effective = target.effective()?;
+        let title = if effective.host.contains(':') { format!("[{}]:{}", effective.host, effective.port) }
+                    else { format!("{}:{}", effective.host, effective.port) };
+        let (session, info) = Session::new(None, &title, effective, mock)?;
+        self.sessions.insert(info.id.clone(), session);
+        Ok(info)
+    }
+    pub fn open_temporary_serial_session(&mut self, target: &SerialTarget, mock: bool) -> Result<SessionInfo, String> {
+        let effective = target.effective()?; let title = effective.host.clone();
         let (session, info) = Session::new(None, &title, effective, mock)?;
         self.sessions.insert(info.id.clone(), session);
         Ok(info)

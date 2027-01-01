@@ -222,7 +222,7 @@ The approved T48 named contract plus T49's seven appearance cases contains 88 di
 - `savedSshPasswordThroughShell`
 - `savedSshEncryptedKeyThroughShell`
 - `temporarySshThroughShell`
-- `sshHostKeysAcceptedWithoutPromptThroughShell`
+- `sshHostKeysAcceptedWithoutPromptThroughShell` (since 2026-12-31 `sshHostKeysAreAskedAboutThroughShell`)
 - `sshShellVimUnicodeAndResizeThroughShell`
 - `sshIndependentSessionsAndCancellationThroughShell`
 
@@ -959,6 +959,8 @@ Diagnosis (B38): a standalone probe using RdpWorker's exact FreeRDP 3.32.1 setti
 Not verified: full KRdp logon with real credentials, interactive certificate/credential prompts in the GUI, Windows RDP regression after enabling the message channel, any RD Gateway, load-balancing broker, or idle disconnect in a live session.
 
 ## RDP certificate policy update — 2026-10-15
+
+Superseded on 2026-12-31: the default setting asks again, with a saved **Always trust** (SPEC V100, V129).
 
 The default UI choice, "Accept unverified certificates for this session", retains serialized `server_auth=warn` and now auto-accepts new, unverified, mismatched or changed certificates for that connection/session without a popup or saved trust. `always` bypasses verification without a banner. `required` still rejects unless the certificate is CA-valid or previously trusted. Server and gateway callbacks share this policy; existing FreeRDP `known_hosts` entries remain honored, with no new permanent trust writes. The worker certificate signal, dialog and wait are removed; the asynchronous credential prompt/wait remains. TLS/NLA/CredSSP negotiation is unchanged.
 

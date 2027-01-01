@@ -4,6 +4,8 @@
 #include <QFileInfo>
 #include <QLockFile>
 #include <QSaveFile>
+#include <QThread>
+#include <memory>
 #ifdef Q_OS_UNIX
 #include <fcntl.h>
 #include <unistd.h>
@@ -38,12 +40,28 @@ FileResult AtomicFile::replace(const QByteArray& bytes, qsizetype limit, const Q
     QLockFile lock(path_ + ".lock"); lock.setStaleLockTime(0);
     if (!lock.tryLock(0)) return failure("Another application is writing this " + label + ". Try again after it finishes.");
     if (!unchanged(limit)) return failure(label + " changed outside this window. Reopen it before saving.");
-    QSaveFile file(path_); file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner) || file.write(bytes) != bytes.size())
-        return failure("Cannot write " + label + ".");
-    if (fault_ == Fault::BeforeReplace) { file.cancelWriting(); return failure(label + " replacement failed."); }
-    const auto commit = [&] { return unchanged(limit) && (!prerequisite || prerequisite()) && file.commit(); };
-    if (!(gate_ ? gate_(commit) : commit())) { file.cancelWriting(); return failure(label + " save canceled, conflicted or failed before replacement."); }
+    std::unique_ptr<QSaveFile> file;
+    const auto prepare = [&] {
+        file = std::make_unique<QSaveFile>(path_); file->setDirectWriteFallback(false);
+        return file->open(QIODevice::WriteOnly) && file->setPermissions(QFile::ReadOwner | QFile::WriteOwner) && file->write(bytes) == bytes.size();
+    };
+    if (!prepare()) return failure("Cannot write " + label + ".");
+    if (fault_ == Fault::BeforeReplace) { file->cancelWriting(); return failure(label + " replacement failed."); }
+    const auto commit = [&] {
+        if (!unchanged(limit) || (prerequisite && !prerequisite())) return false;
+        if (file->commit()) return true;
+#ifdef Q_OS_WIN
+        // Windows refuses to replace a file while a program has it open: backup, sync and antivirus
+        // tools do for a moment. Everything is checked again before each new attempt.
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            QThread::msleep(50);
+            if (!unchanged(limit) || (prerequisite && !prerequisite()) || !prepare()) return false;
+            if (file->commit()) return true;
+        }
+#endif
+        return false;
+    };
+    if (!(gate_ ? gate_(commit) : commit())) { file->cancelWriting(); return failure(label + " save canceled, conflicted or failed before replacement."); }
     revision_ = digest(bytes); exists_ = true;
     bool synced = fault_ != Fault::DirectorySync;
 #ifdef Q_OS_UNIX

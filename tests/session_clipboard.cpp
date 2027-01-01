@@ -195,7 +195,9 @@ private slots:
         QTemporaryDir root; QVERIFY(root.isValid());
         write(root.filePath("folder/b.txt"), "bee"); write(root.filePath("folder/sub/c.bin"), QByteArray(70000, 'c'));
         write(root.filePath("a.txt"), "alpha"); QDir(root.path()).mkpath("folder/empty");
+#ifndef Q_OS_WIN // QFile::link makes a shortcut there, which is an ordinary file.
         QVERIFY(QFile::link(root.filePath("a.txt"), root.filePath("folder/link.txt")));
+#endif
         // Folders arrive as Finder sends them: with a trailing slash.
         QString error; const auto list = buildLocalFileList({root.filePath("a.txt"), root.filePath("folder") + "/"}, &error);
         QVERIFY2(list, qPrintable(error)); QVERIFY(error.isEmpty());

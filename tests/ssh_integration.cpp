@@ -131,8 +131,10 @@ SessionPane* launch(MainWindow& window, bool temporary = false, DocumentId docum
     return qobject_cast<SessionPane*>(tabs->currentWidget());
 }
 bool approve(SessionPane* pane) {
-    // Server keys are accepted without a prompt.
-    return !pane->findChild<SshHostKeyDialog*>();
+    // A server whose key isn't trusted yet is asked about; one already trusted connects.
+    if (!QTest::qWaitFor([&] { return pane->findChild<SshHostKeyDialog*>() || pane->statusDetail().contains("connected"); }, 20000)) return false;
+    auto* window = pane->window(); if (auto* dialog = pane->findChild<SshHostKeyDialog*>()) dialog->findChild<QPushButton*>("sshTrustOnce")->click(); else return true;
+    window->raise(); window->activateWindow(); return QGuiApplication::platformName() == "offscreen" || QTest::qWaitForWindowActive(window);
 }
 }
 class SshIntegration : public QObject {
@@ -173,18 +175,23 @@ private slots:
         command(pane->findChild<TerminalView*>(), "printf 'temporary-ok\\n' > marker"); QTRY_VERIFY(oracle("/marker").value("text") == "temporary-ok\n");
         window.disconnectCurrent(); QCOMPARE(window.sessionCount(), size_t(1)); window.closeTab(0); QCOMPARE(window.sessionCount(), size_t(0)); window.close();
     }
-    void sshHostKeysAcceptedWithoutPromptThroughShell() {
+    void sshHostKeysAreAskedAboutThroughShell() {
         QTemporaryDir directory(temporaryPath()); QVERIFY(directory.isValid()); const auto path = directory.filePath("connections.xml"), cache = directory.filePath("trust.json"); QVERIFY(fixture(path));
-        MainWindow window(path, true, nullptr, std::make_shared<TestClipboardEndpoint>(), cache); QVERIFY(show(window));
-        const int before = authCount(); auto* pane = launch(window); QVERIFY(pane); QVERIFY(ready(pane)); QVERIFY(!pane->findChild<SshHostKeyDialog*>());
-        QTRY_COMPARE(authCount(), before + 1); QVERIFY(!QFile::exists(cache)); window.closeTab(0);
-        // A different previously trusted key still connects without a warning or cache change.
+        MainWindow window(path, true, nullptr, std::make_shared<TestClipboardEndpoint>(), cache); QVERIFY(show(window)); const int before = authCount();
+        SessionPane* pane = nullptr; const auto question = [&] { return pane->findChild<SshHostKeyDialog*>(); };
+        const auto answer = [&](const char* button) { question()->findChild<QPushButton*>(button)->click(); };
+        // The password is not sent while the key is in question, nor after it is refused.
+        pane = launch(window); QVERIFY(pane); QTRY_VERIFY_WITH_TIMEOUT(question(), 20000); QTest::qWait(300); QCOMPARE(authCount(), before);
+        answer("sshTrustCancel"); QTRY_VERIFY(pane->disconnected()); QTest::qWait(300); QCOMPARE(authCount(), before); QVERIFY(!QFile::exists(cache)); window.closeTab(0);
+        pane = launch(window); QVERIFY(pane); QTRY_VERIFY_WITH_TIMEOUT(question(), 20000); answer("sshTrustOnce"); QVERIFY(ready(pane)); QTRY_COMPARE(authCount(), before + 1); QVERIFY(!QFile::exists(cache)); window.closeTab(0);
+        // A different key was trusted before: a warning, then replacing it lets the next connection through unasked.
         SshHostKeyStore store(cache); const auto old = makeSshHostKey("127.0.0.1", quint16(qEnvironmentVariableIntValue("RM_SSH_TEST_PORT")), QByteArray::fromBase64(qgetenv("RM_SSH_OLD_KEY")));
         auto inspected = store.inspect(old); QVERIFY(inspected.result.ok && inspected.inspection);
         QVERIFY(store.decide(inspected.inspection->ticket, SshHostKeyDecision::TrustAndSave).allowed);
-        QFile file(cache); QVERIFY(file.open(QIODevice::ReadOnly)); const auto previous = file.readAll(); file.close();
-        pane = launch(window); QVERIFY(pane); QVERIFY(ready(pane)); QVERIFY(!pane->findChild<SshHostKeyDialog*>());
-        QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), previous); file.close();
+        pane = launch(window); QVERIFY(pane); QTRY_VERIFY_WITH_TIMEOUT(question(), 20000); QVERIFY(question()->text().contains("has changed")); QCOMPARE(authCount(), before + 1);
+        answer("sshTrustSave");
+        QVERIFY(ready(pane)); QTRY_COMPARE(authCount(), before + 2); window.closeTab(0);
+        pane = launch(window); QVERIFY(pane); QVERIFY(ready(pane)); QVERIFY(!question()); QTRY_COMPARE(authCount(), before + 3);
         window.close(); QTRY_VERIFY(!window.isVisible());
     }
     void sshShellVimUnicodeAndResizeThroughShell() {
@@ -360,7 +367,7 @@ private slots:
         QTemporaryDir directory(temporaryPath()); QVERIFY(directory.isValid()); const auto path = directory.filePath("connections.xml"), settings = directory.filePath("appearance.json"), trust = directory.filePath("trust.json"); QVERIFY(fixture(path));
         auto endpoint = std::make_shared<TestClipboardEndpoint>(); MainWindow window(path, true, nullptr, endpoint, trust, settings); QVERIFY(show(window));
         auto* pane = launch(window); QVERIFY(pane); QVERIFY(approve(pane)); QVERIFY(ready(pane)); auto* view = pane->findChild<TerminalView*>();
-        auto* other = launch(window, true); QVERIFY(other); QVERIFY(ready(other)); auto* otherView = other->findChild<TerminalView*>();
+        auto* other = launch(window, true); QVERIFY(other); QVERIFY(approve(other)); QVERIFY(ready(other)); auto* otherView = other->findChild<TerminalView*>();
         auto tabs = sessionTabs(window); tabs->setCurrentWidget(pane); QVERIFY(show(window)); view->setFocus(); QTRY_VERIFY(view->hasFocus());
         const auto session = pane->id(); const auto target = pane->target(); const int authenticated = authCount();
         const auto xmlBytes = contents(path), settingBytes = contents(settings), trustBytes = contents(trust); const auto cells = view->screen()->cells(), otherCells = otherView->screen()->cells();
@@ -381,7 +388,7 @@ private slots:
         QTRY_VERIFY(window.findChild<SshCredentialsDialog*>()); window.findChild<SshCredentialsDialog*>()->reject(); QTRY_VERIFY(!window.findChild<SshCredentialsDialog*>());
         QCOMPARE(view->appearance().fontSize, 17); QCOMPARE(pane->id(), session); QVERIFY(pane->target() == target); QCOMPARE(authCount(), authenticated);
         window.reconnectCurrent(); QTRY_VERIFY(qobject_cast<SessionPane*>(tabs->currentWidget())->id() != session);
-        auto* reconnect = qobject_cast<SessionPane*>(tabs->currentWidget()); QVERIFY(ready(reconnect)); QCOMPARE(reconnect->findChild<TerminalView*>()->appearance().fontSize, 16);
+        auto* reconnect = qobject_cast<SessionPane*>(tabs->currentWidget()); QVERIFY(approve(reconnect)); QVERIFY(ready(reconnect)); QCOMPARE(reconnect->findChild<TerminalView*>()->appearance().fontSize, 16);
         QVERIFY(reconnect->target() == target); QTRY_COMPARE(authCount(), authenticated + 1);
         QCOMPARE(contents(path), xmlBytes); QCOMPARE(contents(settings), applied); QCOMPARE(contents(trust), trustBytes);
         QCOMPARE(endpoint->reads, 0); QCOMPARE(endpoint->writes, 0); QCOMPARE(endpoint->watches, 0); window.close(); QTRY_VERIFY(!window.isVisible());

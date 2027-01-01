@@ -401,11 +401,13 @@ private slots:
             TerminalAppearanceService service(path, {AtomicFile::Fault::DirectorySync}); QTRY_VERIFY(service.ready());
             service.apply(TerminalAppearance::classic()); QTRY_VERIFY(!service.busy()); QCOMPARE(service.current(), TerminalAppearance::classic()); QVERIFY(!service.warning().isEmpty());
         }
+#ifndef Q_OS_WIN // QFile::link makes a shortcut there, which is an ordinary file.
         const auto unsafe = directory.filePath("unsafe.json"); QVERIFY(QFile::link(path, unsafe));
         {
             TerminalAppearanceService service(unsafe); QTRY_VERIFY(service.ready()); QVERIFY(!service.error().isEmpty());
             service.apply(changed, true); QTRY_VERIFY(!service.busy()); QVERIFY(!service.error().isEmpty()); QCOMPARE(contents(path), TerminalAppearance::classic().encode());
         }
+#endif
     }
     void terminalAppearanceDraftApplyCancelAndReset() {
         QTemporaryDir directory(temporaryPath()); QVERIFY(directory.isValid()); const auto path = directory.filePath("appearance.json");

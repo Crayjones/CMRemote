@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "ApplicationPreferences.h"
 #include "ThemeIcons.h"
 #include "UpdateCheck.h"
 #include "QuickConnect.h"
@@ -964,6 +965,31 @@ private slots:
         // Closing the window ends only its sessions.
         window->close(); QTRY_VERIFY(floatingWindows().isEmpty()); QVERIFY(inWindow.isNull()); QVERIFY(kept && kept->active()); QCOMPARE(w.sessionCount(), size_t(2));
     }
+    void settingsFromReleasedVersionsLoadAndSave_data() {
+        // As those versions write them: updating must not reset or lock anyone's settings.
+        QTest::addColumn<QByteArray>("saved"); const QByteArray before = R"({"auto_update":false,"categorized":false,"command_as_control":true,"connection_defaults":{"inheritance":{"port":true},"values":{"clipboard":false,"port":3390,"username":"someone"}},"lock_toolbars":true,"openh264":false,"property_help":false,"quick_connect":false,)";
+        QTest::newRow("0.2.3") << before + R"("theme":"dark","version":1})"; QTest::newRow("0.3.0") << before + R"("style":"modern","theme":"dark","version":1})";
+    }
+    void settingsFromReleasedVersionsLoadAndSave() {
+        QFETCH(QByteArray, saved); QTemporaryDir dir; const auto path = dir.filePath("preferences.json"); QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); file.write(saved); file.close();
+        ApplicationPreferences store(path); std::optional<PreferenceReply> reply; const auto done = [&](PreferenceReply value) { reply = std::move(value); };
+        store.load(done); QTRY_VERIFY(reply); QVERIFY2(reply->result.ok, qPrintable(reply->result.error)); const auto values = reply->values;
+        QVERIFY(!values.autoUpdate && !values.categorized && values.commandAsControl && values.lockToolbars && !values.openh264 && !values.propertyHelp && !values.quickConnect && !values.remoteCopy);
+        QCOMPARE(values.theme, QString("dark")); QCOMPARE(values.style, saved.contains("modern") ? QString("modern") : QString("classic"));
+        QCOMPARE(values.defaults.values.value("port").toInt(), 3390); QCOMPARE(values.defaults.values.value("username").toString(), QString("someone")); QVERIFY(values.defaults.inheritance.value("port").toBool());
+        reply.reset(); store.save(values, done); QTRY_VERIFY(reply); QVERIFY2(reply->result.ok, qPrintable(reply->result.error));
+        reply.reset(); store.load(done); QTRY_VERIFY(reply); QVERIFY(reply->result.ok); QVERIFY(reply->values == values);
+    }
+    void settingsFromANewerVersionAreKept() {
+        // Going back to an older version must not lose or lock the settings.
+        QTemporaryDir dir; const auto path = dir.filePath("preferences.json"); QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"version":1,"categorized":false,"property_help":true,"quick_connect":true,"lock_toolbars":false,"show_panels":true,"theme":"dark","from_the_future":{"a":[1]}})"); file.close();
+        ApplicationPreferences store(path); std::optional<PreferenceReply> reply; const auto done = [&](PreferenceReply value) { reply = std::move(value); };
+        store.load(done); QTRY_VERIFY(reply); QVERIFY2(reply->result.ok, qPrintable(reply->result.error)); QCOMPARE(reply->values.theme, QString("dark")); QVERIFY(!reply->values.categorized);
+        auto values = reply->values; values.theme = "light"; reply.reset(); store.save(values, done); QTRY_VERIFY(reply); QVERIFY2(reply->result.ok, qPrintable(reply->result.error));
+        QVERIFY(file.open(QIODevice::ReadOnly)); const auto saved = QJsonDocument::fromJson(file.readAll()).object();
+        QCOMPARE(saved.value("theme").toString(), QString("light")); QCOMPARE(saved.value("from_the_future").toObject(), (QJsonObject{{"a", QJsonArray{1}}})); QVERIFY(!saved.contains("show_panels"));
+    }
     void optionsApplyCancelAndRestart() {
         QTemporaryDir dir; const auto preferences = dir.filePath("preferences.json"), connections = dir.filePath("profiles.json");
         {
@@ -1023,7 +1049,7 @@ private slots:
             QVERIFY(w.styleSheet().isEmpty()); QVERIFY(!qApp->styleSheet().isEmpty()); QCOMPARE(qApp->palette().color(QPalette::Window), QColor("#252526"));
         }
         QFile stored(preferences); QVERIFY(stored.open(QIODevice::ReadOnly));
-        const auto saved = QJsonDocument::fromJson(stored.readAll()).object();
+        const auto saved = QJsonDocument::fromJson(stored.readAll()).object(); stored.close();
         QCOMPARE(saved.value("theme"), QJsonValue("dark")); QCOMPARE(saved.value("style"), QJsonValue("classic"));
         MainWindow restart(dir.filePath("profiles.json"), true, nullptr, {}, {}, {}, preferences); restart.show(); WAIT_STORE(restart);
         QTRY_COMPARE(qApp->palette().color(QPalette::Window), QColor("#252526"));
@@ -1217,14 +1243,14 @@ private slots:
         auto* bar = w.findChild<QToolBar*>("quickConnectToolbar"); QVERIFY(!w.findChild<QComboBox*>("quickConnectProtocol"));
         QCOMPARE(bar->allowedAreas(), Qt::ToolBarAreas(Qt::TopToolBarArea | Qt::BottomToolBarArea)); QVERIFY(!bar->isFloatable());
         QCOMPARE(button->popupMode(), QToolButton::MenuButtonPopup); QVERIFY(button->menu());
-        QStringList names; for (auto* action : button->menu()->actions()) names << action->text();
-        QCOMPARE(names, QStringList({"RDP", "VNC", "SSH", "WinRM"}));
+        QStringList names; for (auto* action : button->menu()->actions()) if (!action->menu()) names << action->text();
+        QCOMPARE(names, QStringList({"RDP", "VNC", "SSH", "SFTP", "FTP", "WinRM", "Telnet", "RAW", "Serial"}));
         for (auto* action : button->menu()->actions()) QVERIFY(action->isEnabled());
         QVERIFY(button->menu()->actions().at(0)->isChecked()); QCOMPARE(button->text(), QString("RDP"));
         button->menu()->actions().at(2)->trigger(); QCOMPARE(button->text(), QString("SSH")); QCOMPARE(w.quickConnectProtocol(), QString("ssh"));
         QCOMPARE(w.sessionCount(), size_t(0)); QVERIFY(!QFile::exists(path));
         button->menu()->actions().at(1)->trigger(); QCOMPARE(button->text(), QString("VNC")); QCOMPARE(w.quickConnectProtocol(), QString("vnc"));
-        w.setQuickConnectProtocol("telnet"); QCOMPARE(w.quickConnectProtocol(), QString("vnc"));
+        w.setQuickConnectProtocol("rlogin"); QCOMPARE(w.quickConnectProtocol(), QString("vnc"));
         button->menu()->actions().at(0)->trigger(); QCOMPARE(button->text(), QString("RDP")); QVERIFY(combo->isEditable());
         QVERIFY(bar->width() < w.width() / 2); QVERIFY(combo->width() <= 360);
         w.quickConnect("first.invalid", true); w.quickConnect("second.invalid", true); QVERIFY(combo->findText("first.invalid") >= 0); QVERIFY(combo->findText("second.invalid") >= 0);

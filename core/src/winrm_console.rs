@@ -794,6 +794,7 @@ impl Console {
                     self.size = size;
                     if let Some((line, _)) = &mut asking { let mut out = String::new(); line.resize(size, &mut out); self.write(&out).await.map_err(plain)?; }
                 }
+                Next::Input(StreamCommand::Break) => {},
                 Next::Input(StreamCommand::Input(bytes)) => for key in self.keys.decode(&bytes) {
                     // Ctrl+C at a question is handled by its line above.
                     if key == Key::Interrupt && asking.is_none() {
@@ -832,6 +833,7 @@ impl Console {
                     Ok(command) => match command.map_err(plain)? {
                         StreamCommand::Resize(size) => { self.size = size; let mut out = String::new(); line.resize(size, &mut out); self.write(&out).await.map_err(plain)?; }
                         StreamCommand::Input(bytes) => self.typed.extend(self.keys.decode(&bytes)),
+                        StreamCommand::Break => {},
                     },
                     Err(_) => self.keep_alive(shell).await?,
                 }

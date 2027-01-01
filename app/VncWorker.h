@@ -1,6 +1,7 @@
 #pragma once
 #include "ClipboardTransfer.h"
 #include "RdpTarget.h"
+#include "TunnelRoute.h"
 #include "DesktopUpdate.h"
 #include "RemoteCursor.h"
 #include "Secret.h"
@@ -33,6 +34,7 @@ public:
         // Username for Apple Remote Desktop and the VeNCrypt Plain types, used without asking
         // when a password is also available.
         QString username;
+        TunnelRoute via;
     };
     VncWorker(SessionTarget target, VncAuthentication authentication, quint64 generation, Options options = {}, QObject* parent = nullptr);
     ~VncWorker() override;

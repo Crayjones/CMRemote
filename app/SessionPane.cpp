@@ -3,12 +3,11 @@
 #include "Views.h"
 #include "TerminalScreen.h"
 #include "SshWorker.h"
+#include "FileBrowser.h"
 #include "VncWorker.h"
 #include "VncCertificateDialog.h"
 #include "VncCredentialsDialog.h"
 #include "VncDesktopView.h"
-#include "SshHostKeyService.h"
-#include "SshHostKeyDialog.h"
 #include <QApplication>
 #include <QEvent>
 #include "RdpWorker.h"
@@ -27,6 +26,15 @@
 #include <QVBoxLayout>
 #include <utility>
 static QString qstr(const rust::String& s) { return QString::fromUtf8(s.data(), qsizetype(s.size())); }
+void returnToWindow(QDialog* question) {
+    if (!question->parentWidget()) return;
+    QObject::connect(question, &QDialog::finished, question->parentWidget(), [window = QPointer<QWidget>(question->parentWidget()->window())] {
+        // After the question has gone.
+        QTimer::singleShot(0, qApp, [window] {
+            if (window && window->isVisible() && !QApplication::activeWindow() && QGuiApplication::applicationState() == Qt::ApplicationActive) window->activateWindow();
+        });
+    });
+}
 SessionPane::SessionPane(const rm::SessionInfo& info, QString profile, QWidget* parent, DocumentId document, std::shared_ptr<ClipboardEndpoint> clipboard)
     : QWidget(parent), id_(qstr(info.id)), profile_(std::move(profile)), document_(document), target_(sessionTarget(info)), mock_(info.mock) {
     terminalClipboard_ = clipboard ? std::move(clipboard) : systemClipboardEndpoint();
@@ -60,6 +68,9 @@ SessionPane::SessionPane(const rm::SessionInfo& info, QString profile, QWidget* 
         desktop_->installEventFilter(this); layout->addWidget(desktop_, 1);
         connect(desktop_, &DesktopView::mockInput, this, [this](const QString& s) { if (active_) emit input(id_, s); });
         connect(desktop_, &DesktopView::viewportChanged, this, [this](QSize s) { if (active_ && mock_) emit resized(id_, s); });
+    } else if (fileProtocol(target_.protocol)) {
+        browser_ = new FileBrowser(this); layout->addWidget(browser_, 1);
+        connect(browser_, &FileBrowser::failed, this, [this](const QString& text) { emit fileTransferNotice(protocolLabel(target_.protocol) + " " + target_.endpoint() + ": " + text, false); });
     } else {
         terminal_ = new TerminalView(this); layout->addWidget(terminal_, 1);
         connect(terminal_, &TerminalView::mockInput, this, [this](const QString& s) { if (active_) emit input(id_, s); });
@@ -133,9 +144,10 @@ void SessionPane::shutdown() {
     acceptingVncFrames_ = false;
     closeVncPassword();
     if (vncWorker_) vncWorker_->stop();
-    cancelSshTrust();
+    closeReviews();
     if (sshWorker_) sshWorker_->stop();
     if (terminal_) terminal_->setInputEnabled(false);
+    if (browser_) browser_->setBackend({});
     if (desktop_) desktop_->resetRemoteCursor();
 #ifdef RM_WITH_RDP
     acceptingFrames_ = false;
@@ -148,6 +160,7 @@ void SessionPane::shutdown() {
         worker_->wait(); delete worker_; worker_ = nullptr;
     }
 #endif
+    if (tunnel_) tunnel_->stop();
     status_->setText("Disconnected — use Reconnect or close this tab"); status_->show();
 }
 bool SessionPane::pointerCaptureAvailable() const { return desktop_ && target_.protocol == "rdp" && !mock_ && active_ && connected_; }
@@ -155,6 +168,20 @@ bool SessionPane::pointerCaptured() const { return desktop_ && desktop_->pointer
 void SessionPane::setPointerCaptured(bool captured) {
     if (!desktop_ || (captured && !pointerCaptureAvailable())) return;
     desktop_->setPointerCaptured(captured);
+}
+void SessionPane::startTunnel(TunnelHops hops, SshHostKeyService* trust, std::function<void()> connected) {
+    if (mock_ || tunnel_) return;
+    active_ = true; ended_ = false; tunnel_ = new SshTunnel(trust, this);
+    connect(tunnel_, &SshTunnel::workerStarted, this, &SessionPane::tunnelWorkerStarted);
+    connect(tunnel_, &SshTunnel::progress, this, [this](const QString& text) { status_->setText(text); status_->show(); emit state(id_, "connecting"); });
+    connect(tunnel_, &SshTunnel::ready, this, [this, connected = std::move(connected)](const TunnelRoute& route) { route_ = route; connected(); });
+    connect(tunnel_, &SshTunnel::failed, this, [this](const QString& text) {
+        // A session that already runs through the tunnel notices the end by itself.
+        if (!route_.direct()) { emit notice(text); return; }
+        status_->setText(text); status_->show(); emit state(id_, "failed");
+    });
+    connect(this, &SessionPane::state, tunnel_, [this](const QString&, const QString& value) { if (value == "failed" || value == "disconnected") tunnel_->stop(); });
+    tunnel_->start(std::move(hops));
 }
 void SessionPane::startRdp(RdpConfig config) {
 #ifdef RM_WITH_RDP
@@ -169,7 +196,7 @@ void SessionPane::startRdp(RdpConfig config) {
     layout()->activate(); config.panelSize = desktop_->size();
     if (const auto* screen = desktop_->screen()) config.screenSize = screen->size();
     config.devicePixelRatio = desktop_->devicePixelRatioF();
-    const auto options = config.options;
+    const auto options = config.options; config.via = route_;
     desktop_->setFullResolution(options.fullResolutionApplies());
     // The desktop size to ask for, in remote pixels: the panel at the screen's density.
     const auto remoteSize = [this, options](QSize panel) {
@@ -181,16 +208,17 @@ void SessionPane::startRdp(RdpConfig config) {
     auto current = [this, worker, generation] {
         return active_ && worker && worker_ == worker && generation == connectionGeneration_;
     };
+    const auto failure = std::make_shared<QString>(); failureShown_ = false;
     auto* desktopFit = new RdpDesktopFit(worker_);
     desktopFit->setViewport(remoteSize(desktop_->size()));
-    connect(worker_, &RdpWorker::frameAvailable, this, [this, worker, current, desktopFit] {
+    connect(worker_, &RdpWorker::frameAvailable, this, [this, worker, current, desktopFit, failure] {
         if (!current() || !acceptingFrames_ || !worker->isRunning()) return;
         const auto update = worker->takeUpdate();
         if (update.patches.empty()) return;
         if (!desktop_->applyUpdate(update)) {
             desktopFit->setConnected(false);
             acceptingFrames_ = false; desktop_->resetRemoteCursor(); setClipboardSharingEnabled(false); connected_ = false; worker->stop();
-            status_->setText("RDP desktop update rejected; closing session"); status_->show(); return;
+            *failure = "RDP desktop update rejected; closing session"; status_->setText(*failure); status_->show(); return;
         }
         desktopFit->setDesktop(desktop_->frame().size());
     }, Qt::QueuedConnection);
@@ -198,8 +226,11 @@ void SessionPane::startRdp(RdpConfig config) {
         if (!current() || !acceptingFrames_ || !worker->isRunning()) return;
         if (auto cursor = worker->takeCursor()) desktop_->setRemoteCursor(std::move(*cursor));
     }, Qt::QueuedConnection);
-    connect(worker_, &RdpWorker::stateChanged, this, [this, current, clipboardConsent, desktopFit](const QString& s, const QString& detail) {
+    connect(worker_, &RdpWorker::stateChanged, this, [this, current, clipboardConsent, desktopFit, failure](QString s, QString detail) {
         if (!current()) return;
+        // The worker also reports the end of a session that failed. The reason must stay on screen.
+        if (s == "disconnected" && !failure->isEmpty()) { if (failureShown_) return; s = "failed"; detail = *failure; }
+        if (s == "failed") { if (failure->isEmpty()) *failure = detail; else detail = *failure; failureShown_ = true; }
         desktopFit->setConnected(s == "connected");
         if (s == "connected") idle_->start(); else idle_->stop();
         if (s == "disconnected" || s == "failed") {
@@ -215,6 +246,19 @@ void SessionPane::startRdp(RdpConfig config) {
         auto* dialog = provider.request(this, {(gateway ? "RDP gateway " : "RDP server ") + endpoint, username, true, domain, false},
             [worker](std::optional<TransientCredentials> credentials) { if (worker) worker->provideCredentials(std::move(credentials)); });
         if (dialog) dialog->setObjectName(gateway ? "rdpGatewayCredentials" : "rdpServerCredentials");
+    }, Qt::QueuedConnection);
+    connect(worker_, &RdpWorker::certificateReviewRequired, this, [this, worker, current](bool gateway, const VncCertificateReview& review) {
+        if (!current()) { if (worker) worker->answerCertificate(false); return; }
+        const QString label = gateway ? "RDP gateway" : "RDP";
+        status_->setText(label + " — review the server certificate"); status_->show();
+        auto* dialog = new VncCertificateDialog(review, [this, worker, current, review](VncWorker::CertificateTrust answer) {
+            certificateDialog_.clear();
+            if (!current()) { if (worker) worker->answerCertificate(false); return; }
+            if (answer == VncWorker::CertificateTrust::Always) emit certificateTrusted(review.host, review.port, review.certificate.der);
+            if (answer != VncWorker::CertificateTrust::Reject) status_->setText("RDP — connecting");
+            worker->answerCertificate(answer != VncWorker::CertificateTrust::Reject);
+        }, this, label);
+        certificateDialog_ = dialog; returnToWindow(dialog); dialog->show(); dialog->raise(); dialog->activateWindow();
     }, Qt::QueuedConnection);
     connect(desktop_, &DesktopView::viewportChanged, desktopFit, [desktopFit, remoteSize](QSize size) { desktopFit->setViewport(remoteSize(size)); });
     connect(desktopFit, &RdpDesktopFit::resizeRequested, this, [this, current, options](QSize size) {
@@ -310,6 +354,7 @@ VncWorker* SessionPane::startVnc(VncAuthentication authentication, bool clipboar
     vncSmartSize_ = smartSize; vncNativeSize_ = {}; vncDesktop_->setActualSize(!smartSize); emit vncSmartSizeChanged(smartSize);
     if (!vncUsername_.isEmpty()) options.username = vncUsername_;
     else if (options.username.isEmpty()) options.username = target_.username;
+    options.via = route_;
     auto* worker = new VncWorker(target_, std::move(authentication), generation, std::move(options));
     vncWorker_ = worker;
     connect(worker, &VncWorker::finished, worker, &QObject::deleteLater);
@@ -388,7 +433,7 @@ VncWorker* SessionPane::startVnc(VncAuthentication authentication, bool clipboar
                 }
             }, this, {username, worker->promptUsername(), savedPassword});
             // show(), not open(): open() forces window modality, which is a title-less sheet on macOS.
-            vncPassword_ = dialog; dialog->show(); dialog->raise(); dialog->activateWindow(); return;
+            vncPassword_ = dialog; returnToWindow(dialog); dialog->show(); dialog->raise(); dialog->activateWindow(); return;
         }
         if (phase == VncWorker::Phase::CertificateReview) {
             status_->setText("VNC — review the server certificate"); status_->show();
@@ -401,7 +446,7 @@ VncWorker* SessionPane::startVnc(VncAuthentication authentication, bool clipboar
                 if (trust == VncWorker::CertificateTrust::Always) emit certificateTrusted(review.host, review.port, review.certificate.der);
                 worker->trustCertificate(trust, generation);
             }, this);
-            vncPassword_ = dialog; dialog->show(); dialog->raise(); dialog->activateWindow(); return;
+            vncPassword_ = dialog; returnToWindow(dialog); dialog->show(); dialog->raise(); dialog->activateWindow(); return;
         }
         closeVncPassword();
         const bool wasConnected = connected_;
@@ -445,17 +490,24 @@ void SessionPane::afterSshRetirement(std::function<void()> complete) {
 }
 SshWorker* SessionPane::startSsh(rust::Box<rm::ssh::Authentication> authentication, SshHostKeyService* trust) {
     if (!trust) return nullptr;
-    auto* worker = startTerminal(std::move(authentication)); if (!worker) return nullptr;
-    sshTrust_ = trust;
+    auto* worker = startStream(std::move(authentication)); if (!worker) return nullptr;
     const auto generation = connectionGeneration_;
-    connect(worker, &SshWorker::hostKey, this, [this, worker, generation](const QString& request, SshHostKey key, quint64 delivered) {
-        // Server keys are accepted without prompting or saving trust.
-        Q_UNUSED(key); if (active_ && sshWorker_ == worker && connectionGeneration_ == generation) sshWorker_->answerHost(request, delivered, true);
+    connect(worker, &SshWorker::hostKey, this, [this, worker, generation, trust = QPointer<SshHostKeyService>(trust)](const QString& request, SshHostKey key, quint64 delivered) {
+        const auto current = [this, worker, generation] { return active_ && sshWorker_ == worker && connectionGeneration_ == generation; };
+        if (!current()) return;
+        delete sshReview_; sshReview_ = new SshHostKeyReview(trust, std::move(key), delivered, this);
+        connect(sshReview_, &SshHostKeyReview::answered, this, [this, current, request, delivered](bool allowed, const QString& error) {
+            if (!current()) return;
+            if (!error.isEmpty()) emit notice(error);
+            sshWorker_->answerHost(request, delivered, allowed);
+        });
     });
     return worker;
 }
-SshWorker* SessionPane::startWinrm(rust::Box<rm::ssh::Authentication> authentication, ServerTrust trust) {
-    auto* worker = startTerminal(std::move(authentication)); if (!worker) return nullptr;
+SshWorker* SessionPane::startUnauthenticated() { return passwordlessProtocol(target_.protocol) ? startStream(std::nullopt) : nullptr; }
+bool SessionPane::sendBreak() { return active_ && sshWorker_ && target_.protocol == "serial" && sshWorker_->sendBreak(connectionGeneration_); }
+SshWorker* SessionPane::startCertified(rust::Box<rm::ssh::Authentication> authentication, ServerTrust trust) {
+    auto* worker = startStream(std::move(authentication)); if (!worker) return nullptr;
     const auto generation = connectionGeneration_;
     connect(worker, &SshWorker::hostCertificate, this, [this, worker, generation, trust = std::move(trust)](const QString& request, const QByteArray& certificate, const QList<QByteArray>& chain, quint64) {
         if (active_ && sshWorker_ == worker && connectionGeneration_ == generation) reviewCertificate(request, certificate, chain, generation, trust);
@@ -475,94 +527,65 @@ void SessionPane::reviewCertificate(const QString& request, const QByteArray& ce
         const auto waiting = [this, generation] { return active_ && sshWorker_ && connectionGeneration_ == generation && sshWorker_->phase() == SshWorker::Phase::WaitingTrust; };
         if (!waiting()) return;
         if (checked->result.trusted || (pinned && pinned->sha256 == described.sha256)) { sshWorker_->answerHost(request, generation, true); return; }
-        status_->setText("WinRM — review the server certificate"); status_->show();
+        status_->setText(protocolLabel(target_.protocol) + " — review the server certificate"); status_->show();
         const VncCertificateReview review{target_.host, target_.port, described, checked->result.reason, pinned};
         auto* dialog = new VncCertificateDialog(review, [this, waiting, request, generation, review](VncWorker::CertificateTrust answer) {
             certificateDialog_.clear(); if (!waiting()) return;
             if (answer == VncWorker::CertificateTrust::Always) emit certificateTrusted(review.host, review.port, review.certificate.der);
             sshWorker_->answerHost(request, generation, answer != VncWorker::CertificateTrust::Reject);
-        }, this, "WinRM");
-        certificateDialog_ = dialog; dialog->show(); dialog->raise(); dialog->activateWindow();
+        }, this, protocolLabel(target_.protocol));
+        certificateDialog_ = dialog; returnToWindow(dialog); dialog->show(); dialog->raise(); dialog->activateWindow();
     });
     check->start();
 }
-SshWorker* SessionPane::startTerminal(rust::Box<rm::ssh::Authentication> authentication) {
-    if (!terminal_ || mock_ || sshWorker_) return nullptr;
-    const auto label = protocolLabel(target_.protocol);
-    terminal_->initializeTerminal(terminalClipboard_); terminal_->setInputEnabled(false);
+SshWorker* SessionPane::startStream(std::optional<rust::Box<rm::ssh::Authentication>> authentication) {
+    if ((!terminal_ && !browser_) || mock_ || sshWorker_) return nullptr;
+    const auto label = protocolLabel(target_.protocol); const bool readable = telnetProtocol(target_.protocol) || (target_.protocol == "ftp" && target_.ftpSecurity == "none");
+    if (terminal_) {
+        terminal_->initializeTerminal(terminalClipboard_); terminal_->setInputEnabled(false);
+        terminal_->setPasteReturns(passwordlessProtocol(target_.protocol));
+    }
     connected_ = false; active_ = true; ended_ = false;
     const auto generation = ++connectionGeneration_;
-    auto* worker = new SshWorker(target_, std::move(authentication), generation);
+    auto* worker = new SshWorker(target_, std::move(authentication), generation, nullptr, {}, route_);
     sshWorker_ = worker;
     connect(worker, &SshWorker::finished, worker, &QObject::deleteLater);
     connect(worker, &SshWorker::finished, this, [this, worker](quint64) { if (sshWorker_ == worker) sshWorker_.clear(); });
     const auto current = [this, worker, generation] { return active_ && sshWorker_ == worker && connectionGeneration_ == generation; };
-    terminal_->setInputSink([this, current, generation](const QByteArray& bytes) { return current() && connected_ && sshWorker_->input(bytes, generation); });
-    connect(terminal_, &TerminalView::cellsChanged, worker, [worker, generation](quint16 rows, quint16 columns) { worker->resize(rows, columns, generation); });
-    connect(terminal_, &TerminalView::bell, this, [] { QApplication::beep(); });
-    connect(terminal_, &TerminalView::titleChanged, this, &SessionPane::terminalTitleChanged);
-    connect(terminal_, &TerminalView::inputError, this, [this](const QString& error) { status_->setText(error); status_->show(); });
-    connect(worker, &SshWorker::output, this, [this, current, label](const QByteArray& bytes, quint64) {
+    if (terminal_) {
+        terminal_->setInputSink([this, current, generation](const QByteArray& bytes) { return current() && connected_ && sshWorker_->input(bytes, generation); });
+        connect(terminal_, &TerminalView::cellsChanged, worker, [worker, generation](quint16 rows, quint16 columns) { worker->resize(rows, columns, generation); });
+        connect(terminal_, &TerminalView::bell, this, [] { QApplication::beep(); });
+        connect(terminal_, &TerminalView::titleChanged, this, &SessionPane::terminalTitleChanged);
+        connect(terminal_, &TerminalView::inputError, this, [this](const QString& error) { status_->setText(error); status_->show(); });
+        connect(worker, &SshWorker::output, this, [this, current, label](const QByteArray& bytes, quint64) {
+            if (!current()) return;
+            if (!terminal_->append(bytes)) { status_->setText(label + " terminal output exceeded supported limits."); status_->show(); shutdown(); emit state(id_, "failed"); }
+        });
+    } else connect(worker, &SshWorker::fileEvent, this, [this, current](const RemoteFileEvent& event, quint64) { if (current()) browser_->fileEvent(event); });
+    connect(worker, &SshWorker::phaseChanged, this, [this, current, worker, generation, label, readable](SshWorker::Phase phase, const QString& error, quint64) {
         if (!current()) return;
-        if (!terminal_->append(bytes)) { status_->setText(label + " terminal output exceeded supported limits."); status_->show(); shutdown(); emit state(id_, "failed"); }
-    });
-    connect(worker, &SshWorker::phaseChanged, this, [this, current, worker, generation, label](SshWorker::Phase phase, const QString& error, quint64) {
-        if (!current()) return;
-        connected_ = phase == SshWorker::Phase::Connected; terminal_->setInputEnabled(connected_);
+        connected_ = phase == SshWorker::Phase::Connected; if (terminal_) terminal_->setInputEnabled(connected_);
+        else browser_->setBackend(!connected_ ? FileBrowser::Backend{} : FileBrowser::Backend{[worker = QPointer<SshWorker>(worker), generation](const RemoteFileRequest& request) { return worker ? worker->requestFile(request, generation) : 0; },
+            [worker = QPointer<SshWorker>(worker), generation](quint64 id) { if (worker) worker->cancelFile(id, generation); }, &SshWorker::localFileName});
         QString stateName = "connecting", detail = label + " — connecting";
         if (connected_) {
-            stateName = "connected"; detail = label + " — connected";
-            const auto size = terminal_->screen()->cells(); worker->resize(quint16(size.height()), quint16(size.width()), generation);
-        } else if (phase == SshWorker::Phase::WaitingTrust) detail = label == "SSH" ? QString("SSH — verify server key") : label + " — checking the server certificate";
+            stateName = "connected"; detail = label + (readable ? " — connected, UNENCRYPTED" : " — connected");
+            if (readable) emit notice(label + " to " + target_.endpoint() + " is not encrypted. Others on the network can read " + (terminal_ ? "what you type, including passwords." : "your password and the files."));
+            if (terminal_) { const auto size = terminal_->screen()->cells(); worker->resize(quint16(size.height()), quint16(size.width()), generation); }
+        } else if (phase == SshWorker::Phase::WaitingTrust) detail = sshProtocol(target_.protocol) ? label + " — verify server key" : label + " — checking the server certificate";
         else if (phase == SshWorker::Phase::Authenticating) detail = label + " — authenticating";
         else if (phase == SshWorker::Phase::Failed || phase == SshWorker::Phase::Disconnected || phase == SshWorker::Phase::Cancelled) {
-            cancelSshTrust(); stateName = phase == SshWorker::Phase::Failed ? "failed" : "disconnected";
+            closeReviews(); stateName = phase == SshWorker::Phase::Failed ? "failed" : "disconnected";
             detail = error.isEmpty() ? label + " — disconnected; use Reconnect or close this tab" : error;
         }
         status_->setText(detail); status_->setVisible(!connected_); emit state(id_, stateName);
     });
-    terminal_->setFocus(); return worker;
+    // After waiting for a tunnel, the user may be typing somewhere else.
+    if (const auto* focus = QApplication::focusWidget(); route_.direct() || !focus || isAncestorOf(focus)) { if (terminal_) terminal_->setFocus(); else browser_->setFocus(); }
+    return worker;
 }
-bool SessionPane::currentSsh(const QString& request, quint64 generation) const {
-    return active_ && sshWorker_ && generation == connectionGeneration_ && request == sshHostRequest_ &&
-        sshWorker_->phase() == SshWorker::Phase::WaitingTrust;
-}
-void SessionPane::cancelSshTrust() {
-    sshHostRequest_.clear();
-    const auto request = std::exchange(sshTrustRequest_, {});
-    if (sshTrust_ && !request.isEmpty()) sshTrust_->cancel(request);
-    auto dialog = sshDialog_; sshDialog_.clear(); if (dialog) dialog->reject();
+void SessionPane::closeReviews() {
+    delete sshReview_;
     auto review = certificateDialog_; certificateDialog_.clear(); if (review) review->reject();
-}
-void SessionPane::inspectSshHost(const QString& request, SshHostKey key, quint64 generation) {
-    if (!currentSsh(request, generation) || !sshTrust_) return;
-    const auto owner = QPointer<SessionPane>(this);
-    sshTrustRequest_ = sshTrust_->check(key, generation, [owner, request, key, generation](SshHostKeyReply reply) {
-        if (owner && owner->currentSsh(request, generation)) owner->sshTrustReply(request, key, generation, std::move(reply));
-    });
-}
-void SessionPane::decideSshHost(const QString& request, SshHostKey key, quint64 generation, SshHostKeyDecision decision) {
-    if (!currentSsh(request, generation) || !sshTrust_) return;
-    sshDialog_.clear();
-    if (decision == SshHostKeyDecision::Cancel) { sshWorker_->answerHost(request, generation, false); cancelSshTrust(); return; }
-    const auto owner = QPointer<SessionPane>(this);
-    sshTrust_->decide(sshTrustRequest_, generation, decision, [owner, request, key, generation](SshHostKeyReply reply) {
-        if (owner && owner->currentSsh(request, generation)) owner->sshTrustReply(request, key, generation, std::move(reply));
-    });
-}
-void SessionPane::sshTrustReply(const QString& request, SshHostKey key, quint64 generation, SshHostKeyReply reply) {
-    if (!currentSsh(request, generation) || reply.generation != generation) return;
-    if (reply.allowed) { sshWorker_->answerHost(request, generation, true); cancelSshTrust(); return; }
-    if (reply.conflict && !sshTrustRequest_.isEmpty()) { sshTrustRequest_.clear(); inspectSshHost(request, key, generation); return; }
-    if (!reply.result.ok || reply.canceled || !reply.inspection) {
-        sshWorker_->answerHost(request, generation, false); cancelSshTrust();
-        status_->setText(reply.result.error.isEmpty() ? "SSH server key could not be approved." : reply.result.error); status_->show(); return;
-    }
-    const auto owner = QPointer<SessionPane>(this);
-    auto complete = [owner, request, key, generation](SshHostKeyDecision decision) {
-        if (owner) owner->decideSshHost(request, key, generation, decision);
-    };
-    auto* dialog = reply.committed && !reply.result.warning.isEmpty() ? new SshHostKeyDialog(reply, complete, this) :
-        new SshHostKeyDialog(*reply.inspection, complete, this);
-    sshDialog_ = dialog; dialog->open();
 }

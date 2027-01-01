@@ -192,6 +192,8 @@ public:
     // Lets the remote program put text on the local clipboard, never read it, while the user
     // has this terminal focused. Off unless the user turned it on in Settings.
     void setRemoteCopyAllowed(bool allowed);
+    // Pastes line ends as returns, which network devices expect. For Telnet, RAW and Serial.
+    void setPasteReturns(bool returns) { pasteReturns_ = returns; }
     // Extra context-menu entries after Copy/Paste/Select All (e.g. Save as connection).
     void setContextActions(const QList<QAction*>& actions) { contextActions_.clear(); for (auto* action : actions) contextActions_.append(action); }
 signals:
@@ -257,6 +259,7 @@ private:
     QTimer* remoteCopyTimer_ = nullptr;
     QString remoteCopy_;
     bool remoteCopyAllowed_ = false;
+    bool pasteReturns_ = false;
     QTimer* blinkTimer_ = nullptr;
     bool cursorOn_ = true;
     TerminalAppearance appearance_, baseAppearance_;

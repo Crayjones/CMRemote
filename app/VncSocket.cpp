@@ -62,6 +62,7 @@ VncSocketHandle invalidVncSocket() { return Invalid; }
 
 VncWake::VncWake() : read_(Invalid), write_(Invalid) {
 #ifdef _WIN32
+    startNetworking();
     // select/poll on Windows only accept sockets: a loopback datagram socket sends to itself.
     const SOCKET socket = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (socket == INVALID_SOCKET) return;
@@ -107,10 +108,15 @@ void VncWake::drain() {
 #endif
 }
 
-void prepareVncTransportThread() {
+void startNetworking() {
 #ifdef _WIN32
     static std::once_flag started;
     std::call_once(started, [] { WSADATA data; WSAStartup(MAKEWORD(2, 2), &data); });
+#endif
+}
+void prepareVncTransportThread() {
+#ifdef _WIN32
+    startNetworking();
 #else
     // Blocked for this thread only: SIGPIPE stays pending and the write reports EPIPE.
     sigset_t pipe; sigemptyset(&pipe); sigaddset(&pipe, SIGPIPE);

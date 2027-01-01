@@ -157,7 +157,7 @@ class DependencyContract(unittest.TestCase):
 
     def test_ssh_dependencies_are_exact_and_licensed(self):
         lock = json.loads((ROOT / 'dependencies.lock.json').read_text())
-        for key, version in (('russh', '0.65.4'), ('psrp-rs', '5.1.1'), ('winrm-rs', '3.1.0'), ('tokio', '1.48.0'), ('libghostty-vt', '1.1.0'), ('zig', '0.17.1')):
+        for key, version in (('russh', '0.65.4'), ('psrp-rs', '5.1.1'), ('winrm-rs', '3.1.0'), ('tokio', '1.51.8'), ('libghostty-vt', '1.1.0'), ('zig', '0.17.1')):
             self.assertEqual(lock['versions'][key], version)
         for key in ('russh', 'psrp-rs', 'winrm-rs', 'libghostty-vt', 'libghostty-vt-deps'):
             artifact = lock['artifacts'][key]
@@ -202,7 +202,7 @@ class DependencyContract(unittest.TestCase):
         self.assertIn('ghostty-vt::ghostty-vt-static', before_rdp)
         cargo = (ROOT / 'core/Cargo.toml').read_text()
         self.assertIn('russh = { version = "=0.65.4", default-features = false, features = ["ring", "rsa"] }', cargo)
-        self.assertIn('tokio = { version = "=1.48.0"', cargo)
+        self.assertIn('tokio = { version = "=1.51.8"', cargo)
         resolver = (ROOT / 'scripts/resolve-dependencies.py').read_text()
         self.assertNotIn('russh_planned', resolver)
         self.assertNotIn('alacritty_terminal_planned', resolver)

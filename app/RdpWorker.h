@@ -6,6 +6,8 @@
 #include "RdpInputQueue.h"
 #include "RemoteCursor.h"
 #include "Credentials.h"
+#include "TunnelRoute.h"
+#include "VncCertificates.h"
 #include <memory>
 #include <QImage>
 #include <QSize>
@@ -26,6 +28,10 @@ struct RdpConfig {
     qreal devicePixelRatio = 1; // the panel's screen, for full resolution and the automatic scale
     std::shared_ptr<PerformanceTrace> performance;
     RdpGraphicsPolicy graphicsPolicy = RdpGraphicsPolicy::Gfx;
+    TunnelRoute via;
+    // Imported certificate authorities (DER) and the servers whose certificate is always trusted.
+    QList<QByteArray> authorities = {};
+    QList<VncPinnedServer> trustedServers = {};
 };
 struct rdp_context;
 struct rdp_settings;
@@ -55,6 +61,8 @@ public:
     void cancelDownload();
     // Answer to credentialsRequired; nullopt cancels the connection.
     void provideCredentials(std::optional<TransientCredentials> credentials);
+    // Answer to certificateReviewRequired. The connection waits for it, or for stop().
+    void answerCertificate(bool trusted);
     DesktopUpdate takeUpdate();
     QImage takeFrame();
     std::optional<RemoteCursor> takeCursor() { return pendingCursor_.take(); }
@@ -75,6 +83,8 @@ signals:
     void clipboardNotice(QString text);
     // FreeRDP asked for credentials during connection setup (gateway or server).
     void credentialsRequired(bool gateway, QString endpoint, QString username, QString domain);
+    // The server or gateway sent a certificate nothing vouches for; nothing was sent to it since.
+    void certificateReviewRequired(bool gateway, VncCertificateReview review);
     void resizeAvailable(bool available);
     void desktopNegotiated(QSize size, quint32 colorDepth);
     void relativePointerAvailable(bool available);
@@ -89,6 +99,7 @@ private:
     void checkInputResult(RdpInputQueue::Result result);
     bool publish(const uchar* bytes, QSize size, int stride, const QRegion& damage, FrameStamp stamp);
     std::optional<TransientCredentials> credentials(bool gateway, const QString& endpoint, const QString& username, const QString& domain);
+    bool certificateTrusted(bool gateway, const QString& host, quint16 port, const QByteArray& pem, const QByteArray& stored);
     RdpConfig config_;
     std::atomic_bool stopping_{false};
     std::atomic<quint64> negotiated_{0}; // width << 32 | height, set before desktopNegotiated
@@ -106,6 +117,9 @@ private:
     FrameStamp takenStamp_;
     quint64 pendingPublishedNs_ = 0, frameSequence_ = 0;
     std::condition_variable credentialsCv_;
+    QString tunnelError_; // worker thread only
     bool certificateRejected_ = false, credentialsAnswered_ = false;
     std::optional<TransientCredentials> credentialAnswer_;
+    std::optional<bool> certificateAnswer_;
+    QList<VncPinnedServer> acceptedCertificates_; // worker thread only: approved for this connection
 };

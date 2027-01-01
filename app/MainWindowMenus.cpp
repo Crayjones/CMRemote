@@ -374,7 +374,7 @@ void MainWindow::notification(const QString& text, Notice level) {
 QString MainWindow::describeSession(const SessionPane* pane) const {
     if (!pane) return {};
     const auto target = pane->target();
-    QString text = target.protocol.toUpper() + " " + (target.username.isEmpty() ? QString() : target.username + "@") + target.endpoint();
+    QString text = (target.protocol == "serial" ? QString("Serial") : target.protocol.toUpper()) + " " + (target.username.isEmpty() ? QString() : target.username + "@") + target.endpoint();
     QString name;
     if (const auto doc = context(pane->document()); doc && !pane->profile().isEmpty()) name = doc->profiles().value(pane->profile()).value("name").toString();
     if (!name.isEmpty()) text += " (" + name + ")"; else if (pane->profile().isEmpty()) text += " (Quick Connect)";
@@ -526,8 +526,13 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 QMenu* MainWindow::sessionMenu(SessionPane* pane) {
     auto* menu = new QMenu(this); menu->setObjectName("sessionContextMenu"); QPointer<SessionPane> target = pane;
     if (terminalProtocol(pane->target().protocol)) menuAction(menu, "actionTerminalAppearance", !closeApproved_, [this] { showTerminalAppearance(); });
+    if (pane->target().protocol == "serial") {
+        auto* interrupt = menu->addAction("Send break"); interrupt->setObjectName("actionSendBreak"); interrupt->setEnabled(!pane->disconnected());
+        connect(interrupt, &QAction::triggered, this, [target] { if (target) target->sendBreak(); });
+        interrupt->setToolTip("Interrupt a device that is starting, for example to recover the password of a Cisco switch.");
+    }
     menuAction(menu, "actionTabReconnect", !transitionPending_, [this, target] { reconnectPane(target); });
-    menuAction(menu, "actionDifferentCredentials", !transitionPending_ && !pane->mock() && !pane->profile().isEmpty(), [this, target] { reconnectPane(target, true); });
+    menuAction(menu, "actionDifferentCredentials", !transitionPending_ && !pane->mock() && !pane->profile().isEmpty() && !passwordlessProtocol(pane->target().protocol), [this, target] { reconnectPane(target, true); });
     menuAction(menu, "actionTabDisconnect", pane->active(), [this, target] { if (target && isOpenPane(target)) disconnectPane(target); });
     if (pane->profile().isEmpty())
         menuAction(menu, "actionSaveAsConnection", !transitionPending_, [this, target] {
@@ -655,6 +660,20 @@ QMenu* MainWindow::configMenu() {
                 picker->open();
             });
         });
+    }
+    if (current == "host" && editor_->row("serial_speed") && !editor_->row("serial_speed")->isHidden()) {
+        auto* ports = menu->addMenu("Choose serial port"); ports->setObjectName("chooseSerialPortMenu");
+        const bool editable = reference.valid() && editor_->rowEditable(current) && !transitionPending_;
+        for (const auto& port : SshWorker::serialPorts()) {
+            auto* choose = ports->addAction(port); choose->setEnabled(editable);
+            connect(choose, &QAction::triggered, this, [this, reference, port] {
+                guard([this, reference, port] {
+                    const auto doc = context(reference.document);
+                    if (doc && doc->canWrite() && !closeApproved_ && selectConnectionProfile(reference)) editor_->setSerialPort(port);
+                });
+            });
+        }
+        if (ports->isEmpty()) ports->addAction("No serial ports found")->setEnabled(false);
     }
     if (current == "shared_folder") {
         auto* choose = menu->addAction("Choose shared folder…"); choose->setObjectName("actionChooseSharedFolder");

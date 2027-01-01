@@ -42,7 +42,7 @@ private slots:
         auto tooMany = expectedBinding(); const auto n = qToBigEndian(quint32(1025)); tooMany.replace(28, 4, reinterpret_cast<const char*>(&n), 4);
         auto protocol = expectedBinding(); protocol[96] = char(2);
         auto oversized = expectedBinding(); const auto large = qToBigEndian(quint32(1025)); oversized.replace(97, 4, reinterpret_cast<const char*>(&large), 4);
-        auto version = expectedBinding(); version[11] = char(5);
+        auto version = expectedBinding(); version[11] = char(6);
         for (const auto& bad : {tooMany, protocol, oversized, version, expectedBinding().left(31), expectedBinding() + 'x', QByteArray(ConnectionMetadata::MaxPayload + 1, 'x')})
             QVERIFY(!ConnectionMetadata::decodeBindings(Secret(bad), FileId));
         ConnectionBindings two{FileId, {{Profile, Profile, QByteArray(32, 'h'), target()}, {Other, Profile, QByteArray(32, 'h'), target()}}};
@@ -107,8 +107,18 @@ private slots:
         for (const auto& record : decoded->records) QVERIFY(record.target.sameAccount(record.consumer == Profile ? https : http));
         auto rdp = https; rdp.protocol = "rdp"; QVERIFY(!https.sameAccount(rdp));
         auto otherDomain = https; otherDomain.domain = "OTHER"; QVERIFY(!https.sameAccount(otherDomain));
-        for (const auto version : {char(3), char(5)}) { auto changed = view(*encoded); changed[11] = version; QVERIFY(!ConnectionMetadata::decodeBindings(Secret(changed), FileId)); }
-        auto unknown = view(*encoded); unknown[96] = char(6); QVERIFY(!ConnectionMetadata::decodeBindings(Secret(unknown), FileId));
+        for (const auto version : {char(3), char(6)}) { auto changed = view(*encoded); changed[11] = version; QVERIFY(!ConnectionMetadata::decodeBindings(Secret(changed), FileId)); }
+        auto unknown = view(*encoded); unknown[96] = char(8); QVERIFY(!ConnectionMetadata::decodeBindings(Secret(unknown), FileId));
+    }
+    void ftpBindingV5KeepsEncryptionAndSftpIsSsh() {
+        auto encrypted = sessionTarget(QJsonObject{{"protocol", "ftp"}, {"host", "localhost"}, {"port", 21}, {"username", "someone"}}); QCOMPARE(encrypted.ftpSecurity, QString("explicit"));
+        auto open = encrypted; open.ftpSecurity = "none"; auto implicit = encrypted; implicit.ftpSecurity = "implicit"; QVERIFY(!encrypted.sameAccount(open)); QVERIFY(encrypted.sameAccount(implicit)); QVERIFY(!(encrypted == implicit));
+        const auto encoded = ConnectionMetadata::encodeBindings({FileId, {{Profile, Profile, QByteArray(32, 'f'), implicit}, {Other, Other, QByteArray(32, 'g'), open}}}); QVERIFY(encoded); QCOMPARE(qFromBigEndian<quint32>(encoded->data() + 8), quint32(5));
+        const auto decoded = ConnectionMetadata::decodeBindings(*encoded, FileId); QVERIFY(decoded); for (const auto& record : decoded->records) QVERIFY(record.target.sameAccount(record.consumer == Profile ? encrypted : open) && !record.target.sameAccount(record.consumer == Profile ? open : encrypted));
+        auto older = view(*encoded); older[11] = char(4); QVERIFY(!ConnectionMetadata::decodeBindings(Secret(older), FileId));
+        // SFTP is the same account on the same server, so files with it stay readable for older versions.
+        auto ssh = sessionTarget(QJsonObject{{"protocol", "ssh"}, {"host", "localhost"}, {"port", 22}, {"username", "someone"}}); auto sftp = ssh; sftp.protocol = "sftp"; QVERIFY(sftp.sameAccount(ssh)); QVERIFY(!(sftp == ssh));
+        const auto both = ConnectionMetadata::encodeBindings({FileId, {{Profile, Profile, QByteArray(32, 's'), sftp}}}); QVERIFY(both); QCOMPARE(qFromBigEndian<quint32>(both->data() + 8), quint32(2)); QVERIFY(ConnectionMetadata::decodeBindings(*both, FileId)->records.front().target.sameAccount(sftp));
     }
     void credentialBindingsRejectSwapsAndRequireImportConsent() {
         const Secret master(QByteArray("synthetic XML master"));

@@ -14,8 +14,8 @@ SshHostKeyDialog::SshHostKeyDialog(const SshHostKeyInspection& inspection, Compl
     message += "Host: " + endpoint(inspection.candidate) + "\nAlgorithm: " + inspection.candidate.algorithm;
     if (changed) message += "\nPreviously trusted key: " + inspection.previous->fingerprint;
     message += "\nNew server key: " + inspection.candidate.fingerprint + "\n\nVerify the server key before continuing."; setText(message);
-    auto* save = addButton(changed ? "Replace trusted key and connect" : "Trust and save", QMessageBox::AcceptRole); save->setObjectName("sshTrustSave");
-    auto* once = addButton(changed ? "Connect once without replacement" : "Connect once", QMessageBox::ActionRole); once->setObjectName("sshTrustOnce");
+    auto* save = addButton(changed ? "Replace and always trust" : "Always trust", QMessageBox::AcceptRole); save->setObjectName("sshTrustSave");
+    auto* once = addButton("Connect once", QMessageBox::ActionRole); once->setObjectName("sshTrustOnce");
     configure(std::move(complete), save, changed ? SshHostKeyDecision::ReplaceAndConnect : SshHostKeyDecision::TrustAndSave, once);
 }
 SshHostKeyDialog::SshHostKeyDialog(const SshHostKeyReply& reply, Completion complete, QWidget* parent) : QMessageBox(parent) {

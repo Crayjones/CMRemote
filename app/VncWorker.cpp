@@ -156,6 +156,7 @@ struct VncWorker::State {
     // Immutable after construction.
     QString host;
     quint16 port = 0;
+    TunnelRoute via;
     bool viewOnly = false;
     QList<QByteArray> authorities;
     std::optional<VncCertificate> pinned;
@@ -474,17 +475,19 @@ void runTransport(const std::shared_ptr<VncWorker::State>& state) {
     };
     if (!state->wake.valid()) { failure = "The VNC worker could not start."; finish(); return; }
     QStringList addresses;
-    {
+    if (state->via.direct()) {
         std::unique_lock<std::mutex> lock(state->mutex);
         state->changed.wait(lock, [&] { return state->cancelled.load() || state->addresses.has_value(); });
         if (state->addresses) addresses = *state->addresses;
     }
     if (state->cancelled.load()) { cancelled = true; finish(); return; }
-    if (addresses.isEmpty()) { failure = "The VNC hostname could not be resolved."; finish(); return; }
+    if (state->via.direct() && addresses.isEmpty()) { failure = "The VNC hostname could not be resolved."; finish(); return; }
     state->setPhase(Phase::Connecting);
-    const auto socket = connectVncSocket(addresses, state->port, 5000, state->wake, state->cancelled);
+    QString unreachable = "The VNC server could not be reached.";
+    const auto socket = state->via.direct() ? connectVncSocket(addresses, state->port, 5000, state->wake, state->cancelled) :
+        connectTunnel(state->via, state->host, state->port, 20000, state->wake, [&] { return state->cancelled.load(); }, unreachable);
     if (socket == invalidVncSocket()) {
-        if (state->cancelled.load()) cancelled = true; else failure = "The VNC server could not be reached.";
+        if (state->cancelled.load()) cancelled = true; else failure = unreachable;
         finish(); return;
     }
     {
@@ -603,7 +606,7 @@ VncWorker::VncWorker(SessionTarget target, VncAuthentication authentication, qui
     setObjectName("vncWorker");
     installHooks();
     host_ = target.host;
-    state_->host = target.host; state_->port = target.port; state_->viewOnly = target.viewOnly;
+    state_->host = target.host; state_->port = target.port; state_->via = options.via; state_->viewOnly = target.viewOnly;
     state_->authorities = std::move(options.authorities); state_->pinned = std::move(options.pinned); state_->generation = generation;
     state_->password = std::move(authentication.password); state_->username = options.username;
     auto* delivery = new QObject; delivery->setObjectName("vncWorkerDelivery"); state_->delivery = delivery;
@@ -634,6 +637,7 @@ VncWorker::VncWorker(SessionTarget target, VncAuthentication authentication, qui
     deadline_.setSingleShot(true); deadline_.setInterval(StageTimeoutMs);
     connect(&deadline_, &QTimer::timeout, this, [this] { state_->abort("The VNC connection timed out."); });
     deadline_.start();
+    if (!state_->via.direct()) return; // the far end of the tunnel looks the name up
     lookup_ = QHostInfo::lookupHost(target.host, this, [this, generation](const QHostInfo& info) {
         lookup_ = -1;
         if (generation != generation_ || state_->stopping || state_->retired) return;

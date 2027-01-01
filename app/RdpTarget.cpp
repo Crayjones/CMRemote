@@ -1,6 +1,7 @@
 #include "RdpTarget.h"
 #include "rust/cxx.h"
 #include "remotemanager-core/src/bridge.rs.h"
+#include <QRegularExpression>
 static QString qstr(const rust::String& s) { return QString::fromUtf8(s.data(), qsizetype(s.size())); }
 bool RdpOptions::operator==(const RdpOptions& other) const { return json() == other.json(); }
 quint32 RdpOptions::desktopScale(qreal devicePixelRatio) const {
@@ -33,11 +34,13 @@ QJsonObject RdpOptions::json() const {
 }
 QJsonObject SessionTarget::overrides() const {
     auto result = protocol == "vnc" ? QJsonObject{{"view_only", viewOnly}, {"smart_size", smartSize ? "aspect" : "off"}} :
-        protocol == "ssh" ? QJsonObject{{"ssh_auth", sshAuth}, {"ssh_key_path", sshKeyPath}} :
-        protocol == "winrm" ? QJsonObject{{"winrm_https", winrmHttps}} : options.json();
-    result.insert("protocol", protocol); result.insert("host", host); result.insert("port", int(port));
+        sshProtocol(protocol) ? QJsonObject{{"ssh_auth", sshAuth}, {"ssh_key_path", sshKeyPath}} :
+        protocol == "winrm" ? QJsonObject{{"winrm_https", winrmHttps}} : protocol == "ftp" ? QJsonObject{{"ftp_security", ftpSecurity}} :
+        protocol == "raw" ? QJsonObject{{"local_echo", localEcho}} : protocol == "telnet" ? QJsonObject() :
+        protocol == "serial" ? QJsonObject{{"serial_speed", serialSpeed}, {"serial_format", serialFormat}, {"serial_flow", serialFlow}} : options.json();
+    result.insert("protocol", protocol); result.insert("host", host); result.insert("port", protocol == "serial" ? protocolDefaultPort(protocol) : int(port));
     result.insert("username", username);
-    if (protocol != "vnc") result.insert("domain", protocol == "ssh" ? QString() : domain);
+    if (protocol != "vnc") result.insert("domain", sshProtocol(protocol) || protocol == "ftp" ? QString() : domain);
     return result;
 }
 rm::RdpOptions bridgeOptions(const RdpOptions& o) {
@@ -51,13 +54,22 @@ rm::RdpTarget bridgeTarget(const SessionTarget& target) {
     return {target.host.toUtf8().toStdString(), target.port, target.username.toUtf8().toStdString(), target.domain.toUtf8().toStdString(), bridgeOptions(target.options)};
 }
 rm::SshTarget bridgeSshTarget(const SessionTarget& target) {
-    return {target.host.toUtf8().toStdString(), target.port, target.username.toUtf8().toStdString(), target.sshAuth.toStdString(), target.sshKeyPath.toUtf8().toStdString()};
+    return {target.host.toUtf8().toStdString(), target.port, target.username.toUtf8().toStdString(), target.sshAuth.toStdString(), target.sshKeyPath.toUtf8().toStdString(), target.protocol == "sftp"};
 }
 rm::VncTarget bridgeVncTarget(const SessionTarget& target) {
     return {target.host.toUtf8().toStdString(), target.port, target.viewOnly};
 }
 rm::WinrmTarget bridgeWinrmTarget(const SessionTarget& target) {
     return {target.host.toUtf8().toStdString(), target.port, target.username.toUtf8().toStdString(), target.domain.toUtf8().toStdString(), target.winrmHttps};
+}
+rm::TelnetTarget bridgeTelnetTarget(const SessionTarget& target) {
+    return {target.host.toUtf8().toStdString(), target.port, target.protocol == "raw", target.localEcho};
+}
+rm::SerialTarget bridgeSerialTarget(const SessionTarget& target) {
+    return {target.host.toUtf8().toStdString(), quint32(qMax(0, target.serialSpeed)), target.serialFormat.toUtf8().toStdString(), target.serialFlow.toUtf8().toStdString()};
+}
+rm::FtpTarget bridgeFtpTarget(const SessionTarget& target) {
+    return {target.host.toUtf8().toStdString(), target.port, target.username.toUtf8().toStdString(), target.ftpSecurity.toUtf8().toStdString()};
 }
 SessionTarget sessionTarget(const rm::SessionInfo& info) {
     const auto& o = info.options;
@@ -66,7 +78,8 @@ SessionTarget sessionTarget(const rm::SessionInfo& info) {
          qstr(o.security_protocol), qstr(o.server_auth), o.use_credssp, o.idle_minutes, qstr(o.load_balance_info), qstr(o.gateway_usage),
          qstr(o.gateway_host), o.gateway_port, qstr(o.gateway_username), qstr(o.gateway_domain), qstr(o.gateway_credentials), qstr(o.sound), o.clipboard,
          qstr(o.shared_folder), o.full_resolution, o.scale_factor},
-        qstr(info.protocol), qstr(info.ssh_auth), qstr(info.ssh_key_path), info.view_only, true, info.winrm_https};
+        qstr(info.protocol), qstr(info.ssh_auth), qstr(info.ssh_key_path), info.view_only, true, info.winrm_https, info.local_echo,
+        int(info.serial_speed), qstr(info.serial_format), qstr(info.serial_flow), qstr(info.ftp_security)};
 }
 SessionTarget sessionTarget(const QJsonObject& e) {
     return {e.value("host").toString(), quint16(e.value("port").toInt()), e.value("username").toString(), e.value("domain").toString(),
@@ -78,10 +91,12 @@ SessionTarget sessionTarget(const QJsonObject& e) {
          e.value("gateway_domain").toString(), e.value("gateway_credentials").toString("same"), e.value("sound").toString("local"), e.value("clipboard").toBool(),
          e.value("shared_folder").toString(), e.value("full_resolution").toBool(), quint16(qBound(0, e.value("scale_factor").toInt(0), 500))},
          e.value("protocol").toString("rdp"), e.value("ssh_auth").toString("password"), e.value("ssh_key_path").toString(), e.value("view_only").toBool(),
-         e.value("smart_size").toString("aspect") != "off", e.value("winrm_https").toBool()};
+         e.value("smart_size").toString("aspect") != "off", e.value("winrm_https").toBool(), e.value("local_echo").toBool(true),
+         e.value("serial_speed").toInt(9600), e.value("serial_format").toString("8N1"), e.value("serial_flow").toString("none"),
+         e.value("ftp_security").toString("explicit")};
 }
 std::optional<SessionTarget> normalizeSshTarget(const SessionTarget& target) {
-    if (target.protocol != "ssh") return std::nullopt;
+    if (!sshProtocol(target.protocol)) return std::nullopt;
     try {
         const auto result = rm::normalize_ssh_target(bridgeSshTarget(target));
         auto normalized = target; normalized.host = qstr(result.host); normalized.domain.clear(); return normalized;
@@ -112,10 +127,35 @@ std::optional<SessionTarget> normalizeWinrmTarget(const SessionTarget& target) {
         auto normalized = target; normalized.host = qstr(result.host); return normalized;
     } catch (const rust::Error&) { return std::nullopt; }
 }
+std::optional<SessionTarget> normalizeFtpTarget(const SessionTarget& target) {
+    if (target.protocol != "ftp") return std::nullopt;
+    try {
+        const auto result = rm::normalize_ftp_target(bridgeFtpTarget(target));
+        auto normalized = target; normalized.host = qstr(result.host); normalized.domain.clear(); return normalized;
+    } catch (const rust::Error&) { return std::nullopt; }
+}
+std::optional<SessionTarget> normalizeTelnetTarget(const SessionTarget& target) {
+    if (!telnetProtocol(target.protocol)) return std::nullopt;
+    try {
+        const auto result = rm::normalize_telnet_target(bridgeTelnetTarget(target));
+        // An account inherited from a folder is never sent.
+        auto normalized = target; normalized.host = qstr(result.host); normalized.username.clear(); normalized.domain.clear(); return normalized;
+    } catch (const rust::Error&) { return std::nullopt; }
+}
+std::optional<SessionTarget> normalizeSerialTarget(const SessionTarget& target) {
+    if (target.protocol != "serial") return std::nullopt;
+    try {
+        const auto result = rm::normalize_serial_target(bridgeSerialTarget(target));
+        auto normalized = target; normalized.host = qstr(result.port); normalized.port = 0; normalized.username.clear(); normalized.domain.clear(); return normalized;
+    } catch (const rust::Error&) { return std::nullopt; }
+}
 std::optional<SessionTarget> normalizeSessionTarget(const SessionTarget& target) {
+    if (target.protocol == "serial") return normalizeSerialTarget(target);
+    if (telnetProtocol(target.protocol)) return normalizeTelnetTarget(target);
     if (target.protocol == "winrm") return normalizeWinrmTarget(target);
+    if (target.protocol == "ftp") return normalizeFtpTarget(target);
     if (target.protocol == "vnc") return normalizeVncTarget(target);
-    return target.protocol == "ssh" ? normalizeSshTarget(target) : normalizeRdpTarget(target);
+    return sshProtocol(target.protocol) ? normalizeSshTarget(target) : normalizeRdpTarget(target);
 }
 static std::optional<SessionTarget> parseTarget(const QString& endpoint, const QString& protocol) {
     for (const auto ch : endpoint) if (ch.category() == QChar::Other_Control) return std::nullopt;
@@ -135,9 +175,27 @@ static std::optional<SessionTarget> parseTarget(const QString& endpoint, const Q
         bool ok = false; port = portText.toUInt(&ok); if (!ok || port == 0 || port > 65535) return std::nullopt;
     }
     SessionTarget target{host, quint16(port), {}}; target.protocol = protocol; target.winrmHttps = protocol == "winrm" && (port == 5986 || port == 443);
+    if (port == 990) target.ftpSecurity = "implicit";
     return normalizeSessionTarget(target);
 }
 std::optional<SessionTarget> parseRdpTarget(const QString& endpoint) { return parseTarget(endpoint, "rdp"); }
 std::optional<SessionTarget> parseSshTarget(const QString& endpoint) { return parseTarget(endpoint, "ssh"); }
+std::optional<SessionTarget> parseSftpTarget(const QString& endpoint) { return parseTarget(endpoint, "sftp"); }
+std::optional<SessionTarget> parseFtpTarget(const QString& endpoint) {
+    static const QRegularExpression address(R"(^\s*(ftps?)://([^/]+)/?\s*$)", QRegularExpression::CaseInsensitiveOption);
+    const auto match = address.match(endpoint); if (!match.hasMatch()) return parseTarget(endpoint, "ftp");
+    auto target = parseTarget(match.captured(2), "ftp"); if (!target) return target;
+    const bool encrypted = match.captured(1).size() == 4; target->ftpSecurity = encrypted ? "implicit" : "none";
+    static const QRegularExpression port(R"(\]?:\d+$)"); if (encrypted && !port.match(match.captured(2)).hasMatch()) target->port = 990;
+    return target;
+}
 std::optional<SessionTarget> parseVncTarget(const QString& endpoint) { return parseTarget(endpoint, "vnc"); }
 std::optional<SessionTarget> parseWinrmTarget(const QString& endpoint) { return parseTarget(endpoint, "winrm"); }
+std::optional<SessionTarget> parseTelnetTarget(const QString& endpoint) { return parseTarget(endpoint, "telnet"); }
+std::optional<SessionTarget> parseRawTarget(const QString& endpoint) { return parseTarget(endpoint, "raw"); }
+std::optional<SessionTarget> parseSerialTarget(const QString& endpoint) {
+    SessionTarget target; target.protocol = "serial"; target.host = endpoint.trimmed();
+    static const QRegularExpression speed(R"(^(.*\S)\s+(\d{1,8})$)");
+    if (const auto match = speed.match(target.host); match.hasMatch()) { target.host = match.captured(1); target.serialSpeed = match.captured(2).toInt(); }
+    return normalizeSerialTarget(target);
+}

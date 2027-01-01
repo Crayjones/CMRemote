@@ -33,7 +33,8 @@ class SshHostKeysTest : public QObject {
 private slots:
     void initTestCase() { QVERIFY(QDir().mkpath(qEnvironmentVariable("RM_BUILD_DIR") + "/test-data")); }
     void hostTrustPathIsSeparateFromConnectionFiles() {
-        const auto directory = applicationDataDirectory(QString::fromUtf8(QT_TESTCASE_SOURCEDIR));
+        QTemporaryDir project(fixtureDirectory()); QVERIFY(QFile(project.filePath("Cargo.toml")).open(QIODevice::WriteOnly));
+        const auto directory = applicationDataDirectory(project.path());
         QCOMPARE(applicationSshHostKeyPath(directory), QDir(directory).filePath("ssh-host-keys.json"));
         QVERIFY(applicationSshHostKeyPath(directory) != applicationConnectionPath(directory));
 #ifdef Q_OS_MACOS
@@ -127,7 +128,7 @@ private slots:
         auto* prompt = new SshHostKeyDialog(*unknown.inspection, [&](auto value) { ++replies; choice = value; }, &owner);
         QCOMPARE(prompt->textFormat(), Qt::PlainText); QVERIFY(prompt->text().contains("<owned>"));
         QCOMPARE(prompt->defaultButton()->text(), QString("Cancel")); QCOMPARE(prompt->escapeButton()->text(), QString("Cancel"));
-        QCOMPARE(prompt->findChild<QPushButton*>("sshTrustSave")->text(), QString("Trust and save"));
+        QCOMPARE(prompt->findChild<QPushButton*>("sshTrustSave")->text(), QString("Always trust"));
         QCOMPARE(prompt->findChild<QPushButton*>("sshTrustOnce")->text(), QString("Connect once"));
         prompt->reject(); QCOMPARE(replies, 1); QCOMPARE(choice, SshHostKeyDecision::Cancel); prompt->reject(); QCOMPARE(replies, 1);
         QVERIFY(store.decide(unknown.inspection->ticket, SshHostKeyDecision::TrustAndSave).allowed);
@@ -136,8 +137,8 @@ private slots:
         QCOMPARE(warning->icon(), QMessageBox::Warning); QCOMPARE(warning->textFormat(), Qt::PlainText);
         QVERIFY(warning->text().contains(changed.inspection->previous->fingerprint)); QVERIFY(warning->text().contains(changed.inspection->candidate.fingerprint));
         QCOMPARE(warning->defaultButton()->text(), QString("Cancel"));
-        QCOMPARE(warning->findChild<QPushButton*>("sshTrustOnce")->text(), QString("Connect once without replacement"));
-        auto* replace = warning->findChild<QPushButton*>("sshTrustSave"); QCOMPARE(replace->text(), QString("Replace trusted key and connect"));
+        QCOMPARE(warning->findChild<QPushButton*>("sshTrustOnce")->text(), QString("Connect once"));
+        auto* replace = warning->findChild<QPushButton*>("sshTrustSave"); QCOMPARE(replace->text(), QString("Replace and always trust"));
         replace->click(); QCOMPARE(choice, SshHostKeyDecision::ReplaceAndConnect);
     }
     void committedSaveWarningPromptRequiresAcknowledgmentOrCancel() {

@@ -26,7 +26,7 @@ lock = {'schema_version': 1, 'versions': {
     'rust': '1.100.0', 'cxx': '1.0.202', 'qt': '6.12.0', 'cmake': '4.4.4',
     'ninja': '1.13.2', 'freerdp': '3.32.1', 'openssl': '3.5.9', 'zlib': '1.3.2',
     'aqtinstall': '3.3.0', 'py7zr': '1.0.0',
-    'russh': '0.65.4', 'tokio': '1.48.0', 'ring': '0.17.14', 'libghostty-vt': '1.1.0', 'zig': '0.17.1'},
+    'russh': '0.65.4', 'tokio': '1.51.8', 'ring': '0.17.14', 'libghostty-vt': '1.1.0', 'zig': '0.17.1'},
     'artifacts': {}}
 a = lock['artifacts']
 # Reviewed notices omitted by upstream crate archives retain their exact revision pins.

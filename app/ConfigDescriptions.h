@@ -16,7 +16,7 @@ inline QString configDescription(const QString& key) {
         {"protocol", "PropertyDescriptionProtocol", "Choose the protocol mRemoteNG should use to connect to the host."},
         {"port", "PropertyDescriptionPort", "Enter the port the selected protocol is listening on."},
         {"console_session", "PropertyDescriptionUseConsoleSession", "Connect to the console session of the remote host."},
-        {"server_auth", "PropertyDescriptionAuthenticationLevel", "Unverified or changed certificates are accepted for this session without a prompt or saving trust. This does not protect against server impersonation. Choose Don't connect if authentication fails to reject unverified certificates."},
+        {"server_auth", "PropertyDescriptionAuthenticationLevel", "How the server's certificate is checked, and the gateway's when one is used. Ask shows a certificate that can't be verified, or one that changed, before signing in: trust it always, connect once or cancel. Don't connect refuses it without asking, unless you already chose to always trust it. Always connect skips the check, so nothing protects you from a server pretending to be yours."},
         {"use_credssp", "PropertyDescriptionUseCredSsp", "Use the Credential Security Support Provider (CredSSP) for authentication if it is available."},
         {"idle_minutes", "PropertyDescriptionRDPMinutesToIdleTimeout", "The number of minutes for the RDP session to sit idle before automatically disconnecting (for no limit use 0)"},
         {"load_balance_info", "PropertyDescriptionLoadBalanceInfo", "Specifies the load balancing information for use by load balancing routers to choose the best server."},

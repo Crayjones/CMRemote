@@ -4,11 +4,11 @@ use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Protocol { Rdp, Ssh, Vnc, Winrm, Unsupported }
+pub enum Protocol { Rdp, Ssh, Vnc, Winrm, Telnet, Raw, Serial, Sftp, Ftp, Unsupported }
 
 impl Protocol {
-    pub fn port(self) -> u16 { match self { Self::Rdp => 3389, Self::Ssh => 22, Self::Vnc => 5900, Self::Winrm => 5985, Self::Unsupported => 0 } }
-    pub fn name(self) -> &'static str { match self { Self::Rdp => "rdp", Self::Ssh => "ssh", Self::Vnc => "vnc", Self::Winrm => "winrm", Self::Unsupported => "unsupported" } }
+    pub fn port(self) -> u16 { match self { Self::Rdp => 3389, Self::Ssh | Self::Sftp => 22, Self::Ftp => 21, Self::Vnc => 5900, Self::Winrm => 5985, Self::Telnet | Self::Raw | Self::Serial => 23, Self::Unsupported => 0 } }
+    pub fn name(self) -> &'static str { match self { Self::Rdp => "rdp", Self::Ssh => "ssh", Self::Vnc => "vnc", Self::Winrm => "winrm", Self::Telnet => "telnet", Self::Raw => "raw", Self::Serial => "serial", Self::Sftp => "sftp", Self::Ftp => "ftp", Self::Unsupported => "unsupported" } }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +47,14 @@ named_enum!(Sound, "Invalid sound redirection", Local, { Local => "local", Remot
 // VNC desktop sizing; mRemoteNG VNCSmartSizeMode (SmartSAspect/SmartSNo). Aspect fills the
 // panel (server resize, otherwise aspect-fit scaling); Off keeps the server's size at 1:1.
 named_enum!(VncSmartSize, "Invalid VNC SmartSize mode", Aspect, { Aspect => "aspect", Off => "off" });
+// Data bits, parity and stop bits of a serial port.
+named_enum!(SerialFormat, "Invalid serial format", F8N1, { F8N1 => "8N1", F8E1 => "8E1", F8O1 => "8O1", F8N2 => "8N2", F8E2 => "8E2", F8O2 => "8O2",
+    F7N1 => "7N1", F7E1 => "7E1", F7O1 => "7O1", F7N2 => "7N2", F7E2 => "7E2", F7O2 => "7O2" });
+named_enum!(SerialFlow, "Invalid serial flow control", None, { None => "none", Hardware => "hardware", Software => "software" });
+// FTP: TLS that the client asks for and then insists on, TLS from the first byte, or no encryption.
+named_enum!(FtpSecurity, "Invalid FTP encryption", Explicit, { Explicit => "explicit", Implicit => "implicit", None => "none" });
+pub const SERIAL_SPEED: u32 = 9600;
+pub const MAX_SERIAL_SPEED: u32 = 12_000_000;
 pub const MAX_IDLE_MINUTES: u16 = 240;
 
 // RDP desktop size. Fit, SmartSize and Fullscreen are mRemoteNG 1.78's RDPResolutions;
@@ -162,6 +170,21 @@ pub struct Overrides {
     // WinRM over HTTPS instead of HTTP, the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winrm_https: Option<bool>,
+    // Raw TCP: show and edit typed lines here, for servers that do not echo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_echo: Option<bool>,
+    // The name of the SSH connection that this one goes through; empty connects directly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_tunnel: Option<String>,
+    // Serial: bits per second, format and flow control. The host is the port's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_speed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_format: Option<SerialFormat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_flow: Option<SerialFlow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ftp_security: Option<FtpSecurity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub smart_size: Option<VncSmartSize>,
 }
@@ -229,10 +252,11 @@ pub fn validate_account(username: &str, domain: &str) -> Result<(), String> {
 }
 
 fn validate_profile_account(protocol: Protocol, username: &str, domain: &str) -> Result<(), String> {
-    // SSH and VNC (VeNCrypt Plain) send the username literally; Domain is passive for both.
-    if protocol != Protocol::Ssh && protocol != Protocol::Vnc { return validate_account(username, domain); }
+    // SSH, SFTP, FTP and VNC (VeNCrypt Plain) send the username literally; Domain is passive for them.
+    // Telnet, raw TCP and serial ports use neither.
+    if !matches!(protocol, Protocol::Ssh | Protocol::Vnc | Protocol::Telnet | Protocol::Raw | Protocol::Serial | Protocol::Sftp | Protocol::Ftp) { return validate_account(username, domain); }
     if username.len() > 4096 || username.chars().any(char::is_control) {
-        return Err(if protocol == Protocol::Vnc { "Invalid VNC username" } else { "Invalid SSH username" }.into());
+        return Err(match protocol { Protocol::Vnc => "Invalid VNC username", Protocol::Ssh | Protocol::Sftp => "Invalid SSH username", _ => "Invalid username" }.into());
     }
     if domain.len() > 4096 || domain.contains('\0') { return Err("Invalid passive domain".into()); }
     Ok(())
@@ -294,6 +318,23 @@ pub fn validate_winrm_target(host: &str, port: u16, username: &str, domain: &str
         || (host.contains(':') && host.parse::<std::net::Ipv6Addr>().is_err()) { return Err("Invalid WinRM host".into()); }
     if port == 0 { return Err("Port must be 1–65535".into()); }
     validate_account(username, domain)
+}
+
+/// Telnet and raw TCP have no account.
+pub fn validate_telnet_target(host: &str, port: u16) -> Result<(), String> {
+    validate_vnc_target(host, port).map_err(|error| error.replace("VNC", "Telnet or RAW"))
+}
+
+pub fn validate_ftp_target(host: &str, port: u16, username: &str) -> Result<(), String> {
+    validate_vnc_target(host, port).map_err(|error| error.replace("VNC", "FTP"))?;
+    validate_profile_account(Protocol::Ftp, username, "")
+}
+
+/// The port's name as the system writes it, such as COM3 or /dev/ttyUSB0.
+pub fn validate_serial_target(port: &str, speed: u32) -> Result<(), String> {
+    if port.trim().is_empty() || port.len() > 4096 || port.chars().any(char::is_control) { return Err("Invalid serial port".into()); }
+    if !(1..=MAX_SERIAL_SPEED).contains(&speed) { return Err("Serial speed must be 1–12000000".into()); }
+    Ok(())
 }
 
 pub fn validate_vnc_target(host: &str, port: u16) -> Result<(), String> {
@@ -358,6 +399,12 @@ pub struct Effective {
     pub ssh_key_path: String,
     pub view_only: bool,
     pub winrm_https: bool,
+    pub local_echo: bool,
+    pub ssh_tunnel: String,
+    pub serial_speed: u32,
+    pub serial_format: SerialFormat,
+    pub serial_flow: SerialFlow,
+    pub ftp_security: FtpSecurity,
     pub smart_size: VncSmartSize,
     pub sources: HashMap<String, String>,
     pub unsupported: Vec<NativeUnsupported>,
@@ -389,6 +436,10 @@ impl Document {
             if let Some(icon) = &p.overrides.icon {
                 if icon.len() > 256 || icon.chars().any(char::is_control) { return Err("Invalid icon name".into()); }
             }
+            if let Some(tunnel) = &p.overrides.ssh_tunnel {
+                if tunnel.len() > 256 || tunnel.chars().any(char::is_control) { return Err("Invalid SSH tunnel name".into()); }
+            }
+            if p.overrides.serial_speed.is_some_and(|speed| !(1..=MAX_SERIAL_SPEED).contains(&speed)) { return Err("Serial speed must be 1–12000000".into()); }
             validate_rdp_security_overrides(&p.overrides)?;
             if let Some(path) = &p.overrides.ssh_key_path {
                 if path.len() > 4096 || path.chars().any(char::is_control) { return Err("Invalid SSH key-file path".into()); }
@@ -438,15 +489,15 @@ impl Document {
             apply!(cache_bitmaps); apply!(wallpaper); apply!(themes); apply!(font_smoothing); apply!(full_resolution); apply!(scale_factor);
             apply!(security_protocol); apply!(server_auth); apply!(use_credssp); apply!(idle_minutes); apply!(load_balance_info);
             apply!(gateway_usage); apply!(gateway_host); apply!(gateway_port); apply!(gateway_username); apply!(gateway_domain); apply!(gateway_credentials); apply!(sound); apply!(clipboard); apply!(shared_folder);
-            apply!(ssh_auth); apply!(ssh_key_path); apply!(view_only); apply!(smart_size); apply!(winrm_https);
+            apply!(ssh_auth); apply!(ssh_key_path); apply!(view_only); apply!(smart_size); apply!(winrm_https); apply!(local_echo); apply!(ssh_tunnel); apply!(serial_speed); apply!(serial_format); apply!(serial_flow); apply!(ftp_security);
         }
         let protocol = overrides.protocol.unwrap_or(Protocol::Rdp);
-        let winrm_https = overrides.winrm_https.unwrap_or(false);
-        for field in ["protocol", "host", "port", "username", "description", "icon", "domain", "console_session", "resolution", "automatic_resize", "color_depth", "cache_bitmaps", "wallpaper", "themes", "font_smoothing", "full_resolution", "scale_factor", "security_protocol", "server_auth", "use_credssp", "idle_minutes", "load_balance_info", "gateway_usage", "gateway_host", "gateway_port", "gateway_username", "gateway_domain", "gateway_credentials", "sound", "clipboard", "shared_folder", "ssh_auth", "ssh_key_path", "view_only", "smart_size", "winrm_https"] {
+        let winrm_https = overrides.winrm_https.unwrap_or(false); let ftp_security = overrides.ftp_security.unwrap_or_default();
+        for field in ["protocol", "host", "port", "username", "description", "icon", "domain", "console_session", "resolution", "automatic_resize", "color_depth", "cache_bitmaps", "wallpaper", "themes", "font_smoothing", "full_resolution", "scale_factor", "security_protocol", "server_auth", "use_credssp", "idle_minutes", "load_balance_info", "gateway_usage", "gateway_host", "gateway_port", "gateway_username", "gateway_domain", "gateway_credentials", "sound", "clipboard", "shared_folder", "ssh_auth", "ssh_key_path", "view_only", "smart_size", "winrm_https", "local_echo", "ssh_tunnel", "serial_speed", "serial_format", "serial_flow", "ftp_security"] {
             sources.entry(field.into()).or_insert("default".into());
         }
         Ok(Effective {
-            protocol, host: overrides.host.unwrap_or_default(), port: overrides.port.unwrap_or_else(|| if protocol == Protocol::Winrm && winrm_https { 5986 } else { protocol.port() }),
+            protocol, host: overrides.host.unwrap_or_default(), port: overrides.port.unwrap_or_else(|| if protocol == Protocol::Winrm && winrm_https { 5986 } else if protocol == Protocol::Ftp && ftp_security == FtpSecurity::Implicit { 990 } else { protocol.port() }),
             username: overrides.username.unwrap_or_default(), description: overrides.description.unwrap_or_default(), icon: overrides.icon.unwrap_or_default(), domain: overrides.domain.unwrap_or_default(),
             console_session: overrides.console_session.unwrap_or(false), resolution: overrides.resolution.unwrap_or_default(), automatic_resize: overrides.automatic_resize.unwrap_or(true),
             color_depth: overrides.color_depth.unwrap_or_default(), cache_bitmaps: overrides.cache_bitmaps.unwrap_or(false),
@@ -459,7 +510,8 @@ impl Document {
             gateway_username: overrides.gateway_username.unwrap_or_default(), gateway_domain: overrides.gateway_domain.unwrap_or_default(),
             gateway_credentials: overrides.gateway_credentials.unwrap_or_default(), sound: overrides.sound.unwrap_or_default(), clipboard: overrides.clipboard.unwrap_or(clipboard_default),
             shared_folder: overrides.shared_folder.unwrap_or_default(), ssh_auth: overrides.ssh_auth.unwrap_or_default(), ssh_key_path: overrides.ssh_key_path.unwrap_or_default(), view_only: overrides.view_only.unwrap_or(false),
-            winrm_https,
+            winrm_https, local_echo: overrides.local_echo.unwrap_or(true), ssh_tunnel: overrides.ssh_tunnel.unwrap_or_default(),
+            serial_speed: overrides.serial_speed.unwrap_or(SERIAL_SPEED), serial_format: overrides.serial_format.unwrap_or_default(), serial_flow: overrides.serial_flow.unwrap_or_default(), ftp_security,
             smart_size: overrides.smart_size.unwrap_or_default(), sources, unsupported,
         })
     }

@@ -6,6 +6,7 @@
 #include "SshAuthentication.h"
 #include "VncWorker.h"
 #include "SshHostKeyStore.h"
+#include "SshTunnel.h"
 class SshWorker;
 class VncDesktopView;
 class SshHostKeyService;
@@ -20,8 +21,12 @@ class QTimer;
 class IdleTimeout;
 class DesktopView;
 class TerminalView;
+class FileBrowser;
 class RdpWorker;
 struct RdpConfig;
+// macOS leaves no window active when a session's question closes, so typing went nowhere until a click.
+// Makes the question's window active again, unless the user is in another window or program.
+void returnToWindow(QDialog* question);
 class SessionPane final : public QWidget {
     Q_OBJECT
     Q_PROPERTY(bool clipboardSharingEnabled READ clipboardSharingEnabled WRITE setClipboardSharingEnabled NOTIFY clipboardSharingChanged)
@@ -46,12 +51,19 @@ public:
     void setStatusVisible(bool visible);
     bool graphicalDesktop() const { return desktop_ && (target_.protocol == "rdp" || target_.protocol == "vnc"); }
     void event(const QString& kind, const QString& text);
+    // Signs in to these jump hosts, then calls `connected`; the session started there goes
+    // through them. The tunnel ends with the session.
+    void startTunnel(TunnelHops hops, SshHostKeyService* trust, std::function<void()> connected);
     void startRdp(RdpConfig config);
     SshWorker* startSsh(rust::Box<rm::ssh::Authentication> authentication, SshHostKeyService* trust);
-    // The certificates that decide whether a WinRM server is trusted over HTTPS: imported
+    // The certificates that decide whether a WinRM or FTP server is trusted over TLS: imported
     // authorities (DER) and the one always trusted for this host and port.
     struct ServerTrust { QList<QByteArray> authorities; std::optional<VncCertificate> pinned; };
-    SshWorker* startWinrm(rust::Box<rm::ssh::Authentication> authentication, ServerTrust trust);
+    SshWorker* startUnauthenticated(); // Telnet, RAW or Serial, by the target's protocol
+    // Serial: interrupts a device that is starting, to reach its boot loader.
+    bool sendBreak();
+    // WinRM or FTP, whose servers prove themselves with a certificate.
+    SshWorker* startCertified(rust::Box<rm::ssh::Authentication> authentication, ServerTrust trust);
     // clipboard: share text from the start (the connection's Clipboard setting).
     // options: trusted authorities and the pinned certificate for this host; the username
     // defaults to the connection's (a username typed into the prompt wins for this tab).
@@ -73,6 +85,7 @@ public:
 signals:
     void input(QString id, QString description);
     void resized(QString id, QSize size);
+    void tunnelWorkerStarted(SshWorker* worker);
     void state(QString id, QString state);
     void clipboardSharingChanged(bool enabled);
     // Title set by the remote program: untrusted plain text, possibly empty.
@@ -82,7 +95,7 @@ signals:
     void notice(QString text);
     // Outcome of a remote → host file copy for the Notifications panel.
     void fileTransferNotice(QString text, bool success);
-    // The user chose Always trust for this VNC or WinRM server certificate (DER).
+    // The user chose Always trust for this RDP, VNC, WinRM or FTP server certificate (DER).
     void certificateTrusted(QString host, quint16 port, QByteArray certificate);
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -90,14 +103,12 @@ private:
     void refreshClipboardFocus();
     void finishFileTransfer();
     void stageRemoteFiles();
-    void cancelSshTrust();
-    SshWorker* startTerminal(rust::Box<rm::ssh::Authentication> authentication);
+    void closeReviews();
+    SshWorker* startStream(std::optional<rust::Box<rm::ssh::Authentication>> authentication);
     void reviewCertificate(const QString& request, const QByteArray& certificate, const QList<QByteArray>& chain, quint64 generation, const ServerTrust& trust);
-    void inspectSshHost(const QString& request, SshHostKey key, quint64 generation);
-    void sshTrustReply(const QString& request, SshHostKey key, quint64 generation, SshHostKeyReply reply);
-    void decideSshHost(const QString& request, SshHostKey key, quint64 generation, SshHostKeyDecision decision);
-    bool currentSsh(const QString& request, quint64 generation) const;
     QPointer<SshWorker> sshWorker_;
+    SshTunnel* tunnel_ = nullptr;
+    TunnelRoute route_;
     void closeVncPassword();
     QPointer<VncWorker> vncWorker_;
     QPointer<QDialog> vncPassword_;
@@ -109,10 +120,8 @@ private:
     QSize vncNativeSize_; // the server's desktop size before any resize, per connection
     // Username typed into the VeNCrypt Plain prompt, reused by Reconnect in this tab.
     QString vncUsername_;
-    QPointer<SshHostKeyService> sshTrust_;
-    QPointer<QDialog> sshDialog_;
+    QPointer<SshHostKeyReview> sshReview_;
     QPointer<QDialog> certificateDialog_;
-    QString sshHostRequest_, sshTrustRequest_;
     std::shared_ptr<ClipboardEndpoint> terminalClipboard_;
     quint64 connectionGeneration_ = 0;
     SessionClipboard* clipboard_ = nullptr;
@@ -135,8 +144,10 @@ private:
     IdleTimeout* idle_ = nullptr;
     DesktopView* desktop_ = nullptr;
     TerminalView* terminal_ = nullptr;
+    FileBrowser* browser_ = nullptr; // SFTP and FTP
 #ifdef RM_WITH_RDP
     RdpWorker* worker_ = nullptr;
+    bool failureShown_ = false;
     bool acceptingFrames_ = false;
 #endif
 };

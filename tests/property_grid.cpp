@@ -371,8 +371,8 @@ private slots:
         }
         tree->setCurrentItem(gridRow(window, "server_auth"));
         const auto certificateHelp = window.findChild<QLabel*>("configHelpText")->text();
-        QVERIFY(certificateHelp.contains("without a prompt or saving trust"));
-        QVERIFY(certificateHelp.contains("Don't connect if authentication fails"));
+        QVERIFY(certificateHelp.contains("trust it always, connect once or cancel"));
+        QVERIFY(certificateHelp.contains("Don't connect refuses it"));
         tree->setCurrentItem(gridRow(window, "description"));
         QVERIFY(window.findChild<QLabel*>("configHelpText")->text().startsWith("Put your notes or a description for the host here."));
         window.findChild<QAction*>("actionInheritance")->trigger();
@@ -677,9 +677,9 @@ private slots:
         for (const auto* key : {"gateway_usage", "gateway_host", "gateway_port", "gateway_credentials", "gateway_username", "gateway_domain"}) {
             QVERIFY2(!gridRow(window, key)->isHidden(), key); QCOMPARE(gridRow(window, key)->parent()->text(0), QString("Gateway"));
         }
-        // Automatic negotiation and session-only certificate acceptance for new connections.
+        // Automatic negotiation, and a question about unverified certificates, for new connections.
         QCOMPARE(gridValue(window, "security_protocol").toString(), QString("auto")); QCOMPARE(gridRow(window, "security_protocol")->text(1), QString("Automatic"));
-        QCOMPARE(gridRow(window, "server_auth")->text(1), QString("Accept unverified certificates for this session"));
+        QCOMPARE(gridRow(window, "server_auth")->text(1), QString("Ask if authentication fails"));
         QCOMPARE(gridRow(window, "use_credssp")->text(1), QString("Yes")); QCOMPARE(gridValue(window, "idle_minutes").toInt(), 0);
         QCOMPARE(gridRow(window, "gateway_usage")->text(1), QString("Never")); QCOMPARE(gridValue(window, "gateway_port").toInt(), 443);
         auto* combo = qobject_cast<QComboBox*>(gridEditor(window, "security_protocol")); QVERIFY(combo);
@@ -773,7 +773,7 @@ private slots:
     void dropdownSelectionCommitsOnce() {
         QTemporaryDir dir; const auto path = dir.filePath("p"); SaveWindow window(path, true); OPEN_CONNECTION(window);
         QVERIFY(gridLocal(window, "port")); QCOMPARE(gridValue(window, "port").toInt(), 3389);
-        const auto writes = window.writes(); auto* combo = qobject_cast<QComboBox*>(gridEditor(window, "protocol")); QVERIFY(combo); QCOMPARE(combo->count(), 4);
+        const auto writes = window.writes(); auto* combo = qobject_cast<QComboBox*>(gridEditor(window, "protocol")); QVERIFY(combo); QCOMPARE(combo->count(), 9);
         QTest::keyClick(combo, Qt::Key_Down); QTest::keyClick(combo, Qt::Key_Return);
         QTRY_COMPARE(gridValue(window, "protocol").toString(), QString("ssh")); QVERIFY(waitGridSaved(window)); QCOMPARE(window.writes(), writes + 1);
         const auto saved = storedXml(path)["profiles"].toArray().first().toObject()["overrides"].toObject();

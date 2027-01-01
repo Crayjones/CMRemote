@@ -22,22 +22,26 @@ impl Session {
         if !mock {
             match e.protocol {
                 Protocol::Rdp => crate::model::validate_rdp_target(&e.host, e.port, &e.username, &e.domain)?,
-                Protocol::Ssh => crate::model::validate_ssh_target(&e.host, e.port, &e.username, &e.ssh_key_path)?,
+                Protocol::Ssh | Protocol::Sftp => crate::model::validate_ssh_target(&e.host, e.port, &e.username, &e.ssh_key_path)?,
                 Protocol::Vnc => crate::model::validate_vnc_target(&e.host, e.port)?,
                 Protocol::Winrm => crate::model::validate_winrm_target(&e.host, e.port, &e.username, &e.domain)?,
+                Protocol::Telnet | Protocol::Raw => crate::model::validate_telnet_target(&e.host, e.port)?,
+                Protocol::Ftp => crate::model::validate_ftp_target(&e.host, e.port, &e.username)?,
+                Protocol::Serial => crate::model::validate_serial_target(&e.host, e.serial_speed)?,
                 _ => return Err("This protocol has no real backend in this milestone".into()),
             }
         }
-        let options = (&e).into();
+        let options = (&e).into(); let account = !matches!(e.protocol, Protocol::Telnet | Protocol::Raw | Protocol::Serial);
         let id = Uuid::new_v4().to_string();
         let info = SessionInfo { id: id.clone(), title: title.to_owned(), protocol: e.protocol.name().into(),
-            host: e.host, port: e.port,
-            username: e.username,
-            domain: if e.protocol == Protocol::Vnc { String::new() } else { e.domain }, options,
-            ssh_auth: e.ssh_auth.name().into(), ssh_key_path: e.ssh_key_path, view_only: e.protocol == Protocol::Vnc && e.view_only, winrm_https: e.winrm_https,
+            host: e.host, port: if e.protocol == Protocol::Serial { 0 } else { e.port },
+            username: if account { e.username } else { String::new() },
+            domain: if e.protocol == Protocol::Vnc || !account { String::new() } else { e.domain }, options,
+            ssh_auth: e.ssh_auth.name().into(), ssh_key_path: e.ssh_key_path, view_only: e.protocol == Protocol::Vnc && e.view_only, winrm_https: e.winrm_https, local_echo: e.local_echo,
+            serial_speed: e.serial_speed, serial_format: e.serial_format.name().into(), serial_flow: e.serial_flow.name().into(), ftp_security: e.ftp_security.name().into(),
             mock, graphical: matches!(e.protocol, Protocol::Rdp | Protocol::Vnc),
             keyboard: e.protocol != Protocol::Vnc || !e.view_only,
-            mouse: !matches!(e.protocol, Protocol::Ssh | Protocol::Winrm) && (e.protocol != Protocol::Vnc || !e.view_only),
+            mouse: matches!(e.protocol, Protocol::Rdp | Protocol::Vnc) && (e.protocol != Protocol::Vnc || !e.view_only),
             clipboard: !mock && matches!(e.protocol, Protocol::Rdp | Protocol::Vnc),
             // VNC follows the pane through ExtendedDesktopSize unless view-only.
             resize: e.protocol != Protocol::Vnc || !e.view_only };

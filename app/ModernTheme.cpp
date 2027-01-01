@@ -321,6 +321,9 @@ Glyph glyph(const QString& name, bool dark) {
         return {circle(12, 12, 10) + Shape(mark), circle(12, 17.6, 1.1), {}, false, true};
     }
     if (name == "download") return {line(12, 3, 12, 15) + polyline({{7, 10}, {12, 15}, {17, 10}}) + polyline({{21, 15}, {21, 21}, {3, 21}, {3, 15}})};
+    if (name == "upload") return {line(12, 15, 12, 3) + polyline({{7, 8}, {12, 3}, {17, 8}}) + polyline({{21, 15}, {21, 21}, {3, 21}, {3, 15}})};
+    if (name == "home") return {rounded({{4, 10.5}, {12, 3.5}, {20, 10.5}, {20, 21}, {4, 21}}, 1.5, true) + polyline({{9.5, 21}, {9.5, 14}, {14.5, 14}, {14.5, 21}})};
+    if (name == "file") return {rounded({{5, 2}, {14, 2}, {19, 7}, {19, 22}, {5, 22}}, 2, true) + polyline({{14, 2}, {14, 7}, {19, 7}})};
     if (name == "info") return {circle(12, 12, 10) + line(12, 11, 12, 16.5), circle(12, 7.8, 1.1), {}, false, true};
     if (name == "terminal") return {console()};
     if (name == "eye") {
@@ -347,6 +350,17 @@ Glyph glyph(const QString& name, bool dark) {
     if (name == "connection-rdp") return {monitor(), box(2, 3, 20, 14, 2.5), t.accent};
     if (name == "connection-ssh") return {console(), box(2, 3.5, 20, 17, 2.5), ssh};
     if (name == "connection-winrm") return {console(), box(2, 3.5, 20, 17, 2.5), t.accent};
+    // Amber: nothing on these connections is encrypted.
+    if (name == "connection-telnet" || name == "connection-raw") return {console(), box(2, 3.5, 20, 17, 2.5), folder};
+    // A folder with an arrow each way. FTP may be unencrypted, so it has another color.
+    if (name == "connection-sftp" || name == "connection-ftp") return {folderShape() + line(9.2, 16.5, 9.2, 11) + polyline({{7.4, 12.6}, {9.2, 10.8}, {11, 12.6}}) + line(14.8, 11, 14.8, 16.5) + polyline({{13, 14.9}, {14.8, 16.7}, {16.6, 14.9}}), folderShape(), name == "connection-sftp" ? ssh : t.accent};
+    // A D-shaped serial connector with its pins.
+    if (name == "connection-serial") {
+        QPainterPath plug; plug.moveTo(4, 7); plug.lineTo(20, 7); plug.lineTo(17.5, 17); plug.lineTo(6.5, 17); plug.closeSubpath(); Shape pins;
+        for (const qreal x : {8.0, 12.0, 16.0}) pins += line(x, 10.5, x + 0.01, 10.5);
+        for (const qreal x : {10.0, 14.0}) pins += line(x, 13.5, x + 0.01, 13.5);
+        return {Shape(plug) + pins, Shape(plug), ssh};
+    }
     if (name == "connection-vnc") return {monitor() + polyline({{9, 12.5}, {12, 9.5}, {15, 12.5}}) + line(12, 9.5, 12, 14), box(2, 3, 20, 14, 2.5), vnc};
     if (name == "status") return {circle(12, 12, 9) + polyline({{8, 12.5}, {11, 15.5}, {16.5, 9}}), {}, ssh};
     return {};
