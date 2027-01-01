@@ -566,7 +566,7 @@ private slots:
             "RedirectPrinters=\"true\" RDGatewayUsageMethod=\"Always\" RDPMinutesToIdleTimeout=\"5\" PuttySession=\"passive\"/>");
         struct Case { const char *attribute, *reason; };
         const Case cases[] = {{"", ""}, {"OpeningCommand=\"unsupported\"", "command"}, {"SSHOptions=\"unsupported\"", "command"},
-            {"SSHTunnelConnectionName=\"unsupported\"", "command"}, {"ExternalCredentialProvider=\"unsupported\"", "provider"},
+            {"ExternalCredentialProvider=\"unsupported\"", "provider"},
             {"UnknownOption=\"opaque\"", "opaque"}};
         for (const auto& test : cases) {
             auto body = base; if (*test.attribute) body.replace("/>", QByteArray(" ") + test.attribute + "/>");
@@ -923,6 +923,149 @@ private slots:
             auto reopened = ConnectionXml::read(*saved, &master); QVERIFY(reopened); QCOMPARE(https(firstProfile(*reopened->projection())), QJsonValue(wanted));
         }
     }
+    void telnetAndRawRoundTripWithoutAnAccount() {
+        const Secret master(QByteArray("Password")); const auto id = QString::fromLatin1(Id);
+        for (const auto& [alias, model, native] : {std::tuple<const char*, const char*, const char*>{"Telnet", "telnet", "Telnet"}, {"4", "telnet", "Telnet"}, {"RAW", "raw", "RAW"}, {"6", "raw", "RAW"}}) {
+            // RDP-only settings, an account and a stray echo setting cannot block the connection.
+            auto parsed = ConnectionXml::read(xml(QByteArray(node()).replace("Protocol=\"RDP\"", QByteArray("Protocol=\"") + alias + "\" RedirectKeys=\"true\" UseRCG=\"true\"").replace("3389", "2001")), &master); QVERIFY(parsed);
+            auto request = QJsonDocument::fromJson(*parsed->projection()).object(); auto profiles = request.value("profiles").toArray(); auto profile = profiles[0].toObject(); auto overrides = profile.value("overrides").toObject();
+            QCOMPARE(overrides.value("protocol").toString(), QString(model)); QCOMPARE(overrides.value("port").toInt(), 2001); QCOMPARE(overrides.value("local_echo"), QJsonValue(true));
+            QVERIFY2(profile.value("native").toObject().value("unsupported").toArray().isEmpty(), alias); QVERIFY(!parsed->committedAccount(id));
+            overrides["port"] = 23; overrides["local_echo"] = false; profile["overrides"] = overrides; profiles[0] = profile; request["profiles"] = profiles;
+            QVERIFY(parsed->patch(master, QJsonDocument(request).toJson(QJsonDocument::Compact))); const auto saved = parsed->serialize(master); QVERIFY(saved);
+            QCOMPARE(attribute(*saved, "Protocol", id), QByteArray(parsed ? (QByteArray(alias).size() == 1 ? alias : native) : "")); QCOMPARE(attribute(*saved, "RmLocalEcho", id), QByteArray("false"));
+            auto reopened = ConnectionXml::read(*saved, &master); QVERIFY(reopened); QCOMPARE(firstProfile(*reopened->projection()).value("overrides").toObject().value("local_echo"), QJsonValue(false));
+        }
+        for (const bool raw : {true, false}) {
+            auto parsed = ConnectionXml::read(xml(QByteArray(node()).replace("Protocol=\"RDP\"", QByteArray("RmLocalEcho=\"maybe\" Protocol=\"") + (raw ? "RAW\"" : "Telnet\""))), &master); QVERIFY(parsed);
+            QCOMPARE(firstProfile(*parsed->projection()).value("native").toObject().value("unsupported").toArray().contains("preferences"), raw);
+        }
+    }
+    void serialPortIsRawToMremoteng() {
+        const Secret master(QByteArray("Password")); const auto id = QString::fromLatin1(Id);
+        const auto overridesOf = [](const ConnectionXml& xml) { return firstProfile(*xml.projection()).value("overrides").toObject(); };
+        const auto unsupported = [](const ConnectionXml& xml) { return firstProfile(*xml.projection()).value("native").toObject().value("unsupported").toArray(); };
+        const auto patch = [&](ConnectionXml& xml, const QJsonObject& changes) {
+            auto request = QJsonDocument::fromJson(*xml.projection()).object(); auto profiles = request.value("profiles").toArray(); auto profile = profiles[0].toObject(); auto overrides = profile.value("overrides").toObject();
+            for (auto change = changes.begin(); change != changes.end(); ++change) overrides[change.key()] = change.value();
+            profile["overrides"] = overrides; profiles[0] = profile; request["profiles"] = profiles; return xml.patch(master, QJsonDocument(request).toJson(QJsonDocument::Compact));
+        };
+        auto parsed = ConnectionXml::read(xml(node()), &master); QVERIFY(parsed);
+        QVERIFY(patch(*parsed, {{"protocol", "serial"}, {"host", "/dev/cu.usbserial-0001"}, {"port", 23}, {"serial_speed", 115200}, {"serial_format", "7E1"}, {"serial_flow", "hardware"}}));
+        const auto saved = parsed->serialize(master); QVERIFY(saved);
+        for (const auto& [name, value] : {std::pair<const char*, const char*>{"Protocol", "RAW"}, {"RmProtocol", "Serial"}, {"Hostname", "/dev/cu.usbserial-0001"}, {"RmSerialSpeed", "115200"}, {"RmSerialFormat", "7E1"}, {"RmSerialFlow", "hardware"}})
+            QCOMPARE(attribute(*saved, name, id), QByteArray(value));
+        auto reopened = ConnectionXml::read(*saved, &master); QVERIFY(reopened); QVERIFY(unsupported(*reopened).isEmpty()); QVERIFY(!reopened->committedAccount(id));
+        QCOMPARE(overridesOf(*reopened).value("protocol").toString(), QString("serial")); QCOMPARE(overridesOf(*reopened).value("serial_speed").toInt(), 115200);
+        QCOMPARE(overridesOf(*reopened).value("serial_format").toString(), QString("7E1")); QCOMPARE(overridesOf(*reopened).value("serial_flow").toString(), QString("hardware"));
+        // Another program that picks a different protocol keeps attributes it does not know.
+        auto changed = ConnectionXml::read(QByteArray(*saved).replace("Protocol=\"RAW\"", "Protocol=\"SSH2\""), &master); QVERIFY(changed); QCOMPARE(overridesOf(*changed).value("protocol").toString(), QString("ssh")); QVERIFY(unsupported(*changed).isEmpty());
+        // A protocol of a newer version must not open as raw TCP.
+        auto newer = ConnectionXml::read(QByteArray(*saved).replace("RmProtocol=\"Serial\"", "RmProtocol=\"Future\""), &master); QVERIFY(newer); QVERIFY(unsupported(*newer).contains("protocol"));
+        for (const auto& [from, to] : {std::pair<QByteArray, QByteArray>{"RmSerialSpeed=\"115200\"", "RmSerialSpeed=\"fast\""}, {"RmSerialFormat=\"7E1\"", "RmSerialFormat=\"9N1\""}, {"RmSerialFlow=\"hardware\"", "RmSerialFlow=\"maybe\""}}) {
+            auto damaged = ConnectionXml::read(QByteArray(*saved).replace(from, to), &master); QVERIFY(damaged); QVERIFY2(unsupported(*damaged).contains("preferences"), from);
+        }
+        QVERIFY(patch(*reopened, {{"protocol", "raw"}})); const auto raw = reopened->serialize(master); QVERIFY(raw); QVERIFY(!raw->contains("RmProtocol="));
+        auto back = ConnectionXml::read(*raw, &master); QVERIFY(back); QCOMPARE(overridesOf(*back).value("protocol").toString(), QString("raw"));
+    }
+    void fileProtocolsAreSavedAsWhatMremotengKnows() {
+        const Secret master(QByteArray("Password")); const auto id = QString::fromLatin1(Id);
+        const auto overridesOf = [](const ConnectionXml& xml) { return firstProfile(*xml.projection()).value("overrides").toObject(); };
+        const auto unsupported = [](const ConnectionXml& xml) { return firstProfile(*xml.projection()).value("native").toObject().value("unsupported").toArray(); };
+        const auto save = [&](const QJsonObject& changes) -> std::optional<QByteArray> {
+            auto parsed = ConnectionXml::read(xml(node()), &master); if (!parsed) return std::nullopt;
+            auto request = QJsonDocument::fromJson(*parsed->projection()).object(); auto profiles = request.value("profiles").toArray(); auto profile = profiles[0].toObject(); auto overrides = profile.value("overrides").toObject();
+            for (auto change = changes.begin(); change != changes.end(); ++change) overrides[change.key()] = change.value();
+            profile["overrides"] = overrides; profiles[0] = profile; request["profiles"] = profiles;
+            if (!parsed->patch(master, QJsonDocument(request).toJson(QJsonDocument::Compact))) return std::nullopt; return parsed->serialize(master);
+        };
+        const auto sftp = save({{"protocol", "sftp"}, {"host", "files.example"}, {"port", 22}}), ftp = save({{"protocol", "ftp"}, {"host", "files.example"}, {"port", 990}, {"ftp_security", "implicit"}}); QVERIFY(sftp && ftp);
+        QCOMPARE(attribute(*sftp, "Protocol", id), QByteArray("SSH2")); QCOMPARE(attribute(*sftp, "RmProtocol", id), QByteArray("SFTP")); QCOMPARE(attribute(*ftp, "Protocol", id), QByteArray("RAW")); QCOMPARE(attribute(*ftp, "RmProtocol", id), QByteArray("FTP")); QCOMPARE(attribute(*ftp, "RmFtpSecurity", id), QByteArray("implicit"));
+        auto one = ConnectionXml::read(*sftp, &master), two = ConnectionXml::read(*ftp, &master); QVERIFY(one && two); QVERIFY(unsupported(*one).isEmpty() && unsupported(*two).isEmpty());
+        QCOMPARE(overridesOf(*one).value("protocol").toString(), QString("sftp")); QCOMPARE(overridesOf(*two).value("protocol").toString(), QString("ftp")); QCOMPARE(overridesOf(*two).value("ftp_security").toString(), QString("implicit"));
+        QCOMPARE(one->committedAccount(id)->protocol, QString("sftp")); QCOMPARE(two->committedAccount(id)->ftpSecurity, QString("implicit"));
+        // A marker that belongs to the other native type is left over from an older setting.
+        auto changed = ConnectionXml::read(QByteArray(*sftp).replace("Protocol=\"SSH2\"", "Protocol=\"RAW\""), &master); QVERIFY(changed); QCOMPARE(overridesOf(*changed).value("protocol").toString(), QString("raw"));
+        // A damaged setting never becomes a connection without encryption.
+        auto damaged = ConnectionXml::read(QByteArray(*ftp).replace("RmFtpSecurity=\"implicit\"", "RmFtpSecurity=\"off\""), &master); QVERIFY(damaged); QVERIFY(unsupported(*damaged).contains("preferences")); QCOMPARE(overridesOf(*damaged).value("ftp_security").toString(), QString("explicit")); QVERIFY(!damaged->committedAccount(id));
+    }
+    void sshTunnelRoundTripsAsMremotengWritesIt() {
+        const Secret master(QByteArray("Password")); const auto id = QString::fromLatin1(Id);
+        for (const QByteArray protocol : {"RDP", "SSH2", "VNC", "PowerShell", "Telnet", "RAW"}) {
+            auto parsed = ConnectionXml::read(xml(QByteArray(node()).replace("Protocol=\"RDP\"", "Protocol=\"" + protocol + "\" SSHTunnelConnectionName=\"Jump host\" InheritSSHTunnelConnectionName=\"false\"")), &master); QVERIFY(parsed);
+            auto request = QJsonDocument::fromJson(*parsed->projection()).object(); auto profiles = request.value("profiles").toArray(); auto profile = profiles[0].toObject(); auto overrides = profile.value("overrides").toObject();
+            QCOMPARE(overrides.value("ssh_tunnel").toString(), QString("Jump host")); QVERIFY2(!profile.value("native").toObject().value("unsupported").toArray().contains("command"), protocol);
+            overrides["ssh_tunnel"] = "Other"; profile["overrides"] = overrides; profiles[0] = profile; request["profiles"] = profiles;
+            QVERIFY(parsed->patch(master, QJsonDocument(request).toJson(QJsonDocument::Compact))); const auto saved = parsed->serialize(master); QVERIFY(saved);
+            QCOMPARE(attribute(*saved, "SSHTunnelConnectionName", id), QByteArray("Other"));
+        }
+    }
+    void savedPasswordSurvivesAVisitToTelnet() {
+        const Secret master(QByteArray("Password")), secret(QByteArray("synthetic SSH password")); const auto consumer = QString::fromLatin1(Id);
+        const auto cipher = ConnectionCrypto::encrypt(master, 1000, secret, 4096); QVERIFY(cipher);
+        auto document = ConnectionXml::read(xml("<Node Type=\"Connection\" Id=\"" + Id + "\" Name=\"Switch\" Hostname=\"localhost\" Protocol=\"SSH2\" Port=\"22\" Username=\"someone\" Password=\"" + *cipher + "\"/>"), &master); QVERIFY(document);
+        const auto target = document->committedAccount(consumer); QVERIFY(target); QVERIFY(document->reviewPasswords(master, {{consumer, *target}}));
+        const auto change = [&](const QString& protocol) {
+            auto request = QJsonDocument::fromJson(*document->projection()).object(); auto profiles = request.value("profiles").toArray(); auto profile = profiles[0].toObject(); auto overrides = profile.value("overrides").toObject();
+            overrides["protocol"] = protocol; profile["overrides"] = overrides; profiles[0] = profile; request["profiles"] = profiles;
+            const auto bound = document->boundRecords();
+            if (!document->patch(master, QJsonDocument(request).toJson(QJsonDocument::Compact)) || !document->followAccountEdits(master, bound)) return false;
+            const auto saved = document->serialize(master); if (!saved) return false;
+            document = ConnectionXml::read(*saved, &master); return bool(document);
+        };
+        QVERIFY(change("telnet")); QVERIFY(!document->committedAccount(consumer)); QCOMPARE(document->boundRecords().size(), size_t(1)); QVERIFY(!document->password(master, consumer, *target));
+        QVERIFY(change("ssh")); const auto password = document->password(master, consumer, *target); QVERIFY(password); QCOMPARE(bytes(*password), bytes(secret));
+        // Another program points the Telnet connection at a different server: the approval ends.
+        QVERIFY(change("telnet")); const auto saved = document->serialize(master); QVERIFY(saved);
+        document = ConnectionXml::read(QByteArray(*saved).replace("Hostname=\"localhost\"", "Hostname=\"other.invalid\""), &master); QVERIFY(document); QVERIFY(document->boundRecords().empty());
+        QVERIFY(change("ssh")); const auto moved = document->committedAccount(consumer); QVERIFY(moved); QCOMPARE(moved->host, QString("other.invalid")); QVERIFY(!document->password(master, consumer, *moved));
+    }
+    void passwordHeldDuringKeyOrTelnetFollowsOnlyInAppEdits() {
+        const Secret master(QByteArray("Password")), secret(QByteArray("synthetic held password")); const auto consumer = QString::fromLatin1(Id);
+        const auto cipher = ConnectionCrypto::encrypt(master, 1000, secret, 4096); QVERIFY(cipher);
+        using Edits = std::vector<std::pair<QString, QJsonValue>>; std::optional<ConnectionXml> document;
+        const auto change = [&](const Edits& edits) {
+            auto request = QJsonDocument::fromJson(*document->projection()).object(); auto profiles = request.value("profiles").toArray(); auto profile = profiles[0].toObject(); auto overrides = profile.value("overrides").toObject();
+            for (const auto& [key, value] : edits) overrides[key] = value;
+            profile["overrides"] = overrides; profiles[0] = profile; request["profiles"] = profiles;
+            const auto bound = document->boundRecords();
+            if (!document->patch(master, QJsonDocument(request).toJson(QJsonDocument::Compact)) || !document->followAccountEdits(master, bound)) return false;
+            const auto saved = document->serialize(master); if (!saved) return false;
+            document = ConnectionXml::read(*saved, &master); return bool(document);
+        };
+        const auto usable = [&] { const auto account = document->committedAccount(consumer); return account && document->password(master, consumer, *account).has_value(); };
+        for (const QByteArray original : {"SSH2", "RDP"}) for (const auto& leave : {Edits{{"protocol", "ssh"}, {"ssh_auth", "private_key"}, {"port", 22}}, Edits{{"protocol", "telnet"}, {"port", 23}}}) {
+            const Edits back{{"protocol", original == "RDP" ? "rdp" : "ssh"}, {"ssh_auth", "password"}};
+            const auto start = [&] {
+                document = ConnectionXml::read(xml("<Node Type=\"Connection\" Id=\"" + Id + "\" Name=\"Server\" Hostname=\"localhost\" Protocol=\"" + original + "\" Port=\"2222\" Username=\"someone\" Password=\"" + *cipher + "\"/>"), &master);
+                if (!document) return false;
+                const auto target = document->committedAccount(consumer);
+                return target && document->reviewPasswords(master, {{consumer, *target}}) && usable() && change(leave) && !usable() && document->boundRecords().size() == 1;
+            };
+            // Edits made here follow, even one after another.
+            QVERIFY(start()); QVERIFY(change({{"host", "moved.invalid"}})); QVERIFY(change({{"port", 2022}})); QCOMPARE(document->boundRecords().size(), size_t(1));
+            QVERIFY(change(back)); QVERIFY(usable()); QCOMPARE(document->committedAccount(consumer)->host, QString("moved.invalid"));
+            // A different account does not.
+            QVERIFY(start()); QVERIFY(change({{"username", "other"}})); QVERIFY(change(back)); QVERIFY(!usable());
+            // Another program changes the file: the approval ends, also when the connection is edited here first.
+            const QByteArray port = " Port=\"" + QByteArray::number(leave.back().second.toInt()) + "\"";
+            for (const auto& [from, to] : {std::pair<QByteArray, QByteArray>{" Hostname=\"localhost\"", " Hostname=\"other.invalid\""}, {port, " Port=\"4444\""}, {" Username=\"someone\"", " Username=\"other\""}}) {
+                QVERIFY(start()); auto saved = document->serialize(master); QVERIFY(saved && saved->count(from) == 1);
+                document = ConnectionXml::read(saved->replace(from, to), &master); QVERIFY(document);
+                QVERIFY(change({{"port", 2022}})); QVERIFY(change(back)); QVERIFY2(!usable(), to);
+            }
+            // Another connection whose approval ended that way does not stop edits here from being saved.
+            const QString second = "22222222-2222-4222-8222-222222222222"; document = ConnectionXml::read(xml("<Node Type=\"Connection\" Id=\"" + Id + "\" Name=\"Server\" Hostname=\"localhost\" Protocol=\"" + original + "\" Port=\"2222\" Username=\"someone\" Password=\"" + *cipher +
+                "\"/><Node Type=\"Connection\" Id=\"" + second.toLatin1() + "\" Name=\"Second\" Hostname=\"second.invalid\" Protocol=\"RDP\" Port=\"3389\" Username=\"someone\" Password=\"" + *cipher + "\"/>"), &master); QVERIFY(document);
+            QVERIFY(document->reviewPasswords(master, {{consumer, *document->committedAccount(consumer)}, {second, *document->committedAccount(second)}})); QVERIFY(change(leave));
+            auto stale = document->serialize(master); QVERIFY(stale); document = ConnectionXml::read(stale->replace("second.invalid", "changed.invalid"), &master); QVERIFY(document);
+            QVERIFY(change({{"host", "moved.invalid"}})); QVERIFY(change(back)); QVERIFY(usable()); QVERIFY(!document->password(master, second, *document->committedAccount(second)));
+            // So does one that also changes the sign-in, in a file whose password was in use.
+            document = ConnectionXml::read(xml("<Node Type=\"Connection\" Id=\"" + Id + "\" Name=\"Server\" Hostname=\"localhost\" Protocol=\"SSH2\" Port=\"22\" Username=\"someone\" Password=\"" + *cipher + "\"/>"), &master); QVERIFY(document);
+            QVERIFY(document->reviewPasswords(master, {{consumer, *document->committedAccount(consumer)}})); QVERIFY(usable()); auto saved = document->serialize(master); QVERIFY(saved);
+            document = ConnectionXml::read(saved->replace("Hostname=\"localhost\"", "Hostname=\"other.invalid\" RmSshAuth=\"private_key\""), &master); QVERIFY(document); QVERIFY(change(back)); QVERIFY(!usable());
+        }
+    }
     void winrmPasswordReviewedForHttpsIsNotUsedOverHttp() {
         const Secret master(QByteArray("Password")), secret(QByteArray("synthetic WinRM password")); const QString consumer = QString::fromLatin1(Id);
         const auto cipher = ConnectionCrypto::encrypt(master, 1000, secret, 4096); QVERIFY(cipher);
@@ -1121,7 +1264,7 @@ private slots:
         const auto saved = valid->serialize(master); QVERIFY(saved); QVERIFY(saved->contains(*cipher));
         for (const auto& extra : {QByteArray("RmFormatVersion=\"1\""), QByteArray("RmFileId=\"") + fileId + '"',
              QByteArray("RmCredentialBindings=\"") + *cipher + '"', QByteArray("RmUnknownSecret=\"opaque\""),
-             QByteArray(extensions).replace("RmFormatVersion=\"1\"", "RmFormatVersion=\"5\""),
+             QByteArray(extensions).replace("RmFormatVersion=\"1\"", "RmFormatVersion=\"6\""),
              QByteArray(extensions).replace(fileId, "invalid"), QByteArray(extensions).replace(*cipher, ""),
              QByteArray(extensions).replace(*cipher, "!!!"), extensions + " RmUnknownSecret=\"\""})
             QVERIFY(!ConnectionXml::read(xml(node(), "2.8", extra)));

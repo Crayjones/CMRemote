@@ -2,6 +2,7 @@
 #include "SessionPane.h"
 #include "RdpWorker.h"
 #include "Views.h"
+#include "VncCertificateDialog.h"
 #include "Appearance.h"
 #include "ConnectionXml.h"
 #include "DocumentService.h"
@@ -43,7 +44,7 @@ class SessionIntegration : public QObject {
         auto bytes = xml->serialize(master); if (!bytes || bytes->contains(password)) return false;
         QFile file(path); return file.open(QIODevice::WriteOnly) && file.write(*bytes) == bytes->size();
     }
-    bool show(MainWindow& window) {
+    bool show(QWidget& window) {
         window.resize(1100, 850); window.show();
         if (QGuiApplication::platformName() == "offscreen") return true;
         if (!QTest::qWaitForWindowExposed(&window)) return false;
@@ -61,12 +62,18 @@ class SessionIntegration : public QObject {
         if (!QTest::qWaitFor([&] { return tabs->count() == 1 || window.findChild<QDialog*>("CredentialsDialog"); }, 15000) ||
             window.findChild<QDialog*>("CredentialsDialog")) return nullptr;
         auto* pane = qobject_cast<SessionPane*>(tabs->currentWidget());
+        // Opening the first desktop leaves the window active, whatever Qt does to it.
+        if (QGuiApplication::platformName() != "offscreen" && !QTest::qWaitForWindowActive(&window)) return nullptr;
         if (!pane || !acceptCertificate(pane)) return nullptr;
         return ready(pane) ? pane : nullptr;
     }
     bool acceptCertificate(SessionPane* pane) {
-        // Server certificates are accepted without a prompt.
-        return !pane->findChild<QMessageBox*>("rdpCertificate");
+        // The fixture's certificate is self-signed, so connecting asks about it.
+        auto* view = pane->findChild<DesktopView*>();
+        if (!QTest::qWaitFor([&] { return pane->findChild<VncCertificateDialog*>() || !view->frame().isNull(); }, 20000)) return false;
+        auto* review = pane->findChild<VncCertificateDialog*>(); if (!review) return true;
+        // A window manager returns to the window once its dialog closes; the test display has none.
+        review->findChild<QPushButton*>("vncTrustOnce")->click(); return show(*pane->window());
     }
     bool ready(SessionPane* pane) {
         auto* view = pane->findChild<DesktopView*>();
@@ -164,12 +171,17 @@ private slots:
     void savedClipboardSettingStartsSharingThroughShell() {
         // Redirect → Clipboard on a saved connection shares text from the start.
         QTemporaryDir dir; QVERIFY(dir.isValid()); const auto path = dir.filePath("confCons.xml"); QVERIFY(createConnection(path, true));
-        auto host = std::make_shared<TestClipboardEndpoint>(); host->text = QString::fromUtf8("host-session-clipboard\nemoji: \xf0\x9f\x98\x80");
+        auto host = std::make_shared<TestClipboardEndpoint>(); const auto text = QString::fromUtf8("host-session-clipboard\nemoji: \xf0\x9f\x98\x80"); host->text = text;
         MainWindow window(path, false, nullptr, host); QVERIFY(show(window)); auto* pane = connectSaved(window); QVERIFY(pane);
         QVERIFY(pane->target().options.clipboard); QTRY_VERIFY(pane->clipboardSharingEnabled()); QTRY_VERIFY(host->reads > 0);
-        auto* view = pane->findChild<DesktopView*>(); QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, position(view, {400, 400}));
-        QTest::qWait(500); QTest::keyClick(view, Qt::Key_F8);
-        QTRY_VERIFY_WITH_TIMEOUT(host->text == std::optional<QString>("paste-verified"), 15000);
+        // The remote program copies text of its own when it starts, which may replace what was offered: copy again then.
+        auto* view = pane->findChild<DesktopView*>(); bool pasted = false;
+        for (int attempt = 0; attempt < 5 && !pasted; ++attempt) {
+            if (host->text != std::optional<QString>(text)) host->copy(text);
+            QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, position(view, {400, 400})); QTest::qWait(500); QTest::keyClick(view, Qt::Key_F8);
+            pasted = QTest::qWaitFor([&] { return host->text == std::optional<QString>("paste-verified"); }, 3000);
+        }
+        QVERIFY2(pasted, qPrintable(host->text.value_or("no text")));
         window.closeTab(0); QCOMPARE(window.sessionCount(), size_t(0)); window.close();
     }
     void remoteFilesLandOnHostClipboardThroughShell() {

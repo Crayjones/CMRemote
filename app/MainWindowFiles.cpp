@@ -554,7 +554,7 @@ void MainWindow::saveTargetToFile(const SessionTarget& target, std::shared_ptr<S
         const auto input = QString::fromUtf8(QJsonDocument(request).toJson(QJsonDocument::Compact));
         // The saved password is bound to this connection's endpoint and account.
         std::optional<SessionTarget> account;
-        if (password) account = target.protocol == "ssh" ? normalizeSshTarget(target) : target.protocol == "rdp" || target.protocol == "winrm" ? normalizeSessionTarget(target) : std::nullopt;
+        if (password) account = sshProtocol(target.protocol) ? normalizeSshTarget(target) : target.protocol == "rdp" || target.protocol == "winrm" || target.protocol == "ftp" ? normalizeSessionTarget(target) : std::nullopt;
         guard([this, id, parent, input, password = account ? password : nullptr, account] {
             if (parent.isEmpty() ? selectConnectionFile(id) : selectConnectionProfile({id, parent})) writeFileProfile(rm::ProfileChange::Create, input, {}, false, password, account);
         });
@@ -592,12 +592,14 @@ void MainWindow::updateFileActions() {
     ui_->actionUnlockPasswords->setText(reviewable ? "Review imported passwords…" : "Unlock passwords…");
     ui_->actionUnlockPasswords->setEnabled(doc && !doc->status().busy && (!doc->status().unlocked || reviewable) && doc->status().warning.isEmpty());
     ui_->actionLockPasswords->setEnabled(doc && (doc->status().unlocked || doc->status().compatibilityMaster || doc->status().busy)); ui_->actionChangeMaster->setEnabled(doc && !doc->status().busy && !transitionPending_ && !autoSaveError_ && doc->status().warning.isEmpty());
-    ui_->actionDifferentCredentials->setEnabled(ui_->actionTreeConnect->isEnabled() && profiles_.value(selectedId()).value("kind") == "connection");
+    ui_->actionDifferentCredentials->setEnabled(ui_->actionTreeConnect->isEnabled() && profiles_.value(selectedId()).value("kind") == "connection" &&
+        !passwordlessProtocol(profiles_.value(selectedId()).value("effective").toObject().value("protocol").toString()));
     ui_->actionSaveAsConnection->setEnabled(currentPane() && currentPane()->profile().isEmpty() && anyWritable && !transitionPending_);
 }
-void MainWindow::beginFileCredentials(DocumentId document, const QString& profile, SessionTarget target, Panel owner, SessionPane* replacement, bool promptOnly, const QString& folder) {
+void MainWindow::beginFileCredentials(DocumentId document, const QString& profile, SessionTarget target, Panel owner, SessionPane* replacement, bool promptOnly, const QString& folder, TunnelHops hops, HopReady hopReady) {
     auto attempt = std::make_shared<CredentialAttempt>(); attempt->profile = profile; attempt->document = document; attempt->target = target; attempt->folder = folder;
     attempt->owner = owner; attempt->page = replacement; attempt->replacing = replacement != nullptr; attempt->token = ++credentialToken_;
+    attempt->hops = std::move(hops); attempt->hopReady = std::move(hopReady);
     if (document.valid()) {
         const auto doc = context(document); if (!doc) return;
         attempt->generation = doc->status().generation; attempt->revision = doc->status().revision;
@@ -606,7 +608,7 @@ void MainWindow::beginFileCredentials(DocumentId document, const QString& profil
     }
     credentialAttempt_ = attempt; credentialPage_ = replacement;
     if (!document.valid() || promptOnly) { promptCredentials(attempt); return; }
-    if (target.protocol == "ssh" && target.sshAuth == "private_key") { connectSshKey(attempt); return; }
+    if (sshProtocol(target.protocol) && target.sshAuth == "private_key") { connectSshKey(attempt); return; }
     const auto doc = context(document);
     if (!doc->status().unlocked || doc->status().reviewRequired) {
         promptFileUnlock(document, [this, attempt] {

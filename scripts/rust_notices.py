@@ -16,18 +16,21 @@ REVIEWED_LICENSES = {
     '0BSD OR MIT OR Apache-2.0', 'Unlicense', 'MIT OR Zlib OR Apache-2.0',
     'Apache-2.0 AND ISC', '(MIT OR Apache-2.0) AND Unicode-3.0',
     'Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT', 'Apache-2.0 OR ISC OR MIT',
-    'Unicode-3.0', 'CDLA-Permissive-2.0',
+    'Unicode-3.0', 'CDLA-Permissive-2.0', 'BSD-2-Clause OR Apache-2.0',
 }
 UPSTREAM_NOTICES = {
     ('delegate', '0.13.5'): ['rust-notice-delegate-apache', 'rust-notice-delegate-mit'],
+    ('gloo-timers', '0.4.1'): ['rust-notice-gloo-timers-apache', 'rust-notice-gloo-timers-mit'],
     ('jni', '0.22.5'): ['rust-notice-jni-apache', 'rust-notice-jni-mit'],
     ('jni-macros', '0.22.5'): ['rust-notice-jni-apache', 'rust-notice-jni-mit'],
     ('jni-sys-macros', '0.4.1'): ['rust-notice-jni-sys-apache', 'rust-notice-jni-sys-mit'],
+    ('lazy-regex-proc_macros', '3.6.2'): ['rust-notice-lazy-regex-proc-macros'],
     ('pageant', '0.2.4'): ['rust-notice-pageant'],
     ('russh', '0.65.4'): ['rust-notice-russh'],
     ('russh-cryptovec', '0.62.0'): ['rust-notice-russh-cryptovec'],
     ('russh-util', '0.52.0'): ['rust-notice-russh-util'],
     ('rustls-platform-verifier-android', '0.2.0'): ['rust-notice-rustls-platform-verifier-apache', 'rust-notice-rustls-platform-verifier-mit'],
+    ('suppaftp', '13.1.0'): ['rust-notice-suppaftp-apache', 'rust-notice-suppaftp-mit'],
 }
 # Patched copies in vendor/. scripts/verify-dependencies.py compares them with their archives.
 VENDORED = {'psrp-rs': '5.1.1', 'winrm-rs': '3.1.0'}

@@ -8,6 +8,7 @@
 #include "ProfileEditor.h"
 #include "ConnectionIcons.h"
 #include "SessionPane.h"
+#include "FileBrowser.h"
 #include "RdpWorker.h"
 #include "SshWorker.h"
 #include "VncWorker.h"
@@ -128,11 +129,20 @@ MainWindow::MainWindow(const QString& dataPath, bool testMode, QWidget* parent, 
     // Only protocols with a working backend are listed.
     auto* protocols = new QMenu(ui_->quickConnectButton); protocols->setObjectName("quickConnectProtocols"); protocols->setToolTipsVisible(true);
     auto* choices = new QActionGroup(protocols);
-    for (const auto& [name, protocol] : std::initializer_list<std::pair<QString, QString>>{{"RDP", "rdp"}, {"VNC", "vnc"}, {"SSH", "ssh"}, {"WinRM", "winrm"}}) {
+    for (const auto& [name, protocol] : std::initializer_list<std::pair<QString, QString>>{{"RDP", "rdp"}, {"VNC", "vnc"}, {"SSH", "ssh"}, {"SFTP", "sftp"}, {"FTP", "ftp"}, {"WinRM", "winrm"}, {"Telnet", "telnet"}, {"RAW", "raw"}, {"Serial", "serial"}}) {
         auto* action = protocols->addAction(name); action->setData(protocol); action->setCheckable(true); choices->addAction(action);
-        action->setToolTip("Quick Connect with " + name);
+        action->setToolTip("Quick Connect with " + name + (telnetProtocol(protocol) ? " (unencrypted)" : protocol == "ftp" ? " (encrypted; enter ftp://host for a server without encryption)" : ""));
         connect(action, &QAction::triggered, this, [this, protocol] { setQuickConnectProtocol(protocol); });
     }
+    // A serial port is easier to pick than to type.
+    auto* ports = protocols->addMenu("Serial ports"); ports->setObjectName("quickConnectSerialPorts");
+    connect(ports, &QMenu::aboutToShow, this, [this, ports] {
+        ports->clear();
+        for (const auto& port : SshWorker::serialPorts()) connect(ports->addAction(port), &QAction::triggered, this, [this, port] {
+            setQuickConnectProtocol("serial"); ui_->quickConnectCombo->setCurrentText(port); ui_->quickConnectCombo->setFocus();
+        });
+        if (ports->isEmpty()) ports->addAction("No serial ports found")->setEnabled(false);
+    });
     ui_->quickConnectButton->setMenu(protocols); setQuickConnectProtocol("rdp");
     // The globe lists every open file's folders and connections; choosing one connects it.
     auto* saved = new QMenu(ui_->savedConnectionsButton); saved->setObjectName("savedConnectionsMenu");
@@ -798,7 +808,10 @@ void MainWindow::quickConnect(const QString& endpoint, bool mock) {
     const auto protocol = quickConnectProtocol();
     guard([this, endpoint, mock, protocol] {
         const auto target = protocol == "vnc" ? parseVncTarget(endpoint) : protocol == "ssh" ? parseSshTarget(endpoint) :
-            protocol == "winrm" ? parseWinrmTarget(endpoint) : parseRdpTarget(endpoint);
+            protocol == "sftp" ? parseSftpTarget(endpoint) : protocol == "ftp" ? parseFtpTarget(endpoint) :
+            protocol == "winrm" ? parseWinrmTarget(endpoint) : protocol == "telnet" ? parseTelnetTarget(endpoint) :
+            protocol == "raw" ? parseRawTarget(endpoint) : protocol == "serial" ? parseSerialTarget(endpoint) : parseRdpTarget(endpoint);
+        if (!target && protocol == "serial") { fail("Enter the name of a serial port, such as " + exampleSerialPort() + ", and its speed if it is not 9600."); return; }
         if (!target) { fail("Invalid target; use hostname, IPv4 or IPv6 with an optional port"); return; }
         const auto address = endpoint.trimmed();
         auto* history = ui_->quickConnectCombo;
@@ -817,6 +830,7 @@ void MainWindow::setQuickConnectProtocol(const QString& protocol) {
             if (moved != text) ui_->quickConnectCombo->setCurrentText(moved);
         }
         action->setChecked(true); ui_->quickConnectButton->setText(action->text());
+        ui_->quickConnectCombo->lineEdit()->setPlaceholderText(protocol == "serial" ? "Port, such as " + exampleSerialPort() : QString("Hostname or IP"));
         ui_->quickConnectButton->setProperty("protocol", protocol); updateActions(); return;
     }
 }
@@ -863,13 +877,25 @@ void MainWindow::requestSession(const QString& profile, SessionTarget target, bo
         const auto normalized = normalizeSessionTarget(target); if (!normalized) { fail("Invalid session target"); return; } target = *normalized;
     }
     if (!profile.isEmpty() && !context(document)) return;
-    if (mock) { attachSession(profile, target, true, owner, replacement, std::nullopt, document); return; }
-    beginFileCredentials(document, profile, target, owner, replacement, promptOnly, folder);
+    if (mock) { attachSession(profile, target, mock, owner, replacement, std::nullopt, document); return; }
+    const auto revision = [this, document] { const auto doc = context(document); return doc ? doc->status().revision : QByteArray(); };
+    signInTunnel(document, profile, owner, replacement, [=, before = revision(), page = QPointer<SessionPane>(replacement)](TunnelHops hops) {
+        // Signing in to a jump host can take the user a while.
+        if (hops && ((replacement && (!page || !isOpenPane(page))) || closeApproved_)) return;
+        if (hops && revision() != before) { fail("The connection file changed while signing in to the SSH tunnel. Connect again."); return; }
+        // Telnet, RAW and Serial have no account: there is nothing to unlock or ask for.
+        if (passwordlessProtocol(target.protocol)) attachSession(profile, target, false, owner, page, std::nullopt, document, {}, {}, std::move(hops));
+        else beginFileCredentials(document, profile, target, owner, page, promptOnly, folder, std::move(hops));
+    });
+}
+void MainWindow::trackSshWorker(SshWorker* worker) {
+    sshWorkers_.insert(worker);
+    connect(worker, &SshWorker::finished, this, [this, worker](quint64) { sshWorkers_.remove(worker); finishSshShutdown(); });
 }
 void MainWindow::attachSession(const QString& profile, SessionTarget target, bool mock, Panel owner,
                                QPointer<SessionPane> replacement, std::optional<TransientCredentials> credentials, DocumentId document,
                                std::optional<rust::Box<rm::ssh::Authentication>> sshAuthentication,
-                               std::optional<VncAuthentication> vncAuthentication) {
+                               std::optional<VncAuthentication> vncAuthentication, TunnelHops hops) {
     // The new session takes the old one's place, in its panel or its fullscreen window.
     if (replacement) { if (!isOpenPane(replacement)) return; owner = panelOf(replacement); }
     // A panel that closed meanwhile opens the session where new sessions go.
@@ -879,20 +905,24 @@ void MainWindow::attachSession(const QString& profile, SessionTarget target, boo
         if ((!profile.isEmpty() && existing->profile() == profile && existing->document() == document) ||
             (profile.isEmpty() && existing->profile().isEmpty() && existing->target() == target)) { focusPane(existing); return; }
     }
-    if (!mock && target.protocol == "ssh") {
-        if (!sshAuthentication || sshHostKeyPath_.isEmpty()) { fail("SSH authentication or host-key cache path is unavailable."); return; }
+    if (!mock && (sshProtocol(target.protocol) || hops)) {
+        if ((sshProtocol(target.protocol) && !sshAuthentication) || sshHostKeyPath_.isEmpty()) { fail("SSH authentication or host-key cache path is unavailable."); return; }
         if (!sshTrust_) { sshTrust_ = new SshHostKeyService(sshHostKeyPath_, this); sshTrustStopped_ = false; }
     }
-    if (!mock && target.protocol == "winrm" && !sshAuthentication) { fail("WinRM needs a password for this session."); return; }
+    if (!mock && (target.protocol == "winrm" || target.protocol == "ftp") && !sshAuthentication) { fail(protocolLabel(target.protocol) + " needs a password for this session."); return; }
     if (!mock && target.protocol == "vnc" && !vncAuthentication) { fail("Session-only VNC authentication is required."); return; }
     try {
         auto& core = sessionCore(document);
         auto info = profile.isEmpty() ? (target.protocol == "vnc" ? core.open_temporary_vnc_session(bridgeVncTarget(target), mock) :
             target.protocol == "winrm" ? core.open_temporary_winrm_session(bridgeWinrmTarget(target), mock) :
-            target.protocol == "ssh" ? core.open_temporary_ssh_session(bridgeSshTarget(target), mock) : core.open_temporary_session(bridgeTarget(target), mock)) :
+            target.protocol == "serial" ? core.open_temporary_serial_session(bridgeSerialTarget(target), mock) :
+            telnetProtocol(target.protocol) ? core.open_temporary_telnet_session(bridgeTelnetTarget(target), mock) :
+            target.protocol == "ftp" ? core.open_temporary_ftp_session(bridgeFtpTarget(target), mock) :
+            sshProtocol(target.protocol) ? core.open_temporary_ssh_session(bridgeSshTarget(target), mock) : core.open_temporary_session(bridgeTarget(target), mock)) :
             replacement ? core.reopen_session(bytes(replacement->id()), mock) : core.open_session(bytes(profile), mock);
         info.host = bytes(target.host); info.port = target.port; info.username = bytes(target.username); info.domain = bytes(target.domain); info.options = bridgeOptions(target.options);
-        info.ssh_auth = bytes(target.sshAuth); info.ssh_key_path = bytes(target.sshKeyPath); info.view_only = target.protocol == "vnc" && target.viewOnly; info.winrm_https = target.winrmHttps;
+        info.ssh_auth = bytes(target.sshAuth); info.ssh_key_path = bytes(target.sshKeyPath); info.view_only = target.protocol == "vnc" && target.viewOnly; info.winrm_https = target.winrmHttps; info.local_echo = target.localEcho;
+        info.serial_speed = quint32(target.serialSpeed); info.serial_format = bytes(target.serialFormat); info.serial_flow = bytes(target.serialFlow); info.ftp_security = bytes(target.ftpSecurity);
         if (target.protocol == "vnc") info.domain = std::string();
         int index = -1; QString caption = (mock ? "MOCK · " : protocolLabel(target.protocol) + " · ") + qstr(info.title);
         auto* previous = replacement ? dockOf(replacement) : nullptr;
@@ -913,12 +943,18 @@ void MainWindow::attachSession(const QString& profile, SessionTarget target, boo
                 view->setContextActions({save});
             }
         }
+        if (auto* files = pane->findChild<FileBrowser*>()) files->setNativeDialogs(!testMode_);
         // The session's tab is a dock of its own in the panel.
         pane->setWindowTitle(caption);
         auto* dock = createSessionDock(ui_->dockManager, pane, QString("sessionDock%1").arg(nextSessionDock_++));
         dock->setIcon(context(document) ? ConnectionIcons::profile(context(document)->profiles().value(profile)) : ConnectionIcons::profile(QJsonObject{{"effective", QJsonObject{{"protocol", pane->target().protocol}}}}));
         configureSessionDock(dock);
+        // Outside macOS (DesktopView::prepareWindow) the first remote desktop makes Qt replace the
+        // window with one for GPU drawing. The replacement is not active: without this the desktop
+        // gets no keys and its clipboard sharing waits until the user clicks the window.
+        auto* host = owner->window(); const bool active = host->isActiveWindow();
         owner->dockManager()->addDockWidgetTabToArea(dock, owner, index);
+        if (active && !host->isActiveWindow()) host->activateWindow();
         if (previous) {
             // The new tab takes the old one's place before the old one closes, so its panel stays.
             replacement->shutdown(); sessionCore(replacement->document()).close_session(bytes(replacement->id()));
@@ -957,7 +993,7 @@ void MainWindow::attachSession(const QString& profile, SessionTarget target, boo
                          state == "failed" ? Notice::Error : state == "disconnected" ? Notice::Warning : Notice::Info);
             updateActions();
         });
-        if (!mock && (target.protocol == "winrm" || target.protocol == "vnc")) {
+        if (!mock && (target.protocol == "rdp" || target.protocol == "winrm" || target.protocol == "ftp" || target.protocol == "vnc")) {
             // Re-read so certificates trusted in another window apply; a read error keeps the last good list.
             vncTrust_->load();
             connect(pane, &SessionPane::certificateTrusted, this, [this, label = protocolLabel(target.protocol)](const QString& host, quint16 port, const QByteArray& certificate) {
@@ -966,33 +1002,38 @@ void MainWindow::attachSession(const QString& profile, SessionTarget target, boo
                 else if (!saved.warning.isEmpty()) notification(saved.warning, Notice::Warning);
             });
         }
-        if (!mock && terminalProtocol(target.protocol)) {
-            SshWorker* worker = nullptr;
-            try {
-                worker = target.protocol == "winrm" ? pane->startWinrm(std::move(*sshAuthentication), {vncTrust_->authorityCertificates(), vncTrust_->pinned(target.host, target.port)}) :
-                    pane->startSsh(std::move(*sshAuthentication), sshTrust_);
-            } catch (const rust::Error& error) { closePane(pane); fail(QString::fromUtf8(error.what())); return; }
-            if (!worker) { closePane(pane); fail(protocolLabel(target.protocol) + " worker could not start."); return; }
-            if (worker) {
-                sshWorkers_.insert(worker);
-                connect(worker, &SshWorker::finished, this, [this, worker](quint64) { sshWorkers_.remove(worker); finishSshShutdown(); });
+        auto start = [this, pane, profile, target, mock, credentials = std::move(credentials), sshAuthentication = std::move(sshAuthentication), vncAuthentication = std::move(vncAuthentication)]() mutable -> bool {
+            if (!mock && (terminalProtocol(target.protocol) || fileProtocol(target.protocol))) {
+                SshWorker* worker = nullptr;
+                try {
+                    worker = passwordlessProtocol(target.protocol) ? pane->startUnauthenticated() : target.protocol == "winrm" || target.protocol == "ftp" ? pane->startCertified(std::move(*sshAuthentication), {vncTrust_->authorityCertificates(), vncTrust_->pinned(target.host, target.port)}) :
+                        pane->startSsh(std::move(*sshAuthentication), sshTrust_);
+                } catch (const rust::Error& error) { closePane(pane); fail(QString::fromUtf8(error.what())); return false; }
+                if (!worker) { closePane(pane); fail(protocolLabel(target.protocol) + " worker could not start."); return false; }
+                trackSshWorker(worker);
             }
-        }
-        if (!mock && target.protocol == "vnc") {
-            VncWorker* worker = nullptr;
-            // Saved connections inherit Clipboard up to Settings; Quick Connect uses Settings.
-            const bool clipboard = profile.isEmpty() ? clipboardDefault_ : target.options.clipboard;
-            VncWorker::Options options{vncTrust_->authorityCertificates(), vncTrust_->pinned(target.host, target.port), target.username};
-            try { worker = pane->startVnc(std::move(*vncAuthentication), clipboard, std::move(options), target.smartSize); }
-            catch (const std::exception&) { closePane(pane); fail("VNC worker could not start."); return; }
-            if (!worker) { closePane(pane); fail("VNC worker could not start."); return; }
-            vncWorkers_.insert(worker);
-            connect(worker, &VncWorker::finished, this, [this, worker](quint64) { vncWorkers_.remove(worker); finishSshShutdown(); });
-        }
+            if (!mock && target.protocol == "vnc") {
+                VncWorker* worker = nullptr;
+                // Saved connections inherit Clipboard up to Settings; Quick Connect uses Settings.
+                const bool clipboard = profile.isEmpty() ? clipboardDefault_ : target.options.clipboard;
+                VncWorker::Options options{vncTrust_->authorityCertificates(), vncTrust_->pinned(target.host, target.port), target.username};
+                try { worker = pane->startVnc(std::move(*vncAuthentication), clipboard, std::move(options), target.smartSize); }
+                catch (const std::exception&) { closePane(pane); fail("VNC worker could not start."); return false; }
+                if (!worker) { closePane(pane); fail("VNC worker could not start."); return false; }
+                vncWorkers_.insert(worker);
+                connect(worker, &VncWorker::finished, this, [this, worker](quint64) { vncWorkers_.remove(worker); finishSshShutdown(); });
+            }
 #ifdef RM_WITH_RDP
-        if (!mock && target.protocol == "rdp") pane->startRdp({target.host, target.username, QFileInfo(dataPath_).absolutePath() + "/freerdp",
-                                   std::move(credentials->password), target.port, credentials->clipboard || target.options.clipboard, target.domain, target.options});
+            if (!mock && target.protocol == "rdp") pane->startRdp({target.host, target.username, QFileInfo(dataPath_).absolutePath() + "/freerdp",
+                                       std::move(credentials->password), target.port, credentials->clipboard || target.options.clipboard, target.domain, target.options,
+                                       {1024, 768}, {}, 1, {}, RdpGraphicsPolicy::Gfx, {}, vncTrust_->authorityCertificates(), vncTrust_->servers()});
 #endif
+            return true;
+        };
+        if (hops) {
+            connect(pane, &SessionPane::tunnelWorkerStarted, this, &MainWindow::trackSshWorker);
+            pane->startTunnel(std::move(hops), sshTrust_, [start = std::make_shared<decltype(start)>(std::move(start))] { (*start)(); });
+        } else if (!start()) return;
         focusPane(pane); notification(mock ? "Opened mock session " + describeSession(pane) : "Opening " + describeSession(pane) + (replacement ? " (reconnect)" : ""));
         // Connect in full screen, or an RDP connection whose mRemoteNG resolution is Fullscreen.
         const bool requestedFullscreen = fullscreenOnOpen_.removeAll(ProfileReference{document, profile});

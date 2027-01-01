@@ -269,6 +269,13 @@ void MainWindow::continueReconnectAll() {
 void MainWindow::checkHostStatus() {
     const auto id = selectedId(); const auto target = committedTarget(id); if (!target) return;
     const auto name = profiles_.value(id).value("name").toString(); const auto endpoint = target->endpoint();
+    if (target->protocol == "serial") {
+        const auto present = SshWorker::serialPorts().contains(target->host) || QFileInfo::exists(target->host);
+        notification(name + " (" + endpoint + ") " + (present ? "is a port of this computer" : "is not a port that this computer has now")); return;
+    }
+    if (const auto tunnel = profiles_.value(id).value("effective").toObject().value("ssh_tunnel").toString().trimmed(); !tunnel.isEmpty() && tunnelProfile(*context(editorDocument_), id) != id) {
+        notification(name + " (" + endpoint + ") is reached through the SSH tunnel \"" + tunnel + "\" and cannot be checked from here."); return;
+    }
     auto* socket = new QTcpSocket(this); auto* timeout = new QTimer(socket); timeout->setSingleShot(true);
     const auto report = [this, socket, name, endpoint](const QString& result) {
         if (socket->property("reported").toBool()) return;
@@ -329,14 +336,19 @@ void MainWindow::showTransferFile(ProfileReference reference) {
     if (!target || target->protocol != "ssh") { fail("Transfer File (SSH) needs an SSH connection."); return; }
     if (sshHostKeyPath_.isEmpty()) { fail("The SSH host-key cache is unavailable."); return; }
     if (!sshTrust_) { sshTrust_ = new SshHostKeyService(sshHostKeyPath_, this); sshTrustStopped_ = false; }
-    auto* dialog = new SshTransferDialog(*target, sshTrust_, this); dialog->setAttribute(Qt::WA_DeleteOnClose);
-    connect(dialog, &SshTransferDialog::finished, this, [this](bool ok, QString message) { if (ok) notification(message); else fail(message); });
-    // Prefill the saved password when this file is unlocked and its binding allows reuse.
-    if (target->sshAuth == "password" && doc->status().unlocked) {
-        const QPointer<SshTransferDialog> guarded(dialog);
-        files_->lookup(reference, *target, [guarded](DocumentReply reply) {
-            if (guarded && reply.result.ok && reply.password) guarded->setPassword(std::move(*reply.password));
-        });
-    }
-    dialog->open();
+    if (credentialDialog_ || credentialAttempt_) { if (credentialDialog_) credentialDialog_->raise(); return; }
+    signInTunnel(reference.document, reference.profile, currentPanel(), nullptr, [this, reference, target](TunnelHops hops) {
+        const auto doc = context(reference.document); if (!doc || closeApproved_) return;
+        auto* dialog = new SshTransferDialog(*target, sshTrust_, this); dialog->setAttribute(Qt::WA_DeleteOnClose);
+        if (hops) connect(dialog->setTunnel(std::move(hops)), &SshTunnel::workerStarted, this, &MainWindow::trackSshWorker);
+        connect(dialog, &SshTransferDialog::finished, this, [this](bool ok, QString message) { if (ok) notification(message); else fail(message); });
+        // Prefill the saved password when this file is unlocked and its binding allows reuse.
+        if (target->sshAuth == "password" && doc->status().unlocked) {
+            const QPointer<SshTransferDialog> guarded(dialog);
+            files_->lookup(reference, *target, [guarded](DocumentReply reply) {
+                if (guarded && reply.result.ok && reply.password) guarded->setPassword(std::move(*reply.password));
+            });
+        }
+        dialog->open();
+    });
 }

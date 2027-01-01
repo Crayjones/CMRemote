@@ -65,11 +65,12 @@ add_library(rm_frontend STATIC
     app/SessionFullscreenController.cpp app/SessionFullscreenController.h app/FullscreenWindow.cpp app/FullscreenWindow.h app/ReconnectOverlay.cpp app/ReconnectOverlay.h
     app/Credentials.cpp app/Credentials.h app/ui/CredentialsDialog.ui
     app/SshCredentialsDialog.cpp app/SshCredentialsDialog.h app/ui/SshCredentialsDialog.ui
-    app/SshWorker.cpp app/SshWorker.h core/include/SshEventSink.h
+    app/FileBrowser.cpp app/FileBrowser.h app/RemoteFiles.h
+    app/SshWorker.cpp app/SshWorker.h app/SshTunnel.cpp app/SshTunnel.h app/TunnelRoute.cpp app/TunnelRoute.h core/include/SshEventSink.h
     app/VncWorker.cpp app/VncWorker.h app/VncArdAuthentication.cpp app/VncArdAuthentication.h app/VncSocket.cpp app/VncSocket.h app/VncCertificates.cpp app/VncCertificates.h app/VncCertificateDialog.cpp app/VncCertificateDialog.h
     app/VncGraphics.cpp app/VncGraphics.h app/VncDesktopView.cpp app/VncDesktopView.h
     app/VncAuthentication.cpp app/VncAuthentication.h app/VncCredentialsDialog.cpp app/VncCredentialsDialog.h app/ui/VncCredentialsDialog.ui
-    app/SshHostKeyStore.cpp app/SshHostKeyStore.h app/SshHostKeyService.cpp app/SshHostKeyService.h app/SshHostKeyDialog.cpp app/SshHostKeyDialog.h
+    app/SshHostKeyStore.cpp app/SshHostKeyStore.h app/SshHostKeyService.cpp app/SshHostKeyService.h app/SshHostKeyDialog.cpp app/SshHostKeyDialog.h app/SshHostKeyReview.cpp app/SshHostKeyReview.h
     app/AtomicFile.cpp app/AtomicFile.h app/DocumentStore.cpp app/DocumentStore.h
     app/ConnectionCrypto.cpp app/ConnectionCrypto.h app/ConnectionImport.cpp app/ConnectionImport.h app/ExportDialog.cpp app/ExportDialog.h app/ExternalTools.cpp app/ExternalTools.h app/SshTransferDialog.cpp app/SshTransferDialog.h app/ConnectionXml.cpp app/ConnectionXml.h
     app/ConnectionMetadata.cpp app/ConnectionMetadata.h
@@ -116,13 +117,18 @@ install(TARGETS RemoteManager BUNDLE DESTINATION . RUNTIME DESTINATION bin)
 if(RM_BUILD_TESTS)
     enable_testing()
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    foreach(test vnc_graphics vnc_input vnc_sessions vnc_credentials vnc_certificates vnc_ard vnc_worker winrm_sessions)
+    # Pseudo-terminals stand in for serial ports; Windows has none that a test can open by name.
+    if(UNIX)
+        set(RM_UNIX_TESTS serial_sessions)
+    endif()
+    foreach(test vnc_graphics vnc_input vnc_sessions vnc_credentials vnc_certificates vnc_ard vnc_worker winrm_sessions telnet_sessions ssh_tunnels file_sessions ${RM_UNIX_TESTS})
         add_executable(${test}_test tests/${test}.cpp)
         target_link_libraries(${test}_test PRIVATE rm_frontend Qt6::Test)
         add_test(NAME ${test} COMMAND ${test}_test)
         set_tests_properties(${test} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     endforeach()
     target_link_libraries(winrm_sessions_test PRIVATE OpenSSL::SSL)
+    target_link_libraries(file_sessions_test PRIVATE OpenSSL::SSL)
     add_executable(vnc_integration tests/vnc_integration.cpp)
     # Explicit TigerVNC fixture runner (scripts/vnc-fixture.py client); never part of CTest.
     add_executable(vnc_fixture_test tests/vnc_fixture.cpp)
@@ -255,6 +261,10 @@ if(RM_BUILD_TESTS)
         target_link_libraries(rdp_security_test PRIVATE rm_frontend Qt6::Test)
         add_test(NAME rdp_security COMMAND rdp_security_test)
         set_tests_properties(rdp_security PROPERTIES TIMEOUT 30)
+        add_executable(rdp_certificates_test tests/rdp_certificates.cpp)
+        target_link_libraries(rdp_certificates_test PRIVATE rm_frontend Qt6::Test OpenSSL::SSL)
+        add_test(NAME rdp_certificates COMMAND rdp_certificates_test)
+        set_tests_properties(rdp_certificates PROPERTIES TIMEOUT 120)
         add_executable(rdp_input_queue_test tests/rdp_input_queue.cpp)
         target_link_libraries(rdp_input_queue_test PRIVATE rm_frontend Qt6::Test)
         add_test(NAME rdp_input_queue COMMAND rdp_input_queue_test)
@@ -268,7 +278,7 @@ if(RM_BUILD_TESTS)
         # Explicit opt-in runner supplies an owned server and ephemeral credentials.
     endif()
     if(APPLE)
-        foreach(target auto_update_test vnc_integration vnc_sessions_test winrm_sessions_test terminal_test terminal_appearance_test ssh_integration ssh_sessions_test qt_smoke property_grid_test document_shell_test xml_storage_test connection_moves_test multiple_files_test password_editing_test rdp_integration rdp_session_integration performance_client)
+        foreach(target auto_update_test vnc_integration vnc_sessions_test winrm_sessions_test file_sessions_test telnet_sessions_test serial_sessions_test ssh_tunnels_test terminal_test terminal_appearance_test ssh_integration ssh_sessions_test qt_smoke property_grid_test document_shell_test xml_storage_test connection_moves_test multiple_files_test password_editing_test rdp_integration rdp_session_integration performance_client)
             if(TARGET ${target})
                 target_sources(${target} PRIVATE tests/NativeTestWindow.mm)
                 target_link_libraries(${target} PRIVATE "-framework AppKit")

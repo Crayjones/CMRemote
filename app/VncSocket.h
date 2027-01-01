@@ -13,6 +13,9 @@ using VncSocketHandle = std::uintptr_t;
 using VncSocketHandle = int;
 #endif
 VncSocketHandle invalidVncSocket();
+// Windows programs start networking themselves. Qt does on its first use of the network, which may
+// never come: call this before any other socket or name lookup. Does nothing elsewhere.
+void startNetworking();
 
 // Makes a GUI-side signal visible to a thread blocked in waitVncSocket.
 class VncWake final {

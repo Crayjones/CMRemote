@@ -98,9 +98,10 @@ private slots:
             QCOMPARE(flag(s, FreeRDP_IgnoreCertificate), policy == "always");
             QVERIFY(!flag(s, FreeRDP_AutoAcceptCertificate)); QVERIFY(!flag(s, FreeRDP_AutoDenyCertificate));
         }
-        QCOMPARE(rdpCertificateDecision("warn"), RdpCertificateDecision::Session);
+        QCOMPARE(rdpCertificateDecision("warn"), RdpCertificateDecision::Ask);
         QCOMPARE(rdpCertificateDecision("required"), RdpCertificateDecision::Reject);
-        QCOMPARE(rdpCertificateDecision("always"), RdpCertificateDecision::Session);
+        QCOMPARE(rdpCertificateDecision("always"), RdpCertificateDecision::Accept);
+        QCOMPARE(rdpCertificateDecision("unexpected"), RdpCertificateDecision::Reject);
         // Unsupported values are rejected by profile validation before a connection.
         RdpOptions invalid; invalid.serverAuth = "unexpected";
         auto s = fresh(); QVERIFY(!applyRdpSecurity(s.get(), invalid));
@@ -323,16 +324,15 @@ private slots:
         QCOMPARE(effective(*reopened->projection()).value("server_auth").toString(), QString("always"));
         QCOMPARE(effective(*reopened->projection()).value("clipboard").toBool(true), false);
     }
-    void existingFilesUseSessionCertificateAcceptance() {
-        // Old files retain the warn value for XML compatibility; certificate
-        // callbacks accept for this session without prompting or storing trust.
+    void existingFilesAskAboutUnverifiedCertificates() {
+        // mRemoteNG's WarnOnFailedAuth, and files that never set the value, ask.
         const Secret master(QByteArray("Password"));
         for (const QByteArray& attributes : {QByteArray(), QByteArray("UseCredSsp=\"true\" RDPAuthenticationLevel=\"WarnOnFailedAuth\"")}) {
             auto parsed = ConnectionXml::read(xml(attributes), &master); QVERIFY(parsed);
             const auto e = effective(*parsed->projection());
             QVERIFY2(e.value("unsupported").toArray().isEmpty(), QJsonDocument(e.value("unsupported").toArray()).toJson().constData());
             QCOMPARE(e.value("security_protocol").toString(), QString("auto")); QCOMPARE(e.value("server_auth").toString(), QString("warn"));
-            QCOMPARE(rdpCertificateDecision(sessionTarget(e).options.serverAuth), RdpCertificateDecision::Session);
+            QCOMPARE(rdpCertificateDecision(sessionTarget(e).options.serverAuth), RdpCertificateDecision::Ask);
             QVERIFY(e.value("use_credssp").toBool()); QCOMPARE(e.value("idle_minutes").toInt(), 0);
             QCOMPARE(e.value("gateway_usage").toString(), QString("never")); QCOMPARE(e.value("gateway_port").toInt(), 443);
             QCOMPARE(e.value("gateway_credentials").toString(), QString("same"));

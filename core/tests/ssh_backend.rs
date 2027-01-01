@@ -50,7 +50,7 @@ fn sshAuthHandoffKeepsCoreRolesAndLogsSecretFree() {
     core.load_document(r#"{"schema_version":2,"profiles":[]}"#).unwrap();
     let before = core.stored_document();
     let target = ffi::SshTarget { host: "localhost".into(), port: 22, username: "TEAM\\literal".into(),
-        auth: "password".into(), key_path: String::new() };
+        auth: "password".into(), key_path: String::new(), sftp: false };
     let info = core.open_temporary_ssh_session(&target, true).unwrap();
     let auth = ssh::password_auth(b"synthetic-session-password".to_vec()).unwrap();
     assert_eq!(format!("{auth:?}"), "Authentication([REDACTED])");

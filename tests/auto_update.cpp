@@ -24,6 +24,11 @@ namespace {
 const QString Newer = "999.0.0";
 const QString Downloads = "https://github.com/Crayjones/CMRemote/releases/download/v999.0.0/";
 QString packageName(const QString& version = Newer) { return "CMRemote-" + version + "-linux-x86_64.appimage"; }
+#ifdef Q_OS_WIN // the helper there is the real setup program, which asks for administrator rights
+#define NEEDS_APPIMAGE_HELPER QSKIP("Installs an AppImage")
+#else
+#define NEEDS_APPIMAGE_HELPER do {} while (false)
+#endif
 // The smallest file the AppImage helper accepts: ELF magic with the type-2 AppImage marker.
 QByteArray appImage(const QByteArray& payload) { return QByteArray("\x7f" "ELF" "\x02\x01\x01\x00" "AI\x02", 11) + payload; }
 QString sha(const QByteArray& bytes) { return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()); }
@@ -165,7 +170,9 @@ private slots:
         const auto pending = record(f.updates() + "/pending.json");
         QCOMPARE(pending.value("version").toString(), Newer); QCOMPARE(pending.value("sha256").toString(), sha(bytes));
         QCOMPARE(pending.value("size").toInteger(), qint64(bytes.size()));
+#ifndef Q_OS_WIN // %APPDATA% is private through its inherited permissions
         QCOMPARE(QFileInfo(f.updates()).permissions() & (QFile::ReadGroup | QFile::ReadOther | QFile::WriteOther), QFileDevice::Permissions());
+#endif
         QVERIFY(!QFile::exists(f.updates() + "/" + packageName() + ".part"));
         QCOMPARE(read(f.target()), appImage("old version"));
     }
@@ -275,6 +282,7 @@ private slots:
         QVERIFY(logged(log, "another CMRemote window manages updates")); QVERIFY(!second.offered());
     }
     void committedHelperReplacesOnlyTheTargetAfterExit() {
+        NEEDS_APPIMAGE_HELPER;
         Fixture f; const auto bytes = appImage("installed");
         Parent parent;
         auto options = f.options(f.publish(Newer, {{packageName(), bytes}})); options.parentPid = parent.pid();
@@ -304,6 +312,7 @@ private slots:
         QCOMPARE(entries(f.updates()).filter("session-"), QStringList());
     }
     void uncommittedHelperExitsWithoutInstalling() {
+        NEEDS_APPIMAGE_HELPER;
         Fixture f;
         Parent parent;
         auto options = f.options(f.publish(Newer, {{packageName(), appImage("never")}})); options.parentPid = parent.pid();
@@ -319,6 +328,7 @@ private slots:
         QVERIFY(QFile::exists(f.updates() + "/" + packageName())); // still pending for the next quit
     }
     void helperFailureKeepsTheOldVersionAndIsReportedOnce() {
+        NEEDS_APPIMAGE_HELPER;
         Fixture f;
         Parent parent;
         const auto source = f.publish(Newer, {{packageName(), appImage("broken")}});
@@ -356,6 +366,7 @@ private slots:
         }
     }
     void refusedCopyKeepsCMRemoteOpenAndChangesNothing() {
+        NEEDS_APPIMAGE_HELPER;
         Fixture f;
         Parent parent;
         auto options = f.options(f.publish(Newer, {{packageName(), appImage("refused")}})); options.parentPid = parent.pid();
@@ -375,6 +386,7 @@ private slots:
         QVERIFY(!QFile::exists(f.updates() + "/result.json"));
     }
     void readyPromptInstallsOnlyWhenTheUserChooses() {
+        NEEDS_APPIMAGE_HELPER;
         Fixture f; const auto bytes = appImage("from window");
         Parent parent;
         auto options = f.options(f.publish(Newer, {{packageName(), bytes}})); options.parentPid = parent.pid();

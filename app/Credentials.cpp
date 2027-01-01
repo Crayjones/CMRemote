@@ -10,6 +10,8 @@ QDialog* PromptCredentialProvider::request(QWidget* parent, const CredentialRequ
     ui.endpointLabel->setTextFormat(Qt::PlainText); ui.endpointLabel->setText(target.endpoint);
     ui.usernameEdit->setText(target.username); ui.usernameEdit->setEnabled(target.usernameEditable);
     ui.domainEdit->setText(target.domain); ui.domainEdit->setEnabled(target.usernameEditable);
+    ui.domainEdit->setVisible(target.protocol != "ftp");
+    if (target.protocol == "ftp") ui.usernameEdit->setPlaceholderText("Username");
     ui.clipboardCheck->setVisible(target.clipboardOption);
     ui.saveCheck->setVisible(target.saveOption);
     QObject::connect(ui.saveCheck, &QCheckBox::toggled, dialog, [ui](bool save) {

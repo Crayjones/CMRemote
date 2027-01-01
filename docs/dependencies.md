@@ -15,7 +15,7 @@ CMRemote is licensed **GPL-2.0-or-later**; see [`LICENSE`](../LICENSE). Packages
 | Qt Advanced Docking System | 5.1.1, vendored with local patches | Dockable, tabbed and pinnable Connections/Config/Notifications panes; LGPL-2.1-or-later |
 | Qt Property Browser (qttools `src/shared/qtpropertybrowser`) | Qt 6.12.0, vendored unchanged | The Config pane's QtTreePropertyBrowser; LGPL-3.0-only / GPL-2.0-only / GPL-3.0-only / commercial, as Qt |
 | Rust | 1.100.0 | Compiler/toolchain; MIT OR Apache-2.0, with toolchain third-party notices |
-| serde | 1.0.228 | JSON model serialization; MIT OR Apache-2.0 |
+| serde | 1.0.230 | JSON model serialization; MIT OR Apache-2.0 |
 | serde_json | 1.0.151 | Password-free metadata and SSH trust codec; MIT OR Apache-2.0 |
 | uuid | 1.27.0 | Stable IDs; MIT OR Apache-2.0 |
 | tempfile | 3.23.0 | Temporary Rust test fixtures; MIT OR Apache-2.0 |
@@ -97,7 +97,7 @@ This code dynamically links Qt. An LGPL distribution generally needs the appropr
 | Dependency | Version | Purpose / license |
 |---|---|---|
 | russh | 0.65.4 | SSH2 transport; Apache-2.0 |
-| Tokio | 1.48.0 | Worker runtime; MIT |
+| Tokio | 1.51.8 | Worker runtime; MIT |
 | ring | 0.17.14 | Selected russh crypto backend; Apache-2.0 AND ISC, with bundled third-party notices |
 | libc | 0.2.190 | Direct Unix dependency for nonblocking/no-follow key-file opens; MIT OR Apache-2.0 |
 | libghostty-vt | 1.1.0 | Embedded terminal emulation, static library; MIT, with bundled third-party notices |
@@ -117,7 +117,7 @@ The Linux development image includes `openssh-client` only as test tooling for s
 
 Packaging stages the checked installed libghostty-vt MIT notice, the notices of the code bundled in it (simdutf, Highway, wuffs, uucode, Zig) and every locked Rust notice set under the artifact's third-party directory. The libghostty-vt SDK headers/static archive are not runtime package dependencies. Relocated macOS ARM64 and Linux ARM64 development artifacts passed static symbol/notice audits with the former libvterm and shipping startup checks; the relocated runtime checks were repeated with libghostty-vt. macOS also passed ad-hoc signature and contained dyld-resolution checks; Linux passed SDK-masked, network-disabled artifact-local runtime/crypto and XCB RHI checks. These probes do not test packaged SSH-to-server networking. Windows, AMD64 and Wayland SSH remain untested. Appearance preferences use existing Qt Widgets/JSON and AtomicFile APIs with no new dependency. alacritty_terminal is not used; the user's libghostty-vt choice supersedes that earlier proposal. See [validation receipts and limits](validation.md). Redistribution remains blocked by the undecided project license and unresolved original-icon rights.
 
-Primary sources: [russh archive](https://static.crates.io/crates/russh/russh-0.65.4.crate), [Tokio archive](https://static.crates.io/crates/tokio/tokio-1.48.0.crate), [ring archive](https://static.crates.io/crates/ring/ring-0.17.14.crate), [official libghostty-vt archive](https://release.files.ghostty.org/libghostty-vt/1.1.0/libghostty-vt-1.1.0.tar.gz), the exact revision notice URLs in `dependencies.lock.json`, and each locked crate's manifest/build script.
+Primary sources: [russh archive](https://static.crates.io/crates/russh/russh-0.65.4.crate), [Tokio archive](https://static.crates.io/crates/tokio/tokio-1.51.8.crate), [ring archive](https://static.crates.io/crates/ring/ring-0.17.14.crate), [official libghostty-vt archive](https://release.files.ghostty.org/libghostty-vt/1.1.0/libghostty-vt-1.1.0.tar.gz), the exact revision notice URLs in `dependencies.lock.json`, and each locked crate's manifest/build script.
 
 ## Embedded WinRM dependencies — T77, 2026-12-30
 
@@ -170,3 +170,21 @@ The first command fetches only audit material into `.dev/macos/downloads`, not a
 - [cxx](https://github.com/dtolnay/cxx), [Rust distribution](https://static.rust-lang.org/dist/), [Rust licenses](https://www.rust-lang.org/policies/licenses).
 - [OpenSSL source/license](https://github.com/openssl/openssl), [zlib](https://zlib.net/), [CMake](https://cmake.org/), [Ninja](https://github.com/ninja-build/ninja).
 - [russh](https://github.com/warp-tech/russh), [libghostty-vt](https://lib.ghostty.org/vt/), [LibVNCServer/LibVNCClient license](https://github.com/LibVNC/libvncserver/blob/LibVNCServer-0.9.15/COPYING).
+
+## Files and serial ports — T81/T82, 2026-12-31
+
+| Dependency | Version | Purpose / license |
+|---|---|---|
+| russh-sftp | 4.0.0 | SFTP client on a russh channel; Apache-2.0 |
+| suppaftp | 13.1.0 | FTP client commands, listings and TLS; MIT OR Apache-2.0 |
+| serial2-tokio | 0.1.28 | Serial ports; BSD-2-Clause OR Apache-2.0 |
+
+suppaftp is built with `tokio-rustls-ring`, so FTP uses the same TLS code as WinRM. Its `deprecated` feature provides implicit TLS. russh-sftp 2.3.0 was tried first; it reads one block at a time, which is slow over long distances.
+
+These crates need tokio-util 0.7.20, which needs a newer Tokio: 1.48.0 became 1.51.8. That version also fixes RUSTSEC-2026-0386. serde moved to 1.0.230 because 1.0.229 was withdrawn. On 2026-12-31 the OSV database listed no open advisory for the three crates; suppaftp's RUSTSEC-2026-0271 was fixed in 10.0.2.
+
+Evidence, 2026-12-31: SFTP passed against OpenSSH. FTP passed the same scenario against vsftpd, ProFTPD, Pure-FTPd and pyftpdlib on Linux, in nine setups: explicit and implicit TLS, TLS 1.3 only, required TLS session reuse, no encryption, one connection per user, and a server without EPSV and MLSD that announces a private address. IIS and FileZilla Server have not been tested.
+
+serial2 on Windows turns DTR and RTS off, and uses an RS-485 mode for RTS/CTS (serial2-rs issues 70 and 74, both open). `core/src/serial.rs` therefore sets these signals through the crate's `windows` feature, with the values PuTTY and .NET use. Its `unix` feature lets all settings go in one write, which macOS needs for speeds outside its list.
+
+Serial evidence, 2026-12-31: pseudo-terminals on macOS and Linux; the built-in debug port of a Mac at six speeds from 74880 to 921600; and a virtual COM port in Wine 10, where sending, DTR, RTS, break and all three flow control settings worked. Wine does not support the kind of read wait that the crate uses, so reading on Windows is untested. No physical device has been connected.

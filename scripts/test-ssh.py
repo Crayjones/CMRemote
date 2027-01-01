@@ -17,7 +17,7 @@ from docker import ROOT, configuration
 from env import environment
 
 CASES = ('savedSshPasswordThroughShell', 'savedSshEncryptedKeyThroughShell', 'temporarySshThroughShell',
-         'sshHostKeysAcceptedWithoutPromptThroughShell', 'sshShellVimUnicodeAndResizeThroughShell', 'sshIndependentSessionsAndCancellationThroughShell',
+         'sshHostKeysAreAskedAboutThroughShell', 'sshShellVimUnicodeAndResizeThroughShell', 'sshIndependentSessionsAndCancellationThroughShell',
          'sshControlShortcutsThroughShell', 'sshSessionZoomThroughShell', 'sshScrollbackDragSelectionThroughShell', 'sshIndexedColorsThroughShell',
          'sshScpUploadThroughTransferDialog', 'sshRemoteCopyThroughShell')
 
@@ -101,7 +101,9 @@ def main():
                 else: result = subprocess.run([str(build / 'app/ssh_integration'), case], env=run_env, capture_output=True, text=True, timeout=180)
                 output = checked_output(result.stdout + result.stderr, hidden); print(output); outputs.append(output)
                 (build / 'ssh-integration.log').write_text('\n'.join(outputs))
-                if result.returncode or not runner('test-native').accepted_report(output): raise RuntimeError('SSH production acceptance failed')
+                # The offscreen platform has no GPU drawing, and Qt says so for every window; SSH needs none.
+                report = output.replace('QRhiWidget: QRhi is not supported on this platform.', '') if args.platform == 'offscreen' else output
+                if result.returncode or not runner('test-native').accepted_report(report): raise RuntimeError('SSH production acceptance failed')
             finally:
                 if created:
                     removed = subprocess.run(docker + ['rm', '-f', name], env=env, capture_output=True, text=True)

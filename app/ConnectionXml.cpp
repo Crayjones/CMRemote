@@ -40,6 +40,9 @@ struct Node {
         for (auto& a : attributes) if (a.uri.isEmpty() && a.name == name) { a.value = value; return; }
         attributes.push_back({name, {}, value});
     }
+    void removeAttribute(const QString& name) {
+        attributes.erase(std::remove_if(attributes.begin(), attributes.end(), [&](const auto& a) { return a.uri.isEmpty() && a.name == name; }), attributes.end());
+    }
     bool profile() const { return kind == Element && name == "Node" && uri.isEmpty(); }
 };
 struct Tree { Node root; std::vector<Node> before, after; };
@@ -244,15 +247,20 @@ bool association(const Node& root, const ConnectionBindings& bindings, const QSt
     return committed && committed->sameAccount(target) && owner && ConnectionMetadata::matches(bindings, root.attribute("RmFileId"),
         consumer, owner->id, owner->attribute("Password").toLatin1(), target);
 }
-bool privateKeySsh(const std::vector<const Node*>& path);
-// A binding is held, not dropped, while its connection uses SSH private-key sign-in:
-// that account never uses a password, so nothing is released, and an in-app switch
-// back to a password account can follow it like any other protocol change.
-bool held(const Node& root, const ConnectionBinding& record) {
-    std::vector<const Node*> nodes; if (!path(root, record.consumer, nodes) || !privateKeySsh(nodes)) return false;
-    const auto* owner = passwordOwner(nodes);
+bool samePassword(const Node* owner, const ConnectionBinding& record) {
     return owner && owner->id == record.owner &&
         QCryptographicHash::hash(QByteArray::fromBase64(owner->attribute("Password").toLatin1()), QCryptographicHash::Sha256) == record.passwordHash;
+}
+std::optional<SessionTarget> passwordlessEndpoint(const std::vector<const Node*>& path);
+// A binding is held, not dropped, while its connection uses SSH private-key sign-in, Telnet
+// or RAW: that connection never uses a password, so nothing is released, and an in-app switch
+// back to a password account can follow it like any other protocol change. In-app edits move the
+// record's host and port along (followAccountEdits), so a difference means that the file was
+// changed elsewhere, which must not lead the password to another server.
+bool held(const Node& root, const ConnectionBinding& record) {
+    std::vector<const Node*> nodes; if (!path(root, record.consumer, nodes)) return false;
+    const auto endpoint = passwordlessEndpoint(nodes);
+    return endpoint && endpoint->host == record.target.host && endpoint->port == record.target.port && samePassword(passwordOwner(nodes), record);
 }
 bool canary(const Node& root, const Secret& master, quint32 iterations, const ConnectionXml::Canceled& canceled) {
     if (stopped(canceled)) return false;
@@ -288,7 +296,9 @@ bool rekeyable(const Node& node, bool root, const ConnectionXml::Canceled& cance
         result.insert("InheritDescription"); result.insert("InheritUseConsoleSession");
         for (const auto& name : {"RmHostInherited", "RmResolution", "RmResolutionInherited", "RmSshAuth", "RmSshKeyPath", "RmSshAuthInherited", "RmSshKeyPathInherited",
                                  "RmRdpSecurity", "RmRdpSecurityInherited", "RmGatewayPort", "RmGatewayPortInherited", "RmSharedFolder", "RmSharedFolderInherited",
-                                 "RmFullResolution", "RmFullResolutionInherited", "RmScaleFactor", "RmScaleFactorInherited", "RmWinrmHttps", "RmWinrmHttpsInherited"}) result.insert(name);
+                                 "RmFullResolution", "RmFullResolutionInherited", "RmScaleFactor", "RmScaleFactorInherited", "RmWinrmHttps", "RmWinrmHttpsInherited",
+                                 "RmLocalEcho", "RmLocalEchoInherited", "RmProtocol", "RmSerialSpeed", "RmSerialSpeedInherited", "RmSerialFormat", "RmSerialFormatInherited",
+                                 "RmSerialFlow", "RmSerialFlowInherited", "RmFtpSecurity", "RmFtpSecurityInherited"}) result.insert(name);
         return result;
     }();
     for (const auto& a : node.attributes) {
@@ -304,7 +314,7 @@ bool rekeyable(const Node& node, bool root, const ConnectionXml::Canceled& cance
 struct Field {
     const char *key, *attribute, *inherit;
     enum Kind { String, Boolean, Protocol, Port, Colors, Resolution, SshAuth, KeyPath,
-        SecurityProtocol, ServerAuth, Minutes, GatewayUsage, GatewayPort, GatewayCredentials, Sound, SmartSize, ScaleFactor } kind;
+        SecurityProtocol, ServerAuth, Minutes, GatewayUsage, GatewayPort, GatewayCredentials, Sound, SmartSize, ScaleFactor, SerialSpeed, SerialFormat, SerialFlow, FtpSecurity } kind;
 };
 const Field Fields[] = {
     {"protocol", "Protocol", "InheritProtocol", Field::Protocol}, {"host", "Hostname", "RmHostInherited", Field::String},
@@ -324,6 +334,11 @@ const Field Fields[] = {
     {"smart_size", "VNCSmartSizeMode", "InheritVNCSmartSizeMode", Field::SmartSize},
     // mRemoteNG's PowerShell protocol has no HTTPS setting.
     {"winrm_https", "RmWinrmHttps", "RmWinrmHttpsInherited", Field::Boolean},
+    // mRemoteNG leaves RAW's local echo to the PuTTY session.
+    {"local_echo", "RmLocalEcho", "RmLocalEchoInherited", Field::Boolean},
+    {"serial_speed", "RmSerialSpeed", "RmSerialSpeedInherited", Field::SerialSpeed}, {"serial_format", "RmSerialFormat", "RmSerialFormatInherited", Field::SerialFormat},
+    {"serial_flow", "RmSerialFlow", "RmSerialFlowInherited", Field::SerialFlow}, {"ftp_security", "RmFtpSecurity", "RmFtpSecurityInherited", Field::FtpSecurity},
+    {"ssh_tunnel", "SSHTunnelConnectionName", "InheritSSHTunnelConnectionName", Field::String},
     // RDP security/gateway (I.rdpsecurity). Native mRemoteNG attributes where they exist.
     {"security_protocol", "RmRdpSecurity", "RmRdpSecurityInherited", Field::SecurityProtocol},
     {"server_auth", "RDPAuthenticationLevel", "InheritRDPAuthenticationLevel", Field::ServerAuth},
@@ -363,6 +378,12 @@ const std::vector<NativeChoice>& nativeChoices(Field::Kind kind) {
     default: return none;
     }
 }
+// Choices saved under their own names; the first one is the default.
+const QStringList& namedChoices(Field::Kind kind) { return kind == Field::SerialFormat ? serialFormats() : kind == Field::FtpSecurity ? ftpSecurities() : serialFlows(); }
+// Protocols that mRemoteNG does not have. It reads the native type; RmProtocol tells CMRemote
+// the real one, for as long as the native type is still the one saved with it.
+struct OwnProtocol { const char *model, *marker, *native; };
+const OwnProtocol OwnProtocols[] = {{"serial", "Serial", "RAW"}, {"sftp", "SFTP", "SSH2"}, {"ftp", "FTP", "RAW"}};
 const char* choiceReason(Field::Kind kind) {
     return kind == Field::ServerAuth ? "authentication" : kind == Field::SecurityProtocol || kind == Field::SmartSize ? "preferences" :
         kind == Field::Sound ? "redirection" : "gateway";
@@ -406,15 +427,27 @@ QJsonValue fieldValue(const Node& node, const Field& field, QJsonArray& reasons)
             bool https = false; if (!trimmed.isEmpty() && !boolean(trimmed, https)) { reason(reasons, "preferences"); return true; }
             return https;
         }
+        if (QString::fromLatin1(field.attribute) == "RmLocalEcho") {
+            bool echo = true; if (!trimmed.isEmpty() && !boolean(trimmed, echo)) { reason(reasons, "preferences"); return true; }
+            return echo;
+        }
         // mRemoteNG defaults UseCredSsp to true; other absent/invalid RDP bools are false.
         if (QString::fromLatin1(field.attribute) == "UseCredSsp" && trimmed.isEmpty()) return true;
         return nativeBoolean(value); // original absent/invalid RDP bool default = false
-    case Field::Protocol:
+    case Field::Protocol: {
+        const auto ownProtocol = [&](const char* native, const char* model) -> QJsonValue {
+            const auto marker = node.attribute("RmProtocol"); if (marker.isEmpty()) return model;
+            for (const auto& own : OwnProtocols) if (marker == own.marker) return QString::fromLatin1(own.native) == native ? own.model : model;
+            reason(reasons, "protocol"); return "unsupported"; // one that a newer version added
+        };
         if (trimmed.isEmpty() || trimmed == "RDP" || trimmed == "0") return "rdp";
-        if (trimmed == "SSH2" || trimmed == "3") return "ssh";
+        if (trimmed == "SSH2" || trimmed == "3") return ownProtocol("SSH2", "ssh");
         if (trimmed == "VNC" || trimmed == "1") return "vnc";
         if (trimmed == "PowerShell" || trimmed == "10") return "winrm";
+        if (trimmed == "Telnet" || trimmed == "4") return "telnet";
+        if (trimmed == "RAW" || trimmed == "6") return ownProtocol("RAW", "raw");
         reason(reasons, "protocol"); return "unsupported";
+    }
     case Field::Port: {
         bool ok = false; const auto port = trimmed.toInt(&ok);
         if (ok && port > 0 && port <= 65535) return port;
@@ -445,6 +478,18 @@ QJsonValue fieldValue(const Node& node, const Field& field, QJsonArray& reasons)
         bool ok = false; const auto scale = trimmed.toInt(&ok);
         if (ok && (scale == 0 || (scale >= 100 && scale <= 500))) return scale;
         reason(reasons, "preferences"); return 0;
+    }
+    case Field::SerialSpeed: {
+        if (trimmed.isEmpty()) return 9600;
+        bool ok = false; const auto speed = trimmed.toInt(&ok);
+        if (ok && speed > 0 && speed <= MaxSerialSpeed) return speed;
+        reason(reasons, "preferences"); return 9600;
+    }
+    case Field::SerialFormat: case Field::FtpSecurity: case Field::SerialFlow: {
+        const auto& names = namedChoices(field.kind);
+        if (names.contains(trimmed)) return trimmed;
+        if (!trimmed.isEmpty()) reason(reasons, "preferences");
+        return names.front();
     }
     case Field::GatewayPort: {
         if (trimmed.isEmpty()) return 443;
@@ -478,7 +523,7 @@ std::optional<SessionTarget> account(const std::vector<const Node*>& path) {
     };
     SessionTarget target; target.protocol = value("protocol").toString(); target.host = value("host").toString();
     target.port = quint16(value("port").toInt()); target.username = value("username").toString();
-    if (target.protocol == "ssh") {
+    if (sshProtocol(target.protocol)) {
         target.sshAuth = value("ssh_auth").toString(); target.sshKeyPath = value("ssh_key_path").toString();
         if (!reasons.isEmpty() || target.sshAuth != "password") return std::nullopt;
         return normalizeSshTarget(target);
@@ -488,19 +533,28 @@ std::optional<SessionTarget> account(const std::vector<const Node*>& path) {
         if (!reasons.isEmpty()) return std::nullopt;
         target.username.clear(); return normalizeVncTarget(target);
     }
+    if (target.protocol == "ftp") {
+        target.ftpSecurity = value("ftp_security").toString();
+        return reasons.isEmpty() ? normalizeFtpTarget(target) : std::nullopt;
+    }
     if (target.protocol != "rdp" && target.protocol != "winrm") return std::nullopt;
     target.domain = value("domain").toString(); target.winrmHttps = target.protocol == "winrm" && value("winrm_https").toBool();
     if (!reasons.isEmpty()) return std::nullopt;
     return normalizeSessionTarget(target);
 }
-bool privateKeySsh(const std::vector<const Node*>& path) {
-    if (path.empty() || path.back()->attribute("Type") != "Connection") return false;
+// The host and port of a connection that signs in without a password.
+std::optional<SessionTarget> passwordlessEndpoint(const std::vector<const Node*>& path) {
+    if (path.empty() || path.back()->attribute("Type") != "Connection") return std::nullopt;
     QJsonArray reasons;
     const auto value = [&](const char* key) {
         for (const auto& field : Fields) if (QString::fromLatin1(field.key) == key) return fieldValue(source(path, field, reasons), field, reasons);
         return QJsonValue();
     };
-    return value("protocol").toString() == "ssh" && value("ssh_auth").toString() == "private_key" && reasons.isEmpty();
+    const auto protocol = value("protocol").toString();
+    if (!passwordlessProtocol(protocol) && (!sshProtocol(protocol) || value("ssh_auth").toString() != "private_key")) return std::nullopt;
+    // Telnet's rules check only the host and port, and write the host as every protocol does.
+    SessionTarget target; target.protocol = "telnet"; target.host = value("host").toString(); target.port = quint16(value("port").toInt());
+    return reasons.isEmpty() ? normalizeTelnetTarget(target) : std::nullopt;
 }
 QString criticalValue(const std::vector<const Node*>& nodes, const char* attribute, QJsonArray& reasons) {
     const Field field{"", attribute, "", Field::String};
@@ -527,11 +581,15 @@ bool inactiveAttribute(const QString& protocol, QString name) {
     // VNC shares text through the same Clipboard setting as RDP.
     if (protocol == "vnc" && (name == "RedirectClipboard" || name == "InheritRedirectClipboard")) return false;
     if (protocol == "winrm" && (name == "Domain" || name == "InheritDomain")) return false;
-    if ((protocol == "ssh" || protocol == "vnc" || protocol == "winrm") && inactiveSshAttribute(name)) return true;
+    if (protocol != "rdp" && supportedProtocol(protocol) && inactiveSshAttribute(name)) return true;
     if (protocol != "winrm" && name.startsWith("RmWinrmHttps")) return true;
+    if (protocol != "raw" && name.startsWith("RmLocalEcho")) return true;
+    if (protocol != "serial" && name.startsWith("RmSerial")) return true;
+    if (protocol != "ftp" && name.startsWith("RmFtpSecurity")) return true;
+    if (protocol == "serial" && (name == "Port" || name == "InheritPort")) return true;
     if (name.startsWith("Inherit")) name.remove(0, 7);
     if (protocol != "vnc" && (name == "VNCViewOnly" || name == "VNCSmartSizeMode")) return true;
-    if (protocol != "vnc" && protocol != "winrm") return false;
+    if (protocol != "vnc" && protocol != "winrm" && protocol != "ftp" && !passwordlessProtocol(protocol)) return false;
     // Username is active: VeNCrypt Plain sends it.
     static const QSet<QString> names{"PuttySession", "RmSshAuth", "RmSshKeyPath", "RmSshAuthInherited", "RmSshKeyPathInherited"};
     return names.contains(name);
@@ -547,7 +605,9 @@ void criticalOptions(const std::vector<const Node*>& nodes, const QString& proto
     // chosen; mRemoteNG writes EC2Region="eu-central-1" on every node, so they stay passive.
     for (const auto& name : {"ExternalCredentialProvider", "ExternalAddressProvider"}) choice(name, {"", "None", "0"}, "provider");
     if (protocol == "rdp") choice("RDGatewayExternalCredentialProvider", {"", "None", "0"}, "provider");
-    for (const auto& name : {"PreExtApp", "PostExtApp", "ExtApp", "StartProgram", "StartProgramWorkDir", "OpeningCommand", "SSHOptions", "SSHTunnelConnectionName"}) empty(name, "command");
+    for (const auto& name : {"PreExtApp", "PostExtApp", "ExtApp", "StartProgram", "StartProgramWorkDir", "OpeningCommand"}) empty(name, "command");
+    // -N asks PuTTY for no shell. Our tunnels never open one; opened by itself, the connection has a terminal.
+    choice("SSHOptions", {"", "-N"}, "command");
     if (protocol == "rdp") {
         // Security protocol, server authentication, CredSSP, load balancing and
         // gateway are mapped fields (I.rdpsecurity). Other alternate logon modes
@@ -662,14 +722,16 @@ QJsonValue defaultValue(const Field& field, const QJsonObject& overrides) {
     switch (field.kind) {
     case Field::String: case Field::KeyPath: return "";
     case Field::SshAuth: return "password";
-    case Field::Boolean: return QStringList{"automatic_resize", "wallpaper", "themes", "font_smoothing", "use_credssp"}.contains(field.key);
+    case Field::Boolean: return QStringList{"automatic_resize", "wallpaper", "themes", "font_smoothing", "use_credssp", "local_echo"}.contains(field.key);
     case Field::Protocol: return "rdp";
     case Field::SecurityProtocol: case Field::ServerAuth: case Field::GatewayUsage: case Field::GatewayCredentials: case Field::Sound: case Field::SmartSize:
         return QString::fromLatin1(nativeChoices(field.kind).front().model);
     case Field::Minutes: case Field::ScaleFactor: return 0;
+    case Field::SerialSpeed: return 9600;
+    case Field::SerialFormat: case Field::FtpSecurity: case Field::SerialFlow: return namedChoices(field.kind).front();
     case Field::GatewayPort: return 443;
     case Field::Port: {
-        return protocolDefaultPort(overrides.value("protocol").toString("rdp"), overrides.value("winrm_https").toBool());
+        return protocolDefaultPort(overrides.value("protocol").toString("rdp"), overrides.value("winrm_https").toBool(), overrides.value("ftp_security") == "implicit");
     }
     case Field::Colors: return 32;
     case Field::Resolution: return overrides.value("protocol") == "vnc" ? "fit" : "1024x768";
@@ -688,10 +750,14 @@ void patchField(Node& node, const Field& field, const QJsonValue& requested, boo
     const auto value = inherited ? defaultValue(field, overrides) : requested;
     QString native;
     switch (field.kind) {
-    case Field::String: case Field::SshAuth: case Field::KeyPath: native = value.toString(); break;
+    case Field::String: case Field::SshAuth: case Field::KeyPath: case Field::SerialFormat: case Field::FtpSecurity: case Field::SerialFlow: native = value.toString(); break;
     case Field::Boolean: native = value.toBool() ? "true" : "false"; break;
     case Field::Protocol: {
-        const auto protocol = value.toString(); native = protocol == "ssh" ? "SSH2" : protocol == "vnc" ? "VNC" : protocol == "winrm" ? "PowerShell" : "RDP"; break;
+        const auto protocol = value.toString(); native = protocol == "ssh" ? "SSH2" : protocol == "vnc" ? "VNC" : protocol == "winrm" ? "PowerShell" :
+            protocol == "telnet" ? "Telnet" : protocol == "raw" ? "RAW" : "RDP";
+        const char* marker = nullptr; for (const auto& own : OwnProtocols) if (protocol == own.model) { native = own.native; marker = own.marker; }
+        if (marker) node.setAttribute("RmProtocol", marker); else node.removeAttribute("RmProtocol");
+        break;
     }
     case Field::Port: native = QString::number(value.toInt()); break;
     case Field::Colors: native = "Colors" + QString::number(value.toInt()) + "Bit"; break;
@@ -711,7 +777,7 @@ void patchField(Node& node, const Field& field, const QJsonValue& requested, boo
             for (const auto& name : option.native) if (!name.isEmpty() && !name.front().isDigit()) { native = name; break; }
         }
         break;
-    case Field::Minutes: case Field::GatewayPort: case Field::ScaleFactor: native = QString::number(value.toInt()); break;
+    case Field::Minutes: case Field::GatewayPort: case Field::ScaleFactor: case Field::SerialSpeed: native = QString::number(value.toInt()); break;
     }
     node.setAttribute(field.attribute, native);
 }
@@ -719,7 +785,7 @@ void patchField(Node& node, const Field& field, const QJsonValue& requested, boo
 // beyond the fields CMRemote edits: a node created here reads in mRemoteNG exactly like its own.
 const std::pair<const char*, const char*> NativeNodeDefaults[] = {
     {"VmId", ""}, {"UseVmId", "false"}, {"UseEnhancedMode", "false"}, {"Panel", "General"}, {"TabColor", ""}, {"ConnectionFrameColor", "None"},
-    {"RdpVersion", "Highest"}, {"SSHTunnelConnectionName", ""}, {"OpeningCommand", ""}, {"SSHOptions", ""}, {"PuttySession", "Default Settings"},
+    {"RdpVersion", "Highest"}, {"OpeningCommand", ""}, {"SSHOptions", ""}, {"PuttySession", "Default Settings"},
     {"RenderingEngine", "EdgeChromium"}, {"RDPAlertIdleTimeout", "false"}, {"EnableDesktopComposition", "false"}, {"DisableFullWindowDrag", "false"},
     {"DisableMenuAnimations", "false"}, {"DisableCursorShadow", "false"}, {"DisableCursorBlinking", "false"}, {"RedirectDiskDrives", "None"},
     {"RedirectDiskDrivesCustom", ""}, {"RedirectPorts", "false"}, {"RedirectPrinters", "false"}, {"RedirectSmartCards", "false"},
@@ -738,7 +804,7 @@ const char* const NativeInheritDefaults[] = {
     "EnableDesktopComposition", "EnvironmentTags", "ExtApp", "ExternalCredentialProvider", "Favorite", "MacAddress", "OpeningCommand",
     "Panel", "PostExtApp", "PreExtApp", "PuttySession", "RDGatewayAccessToken", "RDGatewayExternalCredentialProvider", "RDGatewayPassword",
     "RDGatewayUserViaAPI", "RDPAlertIdleTimeout", "RdpVersion", "RedirectAudioCapture", "RedirectDiskDrives", "RedirectDiskDrivesCustom",
-    "RedirectKeys", "RedirectPorts", "RedirectPrinters", "RedirectSmartCards", "RenderingEngine", "SSHOptions", "SSHTunnelConnectionName",
+    "RedirectKeys", "RedirectPorts", "RedirectPrinters", "RedirectSmartCards", "RenderingEngine", "SSHOptions",
     "SoundQuality", "TabColor", "UseEnhancedMode", "UseRCG", "UseRedirectionServerName", "UseRestrictedAdmin", "UseVmId", "UserField",
     "UserViaAPI", "VNCAuthMode", "VNCColors", "VNCCompression", "VNCEncoding", "VNCProxyIP", "VNCProxyPassword", "VNCProxyPort",
     "VNCProxyType", "VNCProxyUsername", "VmId"};
@@ -1255,12 +1321,18 @@ std::vector<ConnectionBinding> ConnectionXml::boundRecords(const Canceled& cance
     return result;
 }
 bool ConnectionXml::followAccountEdits(const Secret& master, const std::vector<ConnectionBinding>& previouslyBound, const Canceled& canceled) {
-    QStringList followed;
+    QStringList followed; std::vector<ConnectionBinding> moved;
     for (const auto& record : previouslyBound) {
         if (stopped(canceled)) return false;
         std::vector<const Node*> nodes; if (!path(impl_->tree.root, record.consumer, nodes)) continue;
-        const auto target = account(nodes); const auto* owner = passwordOwner(nodes);
-        if (!target || !owner || target->sameAccount(record.target) || owner->id != record.owner) continue;
+        const auto target = account(nodes); if (!samePassword(passwordOwner(nodes), record)) continue;
+        if (!target) {
+            // Without a password sign-in, only the held record's host and port move along.
+            const auto endpoint = passwordlessEndpoint(nodes); if (!endpoint || held(impl_->tree.root, record)) continue;
+            moved.push_back(record); moved.back().target.host = endpoint->host; moved.back().target.port = endpoint->port; continue;
+        }
+        // Unchanged, unless the edit returned from a sign-in without a password to this account.
+        if (impl_->bindings && association(impl_->tree.root, *impl_->bindings, record.consumer, *target)) continue;
         // An in-app edit of the host, port or protocol keeps the password; a
         // different user name (or Windows domain) is a different account. VNC has no
         // user name, so moves to or from VNC keep it as well.
@@ -1268,9 +1340,12 @@ bool ConnectionXml::followAccountEdits(const Secret& master, const std::vector<C
         if (!vnc && target->username != record.target.username) continue;
         const auto windows = [](const SessionTarget& account) { return account.protocol == "rdp" || account.protocol == "winrm"; };
         if (windows(*target) && windows(record.target) && target->domain != record.target.domain) continue;
-        const auto hash = QCryptographicHash::hash(QByteArray::fromBase64(owner->attribute("Password").toLatin1()), QCryptographicHash::Sha256);
-        if (hash != record.passwordHash) continue;
         followed.append(record.consumer);
+    }
+    if (!moved.empty()) {
+        if (!impl_->bindings) return false;
+        auto bindings = *impl_->bindings; bindings.records = boundRecords(canceled); bindings.records.insert(bindings.records.end(), moved.begin(), moved.end());
+        if (!reviewCredentials(master, bindings, canceled)) return false;
     }
     return followed.isEmpty() || authorizeConsumers(master, followed, canceled);
 }

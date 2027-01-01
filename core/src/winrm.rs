@@ -92,9 +92,10 @@ async fn connect(target: &WinrmTarget, password: Option<Secret>, control: &Backe
     let mut config = WinrmConfig { port: Some(target.port), auth_method: AuthMethod::Ntlm, encryption: EncryptionMode::Auto, connect_timeout_secs: STAGE.as_secs(),
         ..if target.https { WinrmConfig::https() } else { WinrmConfig::http() } };
     config.user_agent = Some("CMRemote".into());
+    if !target.via.is_direct() { config.proxy = Some(target.via.url().into()); }
     let mut pin = None;
     if target.https {
-        let certificates = control.guard(STAGE, async { Ok(server_certificates(&target.host, target.port).await) }).await
+        let certificates = control.guard(STAGE, async { Ok(server_certificates(target).await) }).await
             .map_err(|failure| if failure == Failure::Deadline { unreachable(target, "no answer") } else { ended(failure) })?
             .map_err(|error| tls_problem(target, &error))?;
         let mut chain = certificates.into_iter();
@@ -134,21 +135,23 @@ impl rustls::client::danger::ServerCertVerifier for Record {
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> { self.provider.signature_verification_algorithms.supported_schemes() }
 }
 enum Probe { Connect(std::io::Error), Tls(std::io::Error) }
-async fn server_certificates(host: &str, port: u16) -> Result<Vec<Vec<u8>>, Probe> {
+async fn server_certificates(target: &WinrmTarget) -> Result<Vec<Vec<u8>>, Probe> {
     let provider = provider();
     let record = Arc::new(Record { certificates: Mutex::default(), provider: provider.clone() });
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider)).with_safe_default_protocol_versions()
         .map_err(|error| Probe::Tls(std::io::Error::other(error)))?
         .dangerous().with_custom_certificate_verifier(record.clone()).with_no_client_auth();
-    let name = ServerName::try_from(host.to_owned()).map_err(|error| Probe::Tls(std::io::Error::other(error)))?;
-    let socket = TcpStream::connect((host, port)).await.map_err(Probe::Connect)?;
+    let name = ServerName::try_from(target.host.clone()).map_err(|error| Probe::Tls(std::io::Error::other(error)))?;
+    let socket = if target.via.is_direct() { TcpStream::connect((target.host.as_str(), target.port)).await } else {
+        super::tunnel::connect(&target.via, &target.host, target.port).await.map_err(std::io::Error::other)
+    }.map_err(Probe::Connect)?;
     TlsConnector::from(Arc::new(config)).connect(name, socket).await.map_err(Probe::Tls)?;
     let certificates = std::mem::take(&mut *record.certificates.lock().unwrap()); Ok(certificates)
 }
 // winrm-rs uses the same one. Upstream marks it deprecated only because it lacks post-quantum key exchange.
 #[allow(deprecated)]
-fn provider() -> rustls::crypto::CryptoProvider { rustls::crypto::ring::default_provider() }
-fn sha256(der: &[u8]) -> String {
+pub(super) fn provider() -> rustls::crypto::CryptoProvider { rustls::crypto::ring::default_provider() }
+pub(super) fn sha256(der: &[u8]) -> String {
     use russh::keys::ssh_key::sha2::{Digest, Sha256};
     Sha256::digest(der).iter().fold(String::new(), |mut text, byte| { let _ = write!(text, "{byte:02x}"); text })
 }

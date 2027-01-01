@@ -1,3 +1,4 @@
+#include "VncSocket.h"
 #include "VncDesktopView.h"
 #include "VncGraphicsDriver.h"
 #include <QApplication>
@@ -42,6 +43,10 @@ void desktop(VncDesktopView& view, QSize frame = QSize(800, 400), QSize widget =
 class VncInputTest final : public QObject {
     Q_OBJECT
 private slots:
+    void networkingStartsWithoutHelpFromQt() {
+        // Nothing in this program uses Qt Network, which would hide a missing start on Windows.
+        VncWake wake; QVERIFY(wake.valid());
+    }
     void protocolLabelAndRdpSignalsStayIndependent() {
         DesktopView rdp(false); VncDesktopView vnc(false);
         QVERIFY(rdp.findChild<QLabel*>("desktopPlaceholder")->text().startsWith("RDP desktop"));

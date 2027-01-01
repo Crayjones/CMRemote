@@ -3,6 +3,7 @@
 #include "Views.h"
 #include "MainWindow.h"
 #include "SessionPane.h"
+#include "VncCertificateDialog.h"
 #include "Appearance.h"
 #include "DockManager.h"
 #include "DockWidget.h"
@@ -60,9 +61,10 @@ class RdpIntegration : public QObject {
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
     void certificate(SessionPane* pane) {
-        // Server certificates are accepted without a prompt.
+        // The fixture's certificate is self-signed, so a new session asks about it.
+        QTRY_VERIFY_WITH_TIMEOUT(pane->findChild<VncCertificateDialog*>() || !pane->findChild<DesktopView*>()->frame().isNull(), 30000);
+        if (auto* review = pane->findChild<VncCertificateDialog*>()) review->findChild<QPushButton*>("vncTrustOnce")->click();
         QTRY_VERIFY_WITH_TIMEOUT(!pane->findChild<DesktopView*>()->frame().isNull(), 30000);
-        QVERIFY(!pane->findChild<QMessageBox*>("rdpCertificate"));
     }
     QByteArray contents(const QString& path) {
         QFile file(path); if (!file.open(QIODevice::ReadOnly)) return {}; return file.readAll();
@@ -396,7 +398,7 @@ private slots:
         if (automatic) QTRY_COMPARE_WITH_TIMEOUT(view->frame().size(), QSize(view->width() & ~1, view->height()), 15000);
         else QCOMPARE(view->frame().size(), QSize(800, 600));
         shellInput(pane); QVERIFY(!QTest::currentTestFailed());
-        QVERIFY(!window.findChild<QDialog*>("CredentialsDialog") && !pane->findChild<QMessageBox*>("rdpCertificate") && !window.findChild<ProfileEditor*>()->activeEditor());
+        QVERIFY(!window.findChild<QDialog*>("CredentialsDialog") && !pane->findChild<VncCertificateDialog*>() && !window.findChild<ProfileEditor*>()->activeEditor());
         QVERIFY(full->grab().save(qEnvironmentVariable("RM_BUILD_DIR") + (automatic ? "/rdp-fullscreen-automatic.png" : "/rdp-fullscreen-fixed.png")));
         // Minimize hides only the session's window; restoring it returns to fullscreen.
         QSignalSpy pointers(view, &DesktopView::pointerInput); QVERIFY(pressFullscreenControl(full, FullscreenControl::Minimize));
@@ -450,7 +452,7 @@ private slots:
         setGridText(window, "host", "127.0.0.1"); WAIT_STORE(window); setGridPort(window, port); WAIT_STORE(window); setGridText(window, "username", "rdpfixture"); WAIT_STORE(window);
         setGridChoice(window, "resolution", "800x600"); WAIT_STORE(window); setGridChoice(window, "automatic_resize", automatic); WAIT_STORE(window); setGridChoice(window, "color_depth", automatic ? 24 : 16); WAIT_STORE(window);
         window.connectSelected(); credentials(window, password); auto* pane = qobject_cast<SessionPane*>(sessionTabs(window)->widget(0)); QVERIFY(pane);
-        // Without a certificate prompt negotiation can finish before a spy attaches; read the worker's record.
+        // Negotiation can finish before a spy attaches; read the worker's record.
         auto* worker = pane->findChild<RdpWorker*>(); QVERIFY(worker); certificate(pane); QTRY_VERIFY_WITH_TIMEOUT(worker->negotiatedDesktop().isValid(), 30000);
         QCOMPARE(worker->negotiatedDesktop(), QSize(800, 600)); QCOMPARE(worker->negotiatedColorDepth(), automatic ? 24U : 16U);
         auto* view = pane->findChild<DesktopView*>(); QTRY_VERIFY_WITH_TIMEOUT(!view->frame().isNull(), 30000);
@@ -657,7 +659,7 @@ private slots:
         const bool inFlight = framePending.load(); window->close(); QVERIFY(!worker && !pane); QCOMPARE(window->sessionCount(), size_t(0));
         window.reset(); QCoreApplication::processEvents(); QVERIFY(inFlight); QCOMPARE(held.pixelColor(0, 0), pixel); QVERIFY(!QFile::exists(path)); QTest::qWait(1000);
     }
-    void certificateAcceptedWithoutPromptAndReconnect() {
+    void alwaysTrustedCertificateReconnectsWithoutAsking() {
         const auto password = qgetenv("RM_RDP_TEST_PASSWORD"); const auto port = qEnvironmentVariableIntValue("RM_RDP_TEST_PORT");
         QVERIFY(!password.isEmpty() && port > 0);
         QTemporaryDir dir(qEnvironmentVariable("RM_BUILD_DIR") + "/test-data/certificate-accept-XXXXXX"); QVERIFY(dir.isValid());
@@ -669,7 +671,11 @@ private slots:
         credentials->findChild<QLineEdit*>("passwordEdit")->setText(QString::fromUtf8(password)); credentials->accept();
         auto tabs = sessionTabs(window); QCOMPARE(tabs->count(), 1);
         auto* pane = qobject_cast<SessionPane*>(tabs->widget(0)); QVERIFY(pane);
-        certificate(pane); QVERIFY(!QTest::currentTestFailed());
+        QTRY_VERIFY_WITH_TIMEOUT(pane->findChild<VncCertificateDialog*>(), 30000);
+        // The server keeps waiting while the question is open.
+        QTest::qWait(12000); QVERIFY(pane->findChild<DesktopView*>()->frame().isNull());
+        pane->findChild<VncCertificateDialog*>()->findChild<QPushButton*>("vncTrustAlways")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!pane->findChild<DesktopView*>()->frame().isNull(), 30000);
         QPointer<RdpWorker> worker = pane->findChild<RdpWorker*>(); QVERIFY(worker && worker->isRunning());
         const auto source = pane->target(); const auto old = pane->id();
         window.disconnectCurrent(); QCOMPARE(tabs->count(), 1); QCOMPARE(window.sessionCount(), size_t(1)); QVERIFY(!worker);
@@ -680,7 +686,8 @@ private slots:
         window.reconnectCurrent(); credentials = window.findChild<QDialog*>("CredentialsDialog"); QVERIFY(credentials);
         credentials->findChild<QLineEdit*>("passwordEdit")->setText(QString::fromUtf8(password)); credentials->accept();
         pane = qobject_cast<SessionPane*>(tabs->widget(0)); QVERIFY(pane); QVERIFY(pane->id() != old); QVERIFY(pane->target() == source);
-        certificate(pane); QVERIFY(!QTest::currentTestFailed());
+        QTRY_VERIFY_WITH_TIMEOUT(!pane->findChild<DesktopView*>()->frame().isNull(), 30000);
+        QVERIFY(!pane->findChild<VncCertificateDialog*>());
         worker = pane->findChild<RdpWorker*>(); QVERIFY(worker && worker->isRunning());
         window.closeTab(0); QVERIFY(!worker); QCOMPARE(tabs->count(), 0);
         QTest::qWait(1000);
@@ -716,7 +723,12 @@ private slots:
         RdpConfig config; config.host = "127.0.0.1"; config.port = quint16(port); config.username = "rdpfixture";
         config.password = password; config.configDirectory = dir.path(); config.options.serverAuth = policy;
         RdpWorker worker(std::move(config));
-        bool connected = false, failed = false; QString failure;
+        bool connected = false, failed = false; QString failure; int questions = 0;
+        connect(&worker, &RdpWorker::certificateReviewRequired, this, [&](bool gateway, const VncCertificateReview& review) {
+            ++questions; QVERIFY(!gateway); QCOMPARE(review.port, quint16(port));
+            // The certificate FreeRDP itself kept for this server is shown as the one trusted before.
+            QCOMPARE(review.previous.has_value(), stored == "changed"); worker.answerCertificate(true);
+        });
         connect(&worker, &RdpWorker::stateChanged, this, [&](const QString& state, const QString& detail) {
             connected |= state == "connected";
             if (state == "failed") { failed = true; failure = detail; }
@@ -726,6 +738,7 @@ private slots:
             QVERIFY(!connected); QVERIFY(failed); QVERIFY(failure.contains("server certificate"));
             QVERIFY(failure.contains("Don't connect"));
         } else { QVERIFY2(!failed, qPrintable(failure)); QVERIFY(connected); }
+        QCOMPARE(questions, policy == "warn" ? 1 : 0);
         worker.stop(); QVERIFY(worker.wait(10000));
         if (stored == "new") QVERIFY(!QFile::exists(certificatePath));
         else QCOMPARE(contents(certificatePath), stale);
@@ -779,7 +792,7 @@ private slots:
         RdpConfig config; config.host = "127.0.0.1"; config.port = quint16(port);
         config.username = "rdpfixture"; config.password = password; config.configDirectory = directory.path();
         config.graphicsPolicy = legacy ? RdpGraphicsPolicy::Legacy : RdpGraphicsPolicy::Gfx;
-        config.options.resolution = "1280x720";
+        config.options.resolution = "1280x720"; config.options.serverAuth = "always";
         config.performance = trace;
         RdpWorker worker(std::move(config)); DesktopView view(false); view.resize(800, 600); view.show();
         bool failed = false, resizeReady = false;
@@ -812,7 +825,7 @@ private slots:
         QVERIFY2(!password.isEmpty() && port > 0, "Run scripts/test-rdp.py; this test only targets its owned localhost fixture");
         for (int attempt = 0; attempt < 2; ++attempt) {
             RdpConfig config; config.host = "127.0.0.1"; config.port = quint16(port);
-            config.username = "rdpfixture"; config.password = password; config.clipboard = true;
+            config.username = "rdpfixture"; config.password = password; config.clipboard = true; config.options.serverAuth = "always";
             config.configDirectory = qEnvironmentVariable("RM_BUILD_DIR") + "/test-data/rdp-integration";
             auto worker = std::make_unique<RdpWorker>(std::move(config));
             bool connected = false, resizeReady = false, ended = false;

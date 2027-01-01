@@ -33,8 +33,8 @@ QString rdpSharedFolderName(const QString& folder);
 // installed. Empty when both pass known answers, otherwise the failing algorithm.
 QString rdpLegacyCryptoFailure();
 
-enum class RdpCertificateDecision { Reject, Session };
-// Callback policy for certificates FreeRDP could not verify itself (no prompt, nothing stored).
+enum class RdpCertificateDecision { Reject, Ask, Accept };
+// What happens to a certificate that neither an authority nor an earlier Always trust vouches for.
 RdpCertificateDecision rdpCertificateDecision(const QString& serverAuth);
 // FreeRDP VerifyCertificateEx/VerifyChangedCertificateEx answers.
 inline constexpr unsigned RdpCertificateReject = 0, RdpCertificateSession = 2;

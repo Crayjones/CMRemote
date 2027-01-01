@@ -60,7 +60,7 @@ fn temporarySshNeverPersistsAndSaveAsDoesNotRetarget() {
     core.load_document(&document(vec![])).unwrap();
     let original = core.stored_document().unwrap();
     let target = SshTarget { host: "LOCALHOST".into(), port: 22, username: "TEAM\\literal-user".into(),
-        auth: "private_key".into(), key_path: "/owned/fixture/id_ed25519".into() };
+        auth: "private_key".into(), key_path: "/owned/fixture/id_ed25519".into(), sftp: false };
     let normalized = normalize_ssh_target(&target).unwrap(); assert_eq!(normalized.host, "localhost");
     assert_eq!(normalized.username, target.username);
     let first = core.open_temporary_ssh_session(&normalized, true).unwrap();
@@ -76,7 +76,7 @@ fn temporarySshNeverPersistsAndSaveAsDoesNotRetarget() {
     let second = core.open_temporary_ssh_session(&normalized, true).unwrap(); assert_ne!(first.id, second.id);
     assert_eq!(second.host, normalized.host); core.close_session(&second.id); assert_eq!(core.session_count(), 0);
     for (host, auth, key_path) in [("bad/host", "password", ""), ("localhost", "agent", ""), ("localhost", "private_key", "bad\u{0}path")] {
-        let invalid = SshTarget { host: host.into(), port: 22, username: "literal-user".into(), auth: auth.into(), key_path: key_path.into() };
+        let invalid = SshTarget { host: host.into(), port: 22, username: "literal-user".into(), auth: auth.into(), key_path: key_path.into(), sftp: false };
         assert!(normalize_ssh_target(&invalid).is_err()); assert!(core.open_temporary_ssh_session(&invalid, true).is_err());
         assert_eq!(core.session_count(), 0);
     }

@@ -23,23 +23,26 @@ bool text(const QString& value, qsizetype max) {
 bool target(const SessionTarget& value) {
     if (!text(value.host, 1024) || !text(value.username, 1024) || !text(value.domain, 256) || value.port == 0) return false;
     auto account = value; account.options = {};
-    if (account.protocol == "ssh" && (account.sshAuth != "password" || !account.domain.isEmpty())) return false;
+    if (sshProtocol(account.protocol) && (account.sshAuth != "password" || !account.domain.isEmpty())) return false;
+    if (account.protocol == "ftp" && !account.domain.isEmpty()) return false;
     // VNC accounts are only host and port; no username or domain is ever bound.
     if (account.protocol == "vnc" && (!account.username.isEmpty() || !account.domain.isEmpty())) return false;
-    const auto normalized = account.protocol == "ssh" ? normalizeSshTarget(account) :
+    const auto normalized = sshProtocol(account.protocol) ? normalizeSshTarget(account) :
         account.protocol == "vnc" ? normalizeVncTarget(account) :
-        account.protocol == "winrm" ? normalizeWinrmTarget(account) : normalizeRdpTarget(account);
+        account.protocol == "winrm" ? normalizeWinrmTarget(account) :
+        account.protocol == "ftp" ? normalizeFtpTarget(account) : normalizeRdpTarget(account);
     return normalized && normalized->sameAccount(account);
 }
 qsizetype fieldSize(const QString& value) { return 4 + value.toUtf8().size(); }
-// Binding format versions: 1 RDP, 2 adds SSH, 3 adds VNC, 4 adds WinRM.
-// Code 5 is WinRM over HTTP, so that editing the file's plain settings cannot move a
-// password that was approved for HTTPS onto an unverified connection.
+// Binding format versions: 1 RDP, 2 adds SSH and SFTP, 3 adds VNC, 4 adds WinRM, 5 adds FTP.
+// Code 5 is WinRM over HTTP and code 7 is FTP without encryption, so that editing the file's plain settings cannot move a
+// password that was approved for a verified server onto an unverified connection.
 quint8 protocolCode(const SessionTarget& target) {
     if (target.protocol == "winrm") return target.winrmHttps ? 4 : 5;
-    return target.protocol == "ssh" ? 2 : target.protocol == "vnc" ? 3 : 1;
+    if (target.protocol == "ftp") return target.ftpSecurity == "none" ? 7 : 6;
+    return sshProtocol(target.protocol) ? 2 : target.protocol == "vnc" ? 3 : 1;
 }
-quint32 minimumVersion(quint8 code) { return std::min<quint32>(code, 4); }
+quint32 minimumVersion(quint8 code) { return code >= 6 ? 5 : std::min<quint32>(code, 4); }
 bool validVersion(quint32 version) { return version >= 1 && version <= ConnectionMetadata::MaxVersion; }
 struct Writer {
     explicit Writer(qsizetype size) : data(size_t(size)) {}
@@ -110,9 +113,10 @@ std::optional<ConnectionBindings> ConnectionMetadata::decodeBindings(const Secre
         if (stopped(canceled)) return std::nullopt;
         ConnectionBinding record; QByteArray hash; quint8 protocol;
         if (!reader.id(record.consumer) || (!previous.isEmpty() && previous >= record.consumer) || !reader.id(record.owner) || !reader.raw(hash, 32) ||
-            !reader.byte(protocol) || protocol < 1 || protocol > 5 || version < minimumVersion(protocol) || !reader.field(record.target.host, 1024) || !reader.u16(record.target.port) ||
+            !reader.byte(protocol) || protocol < 1 || protocol > 7 || version < minimumVersion(protocol) || !reader.field(record.target.host, 1024) || !reader.u16(record.target.port) ||
             !reader.field(record.target.username, 1024) || !reader.field(record.target.domain, 256)) return std::nullopt;
-        record.target.protocol = protocol >= 4 ? "winrm" : protocol == 3 ? "vnc" : protocol == 2 ? "ssh" : "rdp"; record.target.winrmHttps = protocol == 4;
+        record.target.protocol = protocol >= 6 ? "ftp" : protocol >= 4 ? "winrm" : protocol == 3 ? "vnc" : protocol == 2 ? "ssh" : "rdp"; record.target.winrmHttps = protocol == 4;
+        if (protocol == 7) record.target.ftpSecurity = "none";
         if (!target(record.target)) return std::nullopt;
         // Reader views cannot outlive the owned plaintext payload.
         record.passwordHash = QByteArray(hash.constData(), hash.size()); previous = record.consumer; result.records.push_back(std::move(record));

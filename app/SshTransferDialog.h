@@ -2,6 +2,7 @@
 #include "RdpTarget.h"
 #include "Secret.h"
 #include "SshHostKeyStore.h"
+#include "SshTunnel.h"
 #include <QDialog>
 #include <QFile>
 #include <QPointer>
@@ -12,7 +13,6 @@ class QProgressBar;
 class QPushButton;
 class QTimer;
 class SshHostKeyService;
-class SshWorker;
 
 // mRemoteNG's "SSH File Transfer": uploads one local file with SCP. The connection
 // uses the same host-key trust, authentication and stream bounds as SSH sessions.
@@ -21,6 +21,8 @@ class SshTransferDialog final : public QDialog {
 public:
     SshTransferDialog(SessionTarget target, SshHostKeyService* trust, QWidget* parent = nullptr);
     ~SshTransferDialog() override;
+    // The jump hosts in front of the server. The tunnel opens with the first transfer and stays until the dialog closes.
+    SshTunnel* setTunnel(TunnelHops hops);
     void setPassword(Secret password);
     void setLocalFile(const QString& path);
     void setRemotePath(const QString& path);
@@ -43,12 +45,15 @@ private:
     QProgressBar* progress_;
     QPushButton* transfer_;
     QTimer* retry_;
+    SshTunnel* tunnel_ = nullptr;
+    TunnelHops hops_;
+    TunnelRoute route_;
     QPointer<SshWorker> worker_;
     QFile file_;
     QByteArray acks_;
     Step step_ = Step::Idle;
     qint64 sent_ = 0;
     quint64 generation_ = 0;
-    QString trustRequest_;
+    QPointer<SshHostKeyReview> review_;
     bool passwordPrefilled_ = false;
 };

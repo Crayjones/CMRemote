@@ -39,6 +39,7 @@ bool applyRdpSecurity(rdpSettings* s, const RdpOptions& o) {
     // the CA chain and its known_hosts store before asking the callbacks (V100).
     const bool bypass = o.serverAuth == "always";
     ok = ok && freerdp_settings_set_bool(s, FreeRDP_IgnoreCertificate, bypass) &&
+        freerdp_settings_set_bool(s, FreeRDP_CertificateCallbackPreferPEM, TRUE) &&
         freerdp_settings_set_bool(s, FreeRDP_AutoAcceptCertificate, FALSE) &&
         freerdp_settings_set_bool(s, FreeRDP_AutoDenyCertificate, FALSE);
     if (!o.loadBalanceInfo.isEmpty()) {
@@ -109,9 +110,8 @@ bool requestRdpMessageChannel(rdpSettings* s) {
         freerdp_settings_set_bool(s, FreeRDP_NetworkAutoDetect, TRUE);
 }
 RdpCertificateDecision rdpCertificateDecision(const QString& serverAuth) {
-    // Certificates FreeRDP cannot verify are accepted for this session only,
-    // without a prompt, unless the profile requires server authentication.
-    return serverAuth == "required" ? RdpCertificateDecision::Reject : RdpCertificateDecision::Session;
+    if (serverAuth == "always") return RdpCertificateDecision::Accept;
+    return serverAuth == "warn" ? RdpCertificateDecision::Ask : RdpCertificateDecision::Reject;
 }
 QString rdpFailureText(quint32 error, const RdpOptions& o, bool certificateRejected) {
     if (certificateRejected)

@@ -11,6 +11,18 @@ mod trust;
 pub mod winrm;
 #[path = "winrm_console.rs"]
 pub mod console;
+#[path = "telnet.rs"]
+pub mod telnet;
+#[path = "files.rs"]
+pub mod files;
+#[path = "sftp.rs"]
+mod sftp;
+#[path = "ftp.rs"]
+pub mod ftp;
+#[path = "serial.rs"]
+pub mod serial;
+#[path = "ssh_tunnel.rs"]
+pub mod tunnel;
 #[path = "powershell_colors.rs"]
 pub mod powershell_colors;
 pub use trust::{decode_host_keys, encode_host_keys, host_key_identity};
@@ -18,15 +30,18 @@ pub use transport::BackendControl;
 
 // The application drives every terminal session through one worker and control:
 // WinRM turns PowerShell into the same byte stream that an SSH shell provides.
-pub enum Backend { Ssh(transport::Backend), Winrm(winrm::Backend) }
+pub enum Backend { Ssh(transport::Backend), Winrm(winrm::Backend), Telnet(telnet::Backend), Serial(serial::Backend), Ftp(ftp::Backend) }
 impl Backend {
     pub fn control(&self) -> Box<BackendControl> {
-        match self { Self::Ssh(backend) => backend.control(), Self::Winrm(backend) => backend.control() }
+        match self { Self::Ssh(backend) => backend.control(), Self::Winrm(backend) => backend.control(), Self::Telnet(backend) => backend.control(), Self::Serial(backend) => backend.control(), Self::Ftp(backend) => backend.control() }
     }
 }
 
 #[cxx::bridge(namespace = "rm::ssh")]
 pub mod ffi {
+    /// The way to a server: the private proxy of an SSH tunnel, or port 0 for a direct connection.
+    #[derive(Clone)]
+    struct Route { port: u16, secret: String }
     struct BackendTarget {
         host: String,
         port: u16,
@@ -38,6 +53,11 @@ pub mod ffi {
         /// Empty opens an interactive shell; otherwise the channel runs this command
         /// without a PTY (CMRemote's SCP upload).
         command: String,
+        /// Serve a tunnel for other sessions instead of a shell or command.
+        tunnel: bool,
+        /// Serve file requests over SFTP instead.
+        files: bool,
+        via: Route,
     }
     struct WinrmTarget {
         host: String,
@@ -47,7 +67,30 @@ pub mod ffi {
         https: bool,
         rows: u16,
         columns: u16,
+        via: Route,
     }
+    /// Telnet, or raw TCP without any protocol. local_echo is for raw TCP only.
+    struct TelnetTarget { host: String, port: u16, raw: bool, local_echo: bool, rows: u16, columns: u16, via: Route }
+    /// A serial port by its name on this computer. format is data bits, parity and stop bits ("8N1").
+    struct SerialTarget { port: String, speed: u32, format: String, flow: String }
+    /// security: explicit (TLS, required), implicit (TLS from the first byte) or none.
+    struct FtpTarget { host: String, port: u16, username: String, security: String, via: Route }
+    #[derive(Debug)]
+    enum FileAction { List, MakeFolder, Rename, Delete, SetMode, Download, Upload }
+    /// path is on the server, except for Upload, where target is. target is the new path of a
+    /// Rename. folder: whether the server's item is one. size and modified: of the file to download.
+    #[derive(Clone, Debug)]
+    struct FileRequest { id: u64, action: FileAction, path: String, target: String, folder: bool, replace: bool, mode: u32, size: u64, modified: i64 }
+    /// folder is true for a link to a folder, where the server says so. modified: Unix time, or -1.
+    /// mode: Unix permissions, or 0xffffffff.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct FileEntry { name: String, folder: bool, link: bool, special: bool, size: u64, modified: i64, mode: u32 }
+    #[derive(Debug)]
+    enum FileState { Listed, Progress, Done, Failed, Canceled }
+    /// path: the listed folder, or the item that a transfer is at. text: why it failed, or what
+    /// a finished transfer left out.
+    #[derive(Clone, Debug)]
+    struct FileEvent { id: u64, state: FileState, path: String, entries: Vec<FileEntry>, done: u64, total: u64, text: String }
     /// An SSH host key, or a WinRM server's certificate (algorithm "x509", key in DER).
     #[derive(Clone, Debug, PartialEq, Eq)]
     struct HostKeyIdentity {
@@ -78,14 +121,26 @@ pub mod ffi {
         type BackendControl;
         fn new_backend(target: BackendTarget, auth: Box<Authentication>, sink: SharedPtr<EventSink>, generation: u64) -> Result<Box<Backend>>;
         fn new_winrm_backend(target: WinrmTarget, auth: Box<Authentication>, sink: SharedPtr<EventSink>, generation: u64) -> Result<Box<Backend>>;
+        fn new_telnet_backend(target: TelnetTarget, sink: SharedPtr<EventSink>, generation: u64) -> Result<Box<Backend>>;
+        fn new_serial_backend(target: SerialTarget, sink: SharedPtr<EventSink>, generation: u64) -> Result<Box<Backend>>;
+        fn new_ftp_backend(target: FtpTarget, auth: Box<Authentication>, sink: SharedPtr<EventSink>, generation: u64) -> Result<Box<Backend>>;
+        fn serial_ports() -> Vec<String>;
+        /// The name for a server's file on this computer; empty when it cannot have one.
+        fn local_file_name(name: &str) -> String;
         fn control(self: &Backend) -> Box<BackendControl>;
         fn run_backend(backend: Box<Backend>);
         fn input(self: &BackendControl, bytes: &[u8]) -> Result<()>;
+        fn file_request(self: &BackendControl, request: FileRequest) -> Result<()>;
+        fn file_cancel(self: &BackendControl, id: u64);
+        fn file_events(self: &BackendControl) -> Vec<FileEvent>;
+        fn send_break(self: &BackendControl) -> Result<()>;
         fn resize(self: &BackendControl, rows: u16, columns: u16) -> Result<()>;
         fn stop(self: &BackendControl);
         fn resolved(self: &BackendControl, addresses: Vec<String>) -> bool;
         fn host_answer(self: &BackendControl, request: &str, allowed: bool) -> bool;
         fn poll(self: &BackendControl) -> BackendEvent;
+        /// The tunnel's proxy, once a tunnel session is connected.
+        fn route(self: &BackendControl) -> Route;
         fn host_key_identity(host: String, port: u16, key: Vec<u8>) -> Result<HostKeyIdentity>;
         fn decode_host_keys(bytes: &[u8]) -> Result<Vec<HostKeyIdentity>>;
         fn encode_host_keys(records: &Vec<HostKeyIdentity>) -> Result<String>;
@@ -110,12 +165,29 @@ pub fn new_winrm_backend(target: ffi::WinrmTarget, auth: Box<Authentication>, si
     let (_, backend) = winrm::create(target, auth.into_password()?, move || sink.wake(generation))?;
     Ok(Box::new(Backend::Winrm(backend)))
 }
+pub fn new_telnet_backend(target: ffi::TelnetTarget, sink: cxx::SharedPtr<ffi::EventSink>, generation: u64) -> Result<Box<Backend>, Failure> {
+    if sink.is_null() { return Err(Failure::Runtime); }
+    let (_, backend) = telnet::create(target, move || sink.wake(generation))?;
+    Ok(Box::new(Backend::Telnet(backend)))
+}
+pub fn new_serial_backend(target: ffi::SerialTarget, sink: cxx::SharedPtr<ffi::EventSink>, generation: u64) -> Result<Box<Backend>, Failure> {
+    if sink.is_null() { return Err(Failure::Runtime); }
+    let (_, backend) = serial::create(target, move || sink.wake(generation))?;
+    Ok(Box::new(Backend::Serial(backend)))
+}
+pub fn local_file_name(name: &str) -> String { files::local_name(name, cfg!(windows)).unwrap_or_default() }
+pub fn new_ftp_backend(target: ffi::FtpTarget, auth: Box<Authentication>, sink: cxx::SharedPtr<ffi::EventSink>, generation: u64) -> Result<Box<Backend>, Failure> {
+    if sink.is_null() { return Err(Failure::Runtime); }
+    let (_, backend) = ftp::create(target, auth.into_password()?, move || sink.wake(generation))?;
+    Ok(Box::new(Backend::Ftp(backend)))
+}
+pub use serial::serial_ports;
 pub fn run_backend(backend: Box<Backend>) {
-    match *backend { Backend::Ssh(backend) => backend.run(), Backend::Winrm(backend) => backend.run() }
+    match *backend { Backend::Ssh(backend) => backend.run(), Backend::Winrm(backend) => backend.run(), Backend::Telnet(backend) => backend.run(), Backend::Serial(backend) => backend.run(), Backend::Ftp(backend) => backend.run() }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failure { AuthenticationBounds, AuthenticationMethod, KeyPath, KeyFile, KeySize, KeyFormat, KeyKdf, KeyAlgorithm, KeyPassphrase, Cancelled, HostKey, HostCache, StreamBounds, StreamClosed, InputOverload, TerminalSize, Target, Resolve, Connect, Handshake, HostRejected, AuthenticationRejected, Channel, Pty, Shell, Deadline, Runtime, Winrm }
+pub enum Failure { AuthenticationBounds, AuthenticationMethod, KeyPath, KeyFile, KeySize, KeyFormat, KeyKdf, KeyAlgorithm, KeyPassphrase, Cancelled, HostKey, HostCache, StreamBounds, StreamClosed, InputOverload, TerminalSize, Target, Resolve, Connect, Handshake, HostRejected, AuthenticationRejected, Channel, Pty, Shell, Deadline, Runtime, Winrm, Serial, Files, TunnelConnect, TunnelRefused }
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -147,6 +219,10 @@ impl std::fmt::Display for Failure {
             Self::Deadline => "The SSH connection stage timed out.",
             Self::Runtime => "The session worker could not start.",
             Self::Winrm => "The WinRM session failed.",
+            Self::Serial => "The serial port could not be opened.",
+            Self::Files => "The file session failed.",
+            Self::TunnelConnect => "The server could not be reached through the SSH tunnel.",
+            Self::TunnelRefused => "The SSH tunnel's server does not allow connections to this address.",
         })
     }
 }

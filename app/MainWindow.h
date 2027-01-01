@@ -32,7 +32,7 @@ class QMenu;
 class QAction;
 class QTreeWidgetItem;
 class QTimer;
-class SshWorker;
+#include "SshTunnel.h"
 class VncWorker;
 class SshHostKeyService;
 class TerminalAppearanceService;
@@ -88,7 +88,7 @@ public slots:
     void saveSelected();
     void connectSelected(bool mock = false);
     void quickConnect(const QString& endpoint, bool mock = false);
-    // Quick Connect protocol chosen from the RDP button's arrow menu ("rdp" or "ssh").
+    // Quick Connect protocol chosen from the RDP button's arrow menu (a model name such as "rdp").
     QString quickConnectProtocol() const;
     void setQuickConnectProtocol(const QString& protocol);
     void saveAsConnection();
@@ -156,6 +156,7 @@ private:
     void rebuildConnectionsMenu(QMenu* menu);
     struct FolderConnect { DocumentId document; QString folder; QStringList pending; Panel owner; bool mock = false; };
     std::optional<FolderConnect> folderConnect_;
+    using HopReady = std::function<void(SessionTarget target, rust::Box<rm::ssh::Authentication> authentication)>;
     struct CredentialAttempt {
         QString profile; SessionTarget target;
         DocumentId document;
@@ -170,14 +171,25 @@ private:
         QString folder; // Folder-connect source for a missing username or password.
         bool console = false; // "Connect to console session" on a profile that does not request it.
         bool save = false; std::optional<Secret> savePassword; // Quick Connect "Save to Connections".
+        TunnelHops hops; // the jump hosts already signed in to
+        HopReady hopReady; // set for a jump host: takes its sign-in instead of opening a session
     };
     using Attempt = std::shared_ptr<CredentialAttempt>;
     std::optional<SessionTarget> committedTarget(const QString& profile) const;
     std::optional<SessionTarget> expectedTarget(const CredentialAttempt& attempt) const;
     bool validAttempt(const Attempt& attempt) const;
-    void beginFileCredentials(DocumentId document, const QString& profile, SessionTarget target, Panel owner, SessionPane* replacement, bool promptOnly, const QString& folder = {});
+    void beginFileCredentials(DocumentId document, const QString& profile, SessionTarget target, Panel owner, SessionPane* replacement, bool promptOnly, const QString& folder = {}, TunnelHops hops = {}, HopReady hopReady = {});
     std::optional<SessionTarget> attemptTarget(const DocumentContext& doc, const QString& profile, const QString& folder) const;
     void lookupFileCredentials(Attempt attempt);
+    // The SSH connection named as this profile's tunnel; the profile itself, for a jump host in a
+    // folder whose connections use it. Empty if there is none.
+    static QString tunnelProfile(const DocumentContext& doc, const QString& profile);
+    // The SSH connections that lead to a profile, nearest first; nothing after reporting a problem.
+    std::optional<QStringList> tunnelPath(const DocumentContext& doc, const QString& profile);
+    // Asks for each jump host's sign-in in turn. Completes with none for a direct connection.
+    void signInTunnel(DocumentId document, const QString& profile, Panel owner, SessionPane* replacement, std::function<void(TunnelHops)> complete);
+    void signInHop(DocumentId document, QStringList path, TunnelHops hops, Panel owner, QPointer<SessionPane> replacement, std::function<void(TunnelHops)> complete);
+    void trackSshWorker(SshWorker* worker);
     void connectSshKey(Attempt attempt);
     void promptCredentials(Attempt attempt);
     void finishCredentials(Attempt attempt);
@@ -212,7 +224,8 @@ private:
     void attachSession(const QString& profile, SessionTarget target, bool mock, Panel owner,
                        QPointer<SessionPane> replacement, std::optional<TransientCredentials> credentials, DocumentId document = {},
                        std::optional<rust::Box<rm::ssh::Authentication>> sshAuthentication = {},
-                       std::optional<VncAuthentication> vncAuthentication = {});
+                       std::optional<VncAuthentication> vncAuthentication = {},
+                       TunnelHops hops = {});
     void cancelCredentials();
     void disconnectPane(SessionPane* pane);
     bool subtreeHasTab(const QString& id) const;

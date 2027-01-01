@@ -48,9 +48,9 @@ void MainWindow::promptCredentials(Attempt attempt) {
         // (SessionPane shows the Password prompt during the handshake).
         attempt->vncAuthentication = vncPromptAuthentication(); finishCredentials(attempt); return;
     }
-    if (attempt->target.protocol == "ssh") {
+    if (sshProtocol(attempt->target.protocol)) {
         const bool freshTemporary = attempt->profile.isEmpty() && !attempt->replacing;
-        auto* dialog = new SshCredentialsDialog({attempt->target.endpoint(), attempt->target.username, attempt->target.sshAuth,
+        auto* dialog = new SshCredentialsDialog({attempt->target.endpoint() + (attempt->hopReady ? " (SSH tunnel)" : ""), attempt->target.username, attempt->target.sshAuth,
             attempt->target.sshKeyPath, !attempt->replacing || !attempt->profile.isEmpty(), freshTemporary, freshTemporary},
             [this, attempt](std::optional<TransientSshCredentials> credentials) {
                 if (!validAttempt(attempt)) return; credentialDialog_.clear();
@@ -83,6 +83,42 @@ void MainWindow::promptCredentials(Attempt attempt) {
             attempt->credentials = std::move(credentials); finishCredentials(attempt);
         });
 }
+QString MainWindow::tunnelProfile(const DocumentContext& doc, const QString& profile) {
+    const auto name = doc.profiles().value(profile).value("effective").toObject().value("ssh_tunnel").toString().trimmed();
+    // As in mRemoteNG, the first one in the tree counts.
+    if (!name.isEmpty()) for (const auto& id : doc.order()) {
+        const auto candidate = doc.profiles().value(id);
+        if (candidate.value("kind") == "connection" && candidate.value("name").toString().trimmed() == name && candidate.value("effective").toObject().value("protocol") == "ssh") return id;
+    }
+    return {};
+}
+std::optional<QStringList> MainWindow::tunnelPath(const DocumentContext& doc, const QString& profile) {
+    QStringList path; auto current = profile;
+    while (true) {
+        const auto name = doc.profiles().value(current).value("effective").toObject().value("ssh_tunnel").toString().trimmed();
+        const auto found = tunnelProfile(doc, current); if (name.isEmpty() || found == current) return path;
+        const auto problem = found.isEmpty() ? QString("this file has no SSH connection with that name.") :
+            path.contains(found) || found == profile ? QString("the connections lead back to each other.") : path.size() == 8 ? QString("more than 8 connections follow each other.") :
+            !doc.profiles().value(found).value("effective").toObject().value("unsupported").toArray().isEmpty() ? QString("that connection has unsupported settings; edit them first.") : QString();
+        if (!problem.isEmpty()) { fail("Cannot use the SSH tunnel \"" + name + "\": " + problem); return std::nullopt; }
+        current = found; path.prepend(current);
+    }
+}
+void MainWindow::signInTunnel(DocumentId document, const QString& profile, Panel owner, SessionPane* replacement, std::function<void(TunnelHops)> complete) {
+    const auto doc = context(document); if (!doc || profile.isEmpty()) { complete({}); return; }
+    if (doc->profiles().value(profile).value("effective").toObject().value("protocol") == "serial") { complete({}); return; } // a port of this computer
+    auto path = tunnelPath(*doc, profile); if (!path) return;
+    if (path->isEmpty()) complete({}); else signInHop(document, std::move(*path), std::make_shared<std::vector<TunnelHop>>(), owner, replacement, std::move(complete));
+}
+void MainWindow::signInHop(DocumentId document, QStringList path, TunnelHops hops, Panel owner, QPointer<SessionPane> replacement, std::function<void(TunnelHops)> complete) {
+    if (path.isEmpty()) { complete(std::move(hops)); return; }
+    const auto doc = context(document); if (!doc) return;
+    const auto id = path.takeFirst(); const auto name = doc->profiles().value(id).value("name").toString(); const auto target = attemptTarget(*doc, id, {});
+    if (!target) { fail("The SSH tunnel \"" + name + "\" has no valid host name and port."); return; }
+    beginFileCredentials(document, id, *target, owner, replacement, false, {}, {}, [=](SessionTarget signedIn, rust::Box<rm::ssh::Authentication> authentication) {
+        hops->push_back({name, std::move(signedIn), std::move(authentication)}); signInHop(document, path, hops, owner, replacement, complete);
+    });
+}
 void MainWindow::saveAttempt(const Attempt& attempt, const SessionTarget& target) {
     if (!attempt->save || closeApproved_) return;
     attempt->save = false;
@@ -97,10 +133,10 @@ void MainWindow::finishCredentials(Attempt attempt) {
         if (!attempt->vncAuthentication) return;
         clearCredentialDialog(); credentialAttempt_.reset(); credentialPage_.clear();
         auto authentication = std::move(attempt->vncAuthentication); attempt->vncAuthentication.reset();
-        attachSession(attempt->profile, attempt->target, false, attempt->owner, attempt->page, {}, attempt->document, {}, std::move(authentication));
+        attachSession(attempt->profile, attempt->target, false, attempt->owner, attempt->page, {}, attempt->document, {}, std::move(authentication), attempt->hops);
         updateFileActions(); return;
     }
-    if (attempt->target.protocol == "ssh") {
+    if (sshProtocol(attempt->target.protocol)) {
         if (!attempt->sshAuthentication) {
             if (!attempt->credentials || attempt->target.sshAuth != "password") return;
             try { attempt->sshAuthentication = sshPasswordAuthentication(Secret(std::move(attempt->credentials->password))); }
@@ -111,7 +147,8 @@ void MainWindow::finishCredentials(Attempt attempt) {
         if (target.username.isEmpty()) { cancelCredentials(); fail("SSH requires a username."); return; }
         clearCredentialDialog(); credentialAttempt_.reset(); credentialPage_.clear();
         auto authentication = std::move(attempt->sshAuthentication); attempt->sshAuthentication.reset();
-        attachSession(attempt->profile, target, false, attempt->owner, attempt->page, {}, attempt->document, std::move(authentication));
+        if (attempt->hopReady) attempt->hopReady(target, std::move(*authentication));
+        else attachSession(attempt->profile, target, false, attempt->owner, attempt->page, {}, attempt->document, std::move(authentication), {}, attempt->hops);
         saveAttempt(attempt, target);
         updateFileActions(); if (folderConnect_) QTimer::singleShot(0, this, [this] { continueFolderConnect(); });
         if (!reconnectQueue_.isEmpty()) QTimer::singleShot(0, this, [this] { continueReconnectAll(); }); return;
@@ -121,14 +158,14 @@ void MainWindow::finishCredentials(Attempt attempt) {
     if (!attempt->replacing || !attempt->profile.isEmpty()) { target.username = attempt->credentials->username; target.domain = attempt->credentials->domain; }
     const auto normalized = normalizeSessionTarget(target); if (!normalized) { cancelCredentials(); fail("Invalid " + protocolLabel(target.protocol) + " username or target."); return; }
     std::optional<rust::Box<rm::ssh::Authentication>> password;
-    if (normalized->protocol == "winrm") {
-        if (normalized->username.isEmpty()) { cancelCredentials(); fail("WinRM requires a username."); return; }
+    if (const auto label = protocolLabel(normalized->protocol); normalized->protocol == "winrm" || normalized->protocol == "ftp") {
+        if (normalized->username.isEmpty()) { cancelCredentials(); fail(label + " requires a username."); return; }
         try { password = sshPasswordAuthentication(Secret(std::move(attempt->credentials->password))); }
-        catch (const std::exception&) { cancelCredentials(); fail("The WinRM password must be at most 4096 UTF-8 bytes."); return; }
+        catch (const std::exception&) { cancelCredentials(); fail("The " + label + " password must be at most 4096 UTF-8 bytes."); return; }
     }
     clearCredentialDialog(); credentialAttempt_.reset(); credentialPage_.clear();
     auto credentials = std::move(attempt->credentials); attempt->credentials.reset();
-    attachSession(attempt->profile, *normalized, false, attempt->owner, attempt->page, std::move(credentials), attempt->document, std::move(password));
+    attachSession(attempt->profile, *normalized, false, attempt->owner, attempt->page, std::move(credentials), attempt->document, std::move(password), {}, attempt->hops);
     saveAttempt(attempt, *normalized); updateFileActions();
     if (folderConnect_) QTimer::singleShot(0, this, [this] { continueFolderConnect(); });
 }

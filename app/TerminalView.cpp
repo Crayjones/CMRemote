@@ -399,7 +399,8 @@ void TerminalView::applyRemoteCopy() {
 }
 bool TerminalView::pasteClipboard() {
     if (!screen_ || !inputEnabled_ || !inputSink_ || !endpoint_ || !pendingPaste_.isEmpty()) return false;
-    const auto text = endpoint_->readText(); if (!text || text->isEmpty()) return false;
+    auto text = endpoint_->readText(); if (!text || text->isEmpty()) return false;
+    if (pasteReturns_) text->replace("\r\n", "\r").replace('\n', '\r');
     if (text->size() > pasteBytes) { emit inputError("Terminal paste exceeds 1 MiB UTF-8."); return false; }
     const auto bytes = text->toUtf8(); if (bytes.size() > pasteBytes) { emit inputError("Terminal paste exceeds 1 MiB UTF-8."); return false; }
     pendingPaste_ = screen_->pasteStart() + bytes + screen_->pasteEnd(); pasteOffset_ = 0; followInput(); pumpPaste(); return true;

@@ -1,6 +1,4 @@
 #include "SshTransferDialog.h"
-#include "SshHostKeyDialog.h"
-#include "SshHostKeyService.h"
 #include "SshWorker.h"
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -63,9 +61,15 @@ SshTransferDialog::SshTransferDialog(SessionTarget target, SshHostKeyService* tr
 
 SshTransferDialog::~SshTransferDialog() {
     if (worker_) worker_->stop();
-    if (trust_ && !trustRequest_.isEmpty()) trust_->cancel(trustRequest_);
 }
 
+SshTunnel* SshTransferDialog::setTunnel(TunnelHops hops) {
+    hops_ = std::move(hops); tunnel_ = new SshTunnel(trust_, this);
+    connect(tunnel_, &SshTunnel::progress, status_, &QLabel::setText);
+    connect(tunnel_, &SshTunnel::ready, this, [this](const TunnelRoute& route) { route_ = route; transfer_->setEnabled(true); start(); });
+    connect(tunnel_, &SshTunnel::failed, this, [this](const QString& text) { route_ = {}; finish(false, text + " Close this window and choose Transfer File (SSH) again."); });
+    return tunnel_;
+}
 void SshTransferDialog::setPassword(Secret password) {
     // The saved password stays masked; typing replaces it.
     password_->setText(QString::fromUtf8(password.takeBytes())); passwordPrefilled_ = true;
@@ -90,9 +94,14 @@ void SshTransferDialog::start() {
             authentication.emplace(rm::ssh::private_key_auth(rust::String(path.constData(), size_t(path.size())), std::move(bytes)));
         } else authentication.emplace(rm::ssh::password_auth(std::move(bytes)));
     } catch (const std::exception& error) { finish(false, QString::fromUtf8(error.what())); return; }
+    if (tunnel_ && route_.direct()) {
+        if (hops_) { transfer_->setEnabled(false); tunnel_->start(std::exchange(hops_, {})); }
+        else finish(false, "The SSH tunnel is closed. Close this window and choose Transfer File (SSH) again.");
+        return;
+    }
     generation_ = nextGeneration++; acks_.clear(); sent_ = 0; step_ = Step::Ready;
     progress_->setValue(0); status_->setText("Connecting to " + normalized->endpoint() + "…"); transfer_->setEnabled(false);
-    try { worker_ = new SshWorker(*normalized, std::move(*authentication), generation_, this, scpCommand(remote_->text())); }
+    try { worker_ = new SshWorker(*normalized, std::move(*authentication), generation_, this, scpCommand(remote_->text()), route_); }
     catch (const std::exception& error) { finish(false, QString::fromUtf8(error.what())); return; }
     connect(worker_, &SshWorker::output, this, [this](QByteArray bytes, quint64 generation) { if (generation == generation_) received(bytes); });
     connect(worker_, &SshWorker::hostKey, this, &SshTransferDialog::inspectHost);
@@ -107,26 +116,10 @@ void SshTransferDialog::start() {
 
 void SshTransferDialog::inspectHost(const QString& request, SshHostKey key, quint64 generation) {
     if (generation != generation_ || !worker_) return;
-    if (!trust_) { worker_->answerHost(request, generation, false); return; }
-    const QPointer<SshTransferDialog> owner(this);
-    trustRequest_ = trust_->check(key, generation, [owner, request, key, generation](SshHostKeyReply answer) {
-        if (!owner || !owner->worker_ || owner->generation_ != generation) return;
-        const auto respond = [owner, request, generation](bool allowed) { if (owner && owner->worker_) owner->worker_->answerHost(request, generation, allowed); };
-        if (answer.allowed) { owner->trustRequest_.clear(); respond(true); return; }
-        if (!answer.result.ok || answer.canceled || !answer.inspection) {
-            owner->trustRequest_.clear(); respond(false);
-            owner->finish(false, answer.result.error.isEmpty() ? "The SSH server key could not be approved." : answer.result.error); return;
-        }
-        auto decide = [owner, request, generation, respond](SshHostKeyDecision decision) {
-            if (!owner || !owner->trust_) return;
-            if (decision == SshHostKeyDecision::Cancel) { owner->trust_->cancel(owner->trustRequest_); owner->trustRequest_.clear(); respond(false); return; }
-            owner->trust_->decide(owner->trustRequest_, generation, decision, [owner, respond](SshHostKeyReply decided) {
-                if (!owner) return;
-                owner->trustRequest_.clear(); respond(decided.allowed);
-                if (!decided.allowed) owner->finish(false, decided.result.error.isEmpty() ? "The SSH server key was not approved." : decided.result.error);
-            });
-        };
-        auto* dialog = new SshHostKeyDialog(*answer.inspection, decide, owner); dialog->open();
+    delete review_; review_ = new SshHostKeyReview(trust_, std::move(key), generation, this);
+    connect(review_, &SshHostKeyReview::answered, this, [this, request, generation](bool allowed, const QString& error) {
+        if (generation != generation_ || !worker_) return;
+        if (error.isEmpty()) worker_->answerHost(request, generation, allowed); else finish(false, error);
     });
 }
 
@@ -164,7 +157,7 @@ void SshTransferDialog::sendData() {
 }
 
 void SshTransferDialog::finish(bool ok, const QString& message) {
-    retry_->stop(); step_ = Step::Idle; file_.close();
+    retry_->stop(); step_ = Step::Idle; file_.close(); delete review_;
     if (worker_) { worker_->stop(); worker_ = nullptr; }
     if (ok) progress_->setValue(100);
     status_->setText(message); transfer_->setEnabled(true);

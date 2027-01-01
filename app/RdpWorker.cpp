@@ -1,4 +1,5 @@
 #include "RdpWorker.h"
+#include "VncSocket.h"
 #include "RdpGraphics.h"
 #include "RdpCursor.h"
 #include "RdpSecurity.h"
@@ -6,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QtEndian>
 #include <freerdp/freerdp.h>
+#include <freerdp/transport_io.h>
 #include <freerdp/client.h>
 #include <freerdp/client/channels.h>
 #include <cstring>
@@ -405,6 +407,12 @@ struct RdpWorker::Context {
         if (!worker->stopping_ && x <= 0x7fff && y <= 0x7fff) emit worker->remotePointerMoved(QPoint(int(x), int(y)));
         return TRUE;
     }
+    static int tunnelConnect(rdpContext* c, rdpSettings*, const char* host, int port, DWORD) {
+        auto* worker = from(c)->worker; VncWake wake;
+        const auto socket = connectTunnel(worker->config_.via, QString::fromUtf8(host), quint16(port), 20000, wake, [worker] { return worker->stopping_.load(); }, worker->tunnelError_);
+        if (socket == invalidVncSocket()) { freerdp_set_last_error_ex(c, FREERDP_ERROR_CONNECT_FAILED, __func__, __FILE__, __LINE__); return -1; }
+        return int(socket);
+    }
     static BOOL postConnect(freerdp* i) {
         if (!rdpDesktopSizeValid(freerdp_settings_get_uint32(i->context->settings, FreeRDP_DesktopWidth),
                                 freerdp_settings_get_uint32(i->context->settings, FreeRDP_DesktopHeight))) return FALSE;
@@ -433,23 +441,23 @@ struct RdpWorker::Context {
     }
     // Reached only for certificates FreeRDP could not verify by CA chain or its
     // known_hosts store; policy per Server Authentication (V100).
-    static DWORD decide(freerdp* i) {
+    static DWORD decide(freerdp* i, const char* host, UINT16 port, const char* pem, const char* stored, DWORD flags) {
+        const bool readable = flags & VERIFY_CERT_FLAG_FP_IS_PEM;
         auto* worker = from(i)->worker;
-        if (rdpCertificateDecision(worker->config_.options.serverAuth) == RdpCertificateDecision::Reject) {
-            worker->certificateRejected_ = true; return RdpCertificateReject;
-        }
-        return RdpCertificateSession;
+        if (worker->certificateTrusted(flags & VERIFY_CERT_FLAG_GATEWAY, QString::fromUtf8(host ? host : ""), port,
+                readable ? QByteArray(pem) : QByteArray(), readable ? QByteArray(stored) : QByteArray())) return RdpCertificateSession;
+        worker->certificateRejected_ = true; return RdpCertificateReject;
     }
     static QString endpoint(const char* host, UINT16 port) {
         const auto name = QString::fromUtf8(host ? host : "");
         return (name.contains(':') ? "[" + name + "]" : name) + ":" + QString::number(port);
     }
-    static DWORD verify(freerdp* i, const char*, UINT16, const char*, const char*, const char*, const char*, DWORD) {
-        return decide(i);
+    static DWORD verify(freerdp* i, const char* host, UINT16 port, const char*, const char*, const char*, const char* pem, DWORD flags) {
+        return decide(i, host, port, pem, nullptr, flags);
     }
-    static DWORD changed(freerdp* i, const char*, UINT16, const char*, const char*, const char*, const char*,
-                         const char*, const char*, const char*, DWORD) {
-        return decide(i);
+    static DWORD changed(freerdp* i, const char* host, UINT16 port, const char*, const char*, const char*, const char* pem,
+                         const char*, const char*, const char* stored, DWORD flags) {
+        return decide(i, host, port, pem, stored, flags);
     }
     static bool replace(char** field, const QByteArray& value) {
         free(*field); *field = nullptr; if (value.isEmpty()) return true;
@@ -481,7 +489,41 @@ void RdpWorker::stop() {
     stopping_ = true; input_.stop(); pendingCursor_.clear();
     { std::lock_guard<std::mutex> lock(clipboardMutex_); pendingClipboard_.reset(); }
     { std::lock_guard<std::mutex> lock(lifetimeMutex_); if (context_) freerdp_abort_connect_context(context_); }
+    { std::lock_guard<std::mutex> lock(credentialsMutex_); } // a prompt about to wait sees stopping_
     credentialsCv_.notify_all();
+}
+void RdpWorker::answerCertificate(bool trusted) {
+    { std::lock_guard<std::mutex> lock(credentialsMutex_); certificateAnswer_ = trusted; }
+    credentialsCv_.notify_all();
+}
+bool RdpWorker::certificateTrusted(bool gateway, const QString& host, quint16 port, const QByteArray& pem, const QByteArray& stored) {
+    const auto decision = rdpCertificateDecision(config_.options.serverAuth);
+    if (decision == RdpCertificateDecision::Accept) return true;
+    auto chain = readVncCertificates(pem);
+    const auto certificate = chain.isEmpty() ? std::nullopt : describeVncCertificate(chain.takeFirst());
+    if (!certificate || host.isEmpty() || !port) return false;
+    const auto known = [&](const QList<VncPinnedServer>& servers) -> std::optional<VncCertificate> {
+        for (const auto& server : servers)
+            if (server.port == port && !server.host.compare(host, Qt::CaseInsensitive)) return server.certificate;
+        return std::nullopt;
+    };
+    auto previous = known(config_.trustedServers);
+    if (previous && previous->sha256 == certificate->sha256) return true;
+    // One connection can open several TLS connections to the same place.
+    if (const auto accepted = known(acceptedCertificates_); accepted && accepted->sha256 == certificate->sha256) return true;
+    const auto verified = verifyVncCertificate(host, certificate->der, chain, config_.authorities);
+    if (!verified.trusted) {
+        if (decision != RdpCertificateDecision::Ask) return false;
+        // A certificate kept by FreeRDP itself was trusted before CMRemote had its own list.
+        if (const auto old = readVncCertificates(stored); !previous && !old.isEmpty()) previous = describeVncCertificate(old.first());
+        std::unique_lock<std::mutex> lock(credentialsMutex_); certificateAnswer_.reset();
+        emit certificateReviewRequired(gateway, {host, port, *certificate, verified.reason, previous});
+        credentialsCv_.wait(lock, [this] { return certificateAnswer_ || stopping_; });
+        if (stopping_ || !certificateAnswer_.value_or(false)) return false;
+    }
+    acceptedCertificates_.removeIf([&](const VncPinnedServer& server) { return server.port == port && !server.host.compare(host, Qt::CaseInsensitive); });
+    acceptedCertificates_ << VncPinnedServer{host, port, *certificate};
+    return true;
 }
 void RdpWorker::provideCredentials(std::optional<TransientCredentials> credentials) {
     { std::lock_guard<std::mutex> lock(credentialsMutex_); credentialAnswer_ = std::move(credentials); credentialsAnswered_ = true; }
@@ -617,6 +659,7 @@ void RdpWorker::run() {
     }
     static std::once_flag init;
     std::call_once(init, [] {
+        startNetworking();
         freerdp_register_addin_provider(freerdp_channels_load_static_addin_entry, 0);
         WLog_SetLogLevel(WLog_GetRoot(), WLOG_ERROR);
     });
@@ -634,7 +677,14 @@ void RdpWorker::run() {
     RdpGfxPipeline graphics; c->gfxOwner = &graphics;
     { std::lock_guard<std::mutex> lock(lifetimeMutex_); context_ = instance->context; }
     auto* settings = instance->context->settings;
-    bool configured = QDir().mkpath(config_.configDirectory) &&
+    bool routed = true;
+    if (!config_.via.direct()) {
+        // Every connection FreeRDP opens, to the server or its gateway, starts at the far end of
+        // the tunnel. Its own proxy support could leave the tunnel: it obeys NO_PROXY.
+        auto io = *freerdp_get_io_callbacks(instance->context); io.TCPConnect = Context::tunnelConnect;
+        routed = freerdp_set_io_callbacks(instance->context, &io) && freerdp_settings_set_uint32(settings, FreeRDP_ProxyType, PROXY_TYPE_IGNORE);
+    }
+    bool configured = routed && QDir().mkpath(config_.configDirectory) &&
         freerdp_settings_set_string(settings, FreeRDP_ActionScript, nullptr) &&
         applyProfileSettings(settings, {config_.host, config_.port, config_.username, config_.domain, config_.options}, config_.panelSize, config_.screenSize, config_.devicePixelRatio) &&
         freerdp_settings_set_string(settings, FreeRDP_Password, config_.password.constData()) &&
@@ -656,7 +706,7 @@ void RdpWorker::run() {
     config_.password.fill(0); config_.password.clear();
     const bool connected = configured && !stopping_ && freerdp_connect(instance);
     if (!connected && !stopping_)
-        emit stateChanged("failed", configured ? rdpFailureText(freerdp_get_last_error(instance->context), config_.options, certificateRejected_) :
+        emit stateChanged("failed", !tunnelError_.isEmpty() ? tunnelError_ : configured ? rdpFailureText(freerdp_get_last_error(instance->context), config_.options, certificateRejected_) :
             "RDP settings could not be applied; check Security Protocol, Load Balance Info and Gateway settings.");
     bool protocolFailure = false;
     while (connected && !stopping_ && !c->graphicsFailed && !freerdp_shall_disconnect_context(instance->context)) {

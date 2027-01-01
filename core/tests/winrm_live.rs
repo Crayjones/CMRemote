@@ -9,7 +9,7 @@ impl Session {
     fn open() -> Self {
         let get = |name: &str| env::var(format!("CMREMOTE_WINRM_{name}")).unwrap_or_default();
         let https = get("HTTPS") == "1"; let user = get("USER");
-        let target = WinrmTarget { host: get("HOST"), port: get("PORT").parse().unwrap_or(if https { 5986 } else { 5985 }), username: user, domain: String::new(), https, rows: 24, columns: 100 };
+        let target = WinrmTarget { host: get("HOST"), port: get("PORT").parse().unwrap_or(if https { 5986 } else { 5985 }), username: user, domain: String::new(), https, rows: 24, columns: 100, via: remotemanager_core::ssh::ffi::Route::direct() };
         let password = password_auth(get("PASSWORD").into_bytes()).unwrap().into_password().unwrap();
         let (control, backend) = winrm::create(target, password, || {}).unwrap();
         Self { control, seen: String::new(), worker: Some(thread::spawn(move || backend.run())) }

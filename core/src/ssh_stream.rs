@@ -10,12 +10,13 @@ pub const GUI_BYTES: usize = 128 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalSize { pub rows: u16, pub columns: u16 }
-pub enum StreamCommand { Input(Vec<u8>), Resize(TerminalSize) }
+/// Break is for serial ports; other sessions ignore it.
+pub enum StreamCommand { Input(Vec<u8>), Resize(TerminalSize), Break }
 pub struct StreamDrain { pub packets: Vec<Vec<u8>>, pub more: bool, pub ended: bool }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamStats { pub input_bytes: usize, pub output_bytes: usize, pub output_entries: usize }
 
-struct Input { bytes: VecDeque<u8>, resize: Option<TerminalSize> }
+struct Input { bytes: VecDeque<u8>, resize: Option<TerminalSize>, breaking: bool }
 struct Output { packets: VecDeque<Vec<u8>>, bytes: usize, wake_pending: bool }
 struct Shared {
     input: Mutex<Input>, output: Mutex<Output>,
@@ -34,7 +35,7 @@ pub struct StreamCommands { control: StreamControl }
 pub fn byte_stream(wake: impl Fn() + Send + Sync + 'static) -> (StreamControl, StreamWorker) {
     let (stop, _) = watch::channel(false);
     let control = StreamControl { shared: Arc::new(Shared {
-        input: Mutex::new(Input { bytes: VecDeque::with_capacity(INPUT_BYTES), resize: None }),
+        input: Mutex::new(Input { bytes: VecDeque::with_capacity(INPUT_BYTES), resize: None, breaking: false }),
         output: Mutex::new(Output { packets: VecDeque::with_capacity(OUTPUT_ENTRIES), bytes: 0, wake_pending: false }),
         input_ready: Notify::new(), output_credit: Notify::new(),
         stop, stopped: AtomicBool::new(false), finished: AtomicBool::new(false), wake: Box::new(wake),
@@ -64,6 +65,11 @@ impl StreamControl {
         if !(1..=256).contains(&rows) || !(1..=512).contains(&columns) { return Err(Failure::TerminalSize); }
         let mut input = self.shared.input.lock().unwrap(); self.shared.active()?;
         input.resize = Some(TerminalSize { rows, columns }); drop(input);
+        self.shared.input_ready.notify_one(); Ok(())
+    }
+    pub fn send_break(&self) -> Result<(), Failure> {
+        let mut input = self.shared.input.lock().unwrap(); self.shared.active()?;
+        input.breaking = true; drop(input);
         self.shared.input_ready.notify_one(); Ok(())
     }
     // Independent of queue capacity and queue mutexes; never wait for the worker.
@@ -108,6 +114,7 @@ impl StreamCommands {
                 if let Some(size) = input.resize.take() { return Ok(StreamCommand::Resize(size)); }
                 let length = input.bytes.len().min(PACKET_BYTES);
                 if length > 0 { return Ok(StreamCommand::Input(input.bytes.drain(..length).collect())); }
+                if std::mem::take(&mut input.breaking) { return Ok(StreamCommand::Break); }
             }
             tokio::select! {
                 biased;
@@ -151,7 +158,7 @@ impl StreamWorker {
         let shared = &self.control.shared;
         if shared.finished.swap(true, Ordering::AcqRel) { return; }
         {
-            let mut input = shared.input.lock().unwrap(); input.bytes.clear(); input.resize = None;
+            let mut input = shared.input.lock().unwrap(); input.bytes.clear(); input.resize = None; input.breaking = false;
         }
         shared.input_ready.notify_one();
         let mut output = shared.output.lock().unwrap();

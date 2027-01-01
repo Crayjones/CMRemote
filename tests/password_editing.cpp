@@ -482,7 +482,7 @@ private slots:
         QTRY_VERIFY(files->status(id)->unlocked && !files->status(id)->busy); QVERIFY(window.selectConnectionProfile({id, Consumer}));
         setGridText(window, "password", "synthetic-local-password"); acceptReview(window); QVERIFY(settled(window, id));
         QVERIFY(files->status(id)->passwords.value(Consumer).authorized);
-        for (const QString protocol : {"ssh", "vnc", "winrm", "rdp", "vnc", "ssh", "winrm", "rdp"}) {
+        for (const QString protocol : {"ssh", "vnc", "winrm", "rdp", "vnc", "ssh", "winrm", "rdp", "ftp", "sftp", "ssh", "ftp", "rdp", "sftp", "vnc", "ftp", "winrm", "rdp"}) {
             QVERIFY(window.selectConnectionProfile({id, Consumer})); setGridChoice(window, "protocol", protocol); QVERIFY(settled(window, id));
             const auto state = files->status(id)->passwords.value(Consumer);
             QVERIFY2(state.present && state.authorized, qPrintable("password lost after changing to " + protocol));
@@ -496,7 +496,9 @@ private slots:
             QVERIFY(reply->password->takeBytes() == QByteArray("synthetic-local-password"));
         }
         // Private-key SSH never uses the password, but switching back to password auth or another protocol finds it again.
-        for (const auto& [key, value] : std::vector<std::pair<QString, QString>>{{"protocol", "ssh"}, {"ssh_auth", "private_key"}, {"protocol", "rdp"}, {"protocol", "ssh"}, {"ssh_auth", "password"}}) {
+        for (const auto& [key, value] : std::vector<std::pair<QString, QString>>{{"protocol", "ssh"}, {"ssh_auth", "private_key"}, {"protocol", "rdp"}, {"protocol", "ssh"}, {"ssh_auth", "password"},
+                 {"ssh_auth", "private_key"}, {"ssh_auth", "password"}, {"protocol", "telnet"}, {"protocol", "raw"}, {"protocol", "ssh"},
+                 {"ssh_auth", "private_key"}, {"protocol", "sftp"}, {"protocol", "ftp"}, {"ftp_security", "none"}, {"ftp_security", "implicit"}, {"protocol", "ssh"}, {"ssh_auth", "password"}}) {
             QVERIFY(window.selectConnectionProfile({id, Consumer})); setGridChoice(window, key, value); QVERIFY(settled(window, id));
             QVERIFY2(files->status(id)->passwords.value(Consumer).present, qPrintable("password removed after " + key + "=" + value));
         }

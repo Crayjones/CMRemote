@@ -11,6 +11,8 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTest>
+#include <atomic>
+#include <thread>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
 #endif
@@ -70,6 +72,17 @@ bool finish(Await& result) {
 class DocumentServiceTest : public QObject {
     Q_OBJECT
 private slots:
+    void savingWaitsForAProgramReadingTheFile() {
+        // Windows refuses to replace a file another program has open.
+        QTemporaryDir directory; QVERIFY(directory.isValid()); const auto path = directory.filePath("settings.json");
+        AtomicFile file(path); QByteArray bytes; bool exists = false; QVERIFY(file.load(bytes, exists, 100)); QVERIFY(file.replace("first", 100, "settings").ok);
+        std::atomic<bool> open{false};
+        std::thread reader([&] { QFile other(path); open = other.open(QIODevice::ReadOnly); QThread::msleep(300); });
+        while (!open) QThread::msleep(5);
+        const auto saved = file.replace("second", 100, "settings"); reader.join(); QVERIFY2(saved.ok, qPrintable(saved.error));
+        QFile result(path); QVERIFY(result.open(QIODevice::ReadOnly)); QCOMPARE(result.readAll(), QByteArray("second"));
+        QCOMPARE(QDir(directory.path()).entryList(QDir::Files).filter("settings.json."), QStringList()); // no leftovers
+    }
     void twoFilesHaveIndependentRootsMastersAndRevisions() {
         QTemporaryDir dir; QVERIFY(dir.isValid()); const auto a = dir.filePath("a.xml"), b = dir.filePath("b.xml");
         const auto sourceA = fixture(masterA(), "127.0.0.1"), sourceB = fixture(masterB(), "localhost", true);

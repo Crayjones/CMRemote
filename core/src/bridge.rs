@@ -32,11 +32,19 @@ pub mod ffi {
         shared_folder: String,
     }
     struct RdpTarget { host: String, port: u16, username: String, domain: String, options: RdpOptions }
-    struct SshTarget { host: String, port: u16, username: String, auth: String, key_path: String }
+    /// sftp: browse files instead of opening a terminal.
+    struct SshTarget { host: String, port: u16, username: String, auth: String, key_path: String, sftp: bool }
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct FtpTarget { host: String, port: u16, username: String, security: String }
     #[derive(Debug, Clone, PartialEq, Eq)]
     struct VncTarget { host: String, port: u16, view_only: bool }
     #[derive(Debug, Clone, PartialEq, Eq)]
     struct WinrmTarget { host: String, port: u16, username: String, domain: String, https: bool }
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct TelnetTarget { host: String, port: u16, raw: bool, local_echo: bool }
+    /// port is the name of a serial port on this computer.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct SerialTarget { port: String, speed: u32, format: String, flow: String }
     struct SessionInfo {
         id: String,
         title: String,
@@ -50,6 +58,11 @@ pub mod ffi {
         ssh_key_path: String,
         view_only: bool,
         winrm_https: bool,
+        local_echo: bool,
+        serial_speed: u32,
+        serial_format: String,
+        serial_flow: String,
+        ftp_security: String,
         mock: bool,
         graphical: bool,
         keyboard: bool,
@@ -75,6 +88,9 @@ pub mod ffi {
         fn normalize_ssh_target(target: &SshTarget) -> Result<SshTarget>;
         fn normalize_vnc_target(target: &VncTarget) -> Result<VncTarget>;
         fn normalize_winrm_target(target: &WinrmTarget) -> Result<WinrmTarget>;
+        fn normalize_telnet_target(target: &TelnetTarget) -> Result<TelnetTarget>;
+        fn normalize_ftp_target(target: &FtpTarget) -> Result<FtpTarget>;
+        fn normalize_serial_target(target: &SerialTarget) -> Result<SerialTarget>;
         fn snapshot(self: &Core) -> Result<String>;
         fn preview_profile(self: &Core, json: &str) -> Result<String>;
         fn open_session(self: &mut Core, id: &str, mock: bool) -> Result<SessionInfo>;
@@ -82,6 +98,9 @@ pub mod ffi {
         fn open_temporary_ssh_session(self: &mut Core, target: &SshTarget, mock: bool) -> Result<SessionInfo>;
         fn open_temporary_vnc_session(self: &mut Core, target: &VncTarget, mock: bool) -> Result<SessionInfo>;
         fn open_temporary_winrm_session(self: &mut Core, target: &WinrmTarget, mock: bool) -> Result<SessionInfo>;
+        fn open_temporary_telnet_session(self: &mut Core, target: &TelnetTarget, mock: bool) -> Result<SessionInfo>;
+        fn open_temporary_ftp_session(self: &mut Core, target: &FtpTarget, mock: bool) -> Result<SessionInfo>;
+        fn open_temporary_serial_session(self: &mut Core, target: &SerialTarget, mock: bool) -> Result<SessionInfo>;
         fn reopen_session(self: &mut Core, id: &str, mock: bool) -> Result<SessionInfo>;
         fn session_state(self: &mut Core, id: &str, state: &str) -> Result<()>;
         fn close_session(self: &mut Core, id: &str);
@@ -110,13 +129,13 @@ pub fn normalize_ssh_target(target: &ffi::SshTarget) -> Result<ffi::SshTarget, S
     crate::model::SshAuth::parse(&target.auth)?;
     let host = target.host.parse::<std::net::IpAddr>().map(|address| address.to_string())
         .unwrap_or_else(|_| target.host.to_ascii_lowercase());
-    Ok(ffi::SshTarget { host, port: target.port, username: target.username.clone(), auth: target.auth.clone(), key_path: target.key_path.clone() })
+    Ok(ffi::SshTarget { host, port: target.port, username: target.username.clone(), auth: target.auth.clone(), key_path: target.key_path.clone(), sftp: target.sftp })
 }
 impl ffi::SshTarget {
     pub fn effective(&self) -> Result<crate::model::Effective, String> {
         let target = normalize_ssh_target(self)?;
         let mut profile = crate::model::Profile::new("Temporary SSH", crate::model::Kind::Connection, None);
-        profile.overrides = crate::model::Overrides { protocol: Some(crate::model::Protocol::Ssh), host: Some(target.host), port: Some(target.port),
+        profile.overrides = crate::model::Overrides { protocol: Some(if target.sftp { crate::model::Protocol::Sftp } else { crate::model::Protocol::Ssh }), host: Some(target.host), port: Some(target.port),
             username: Some(target.username), ssh_auth: Some(crate::model::SshAuth::parse(&target.auth)?), ssh_key_path: Some(target.key_path), ..Default::default() };
         let id = profile.id.clone();
         crate::model::Document { schema_version: 2, profiles: vec![profile] }.effective(&id)
@@ -152,6 +171,58 @@ impl ffi::WinrmTarget {
         let mut profile = crate::model::Profile::new("Temporary WinRM", crate::model::Kind::Connection, None);
         profile.overrides = crate::model::Overrides { protocol: Some(crate::model::Protocol::Winrm), host: Some(target.host), port: Some(target.port),
             username: Some(target.username), domain: Some(target.domain), winrm_https: Some(target.https), ..Default::default() };
+        let id = profile.id.clone();
+        crate::model::Document { schema_version: 2, profiles: vec![profile] }.effective(&id)
+    }
+}
+
+pub fn normalize_telnet_target(target: &ffi::TelnetTarget) -> Result<ffi::TelnetTarget, String> {
+    crate::model::validate_telnet_target(&target.host, target.port)?;
+    let host = target.host.parse::<std::net::IpAddr>().map(|address| address.to_string())
+        .unwrap_or_else(|_| target.host.to_ascii_lowercase());
+    Ok(ffi::TelnetTarget { host, ..target.clone() })
+}
+impl ffi::TelnetTarget {
+    pub fn effective(&self) -> Result<crate::model::Effective, String> {
+        use crate::model::Protocol;
+        let target = normalize_telnet_target(self)?;
+        let mut profile = crate::model::Profile::new("Temporary Telnet", crate::model::Kind::Connection, None);
+        profile.overrides = crate::model::Overrides { protocol: Some(if target.raw { Protocol::Raw } else { Protocol::Telnet }), host: Some(target.host),
+            port: Some(target.port), local_echo: Some(target.local_echo), ..Default::default() };
+        let id = profile.id.clone();
+        crate::model::Document { schema_version: 2, profiles: vec![profile] }.effective(&id)
+    }
+}
+
+pub fn normalize_ftp_target(target: &ffi::FtpTarget) -> Result<ffi::FtpTarget, String> {
+    crate::model::validate_ftp_target(&target.host, target.port, &target.username)?; crate::model::FtpSecurity::parse(&target.security)?;
+    let host = target.host.parse::<std::net::IpAddr>().map(|address| address.to_string())
+        .unwrap_or_else(|_| target.host.to_ascii_lowercase());
+    Ok(ffi::FtpTarget { host, ..target.clone() })
+}
+impl ffi::FtpTarget {
+    pub fn effective(&self) -> Result<crate::model::Effective, String> {
+        let target = normalize_ftp_target(self)?;
+        let mut profile = crate::model::Profile::new("Temporary FTP", crate::model::Kind::Connection, None);
+        profile.overrides = crate::model::Overrides { protocol: Some(crate::model::Protocol::Ftp), host: Some(target.host), port: Some(target.port),
+            username: Some(target.username), ftp_security: Some(crate::model::FtpSecurity::parse(&target.security)?), ..Default::default() };
+        let id = profile.id.clone();
+        crate::model::Document { schema_version: 2, profiles: vec![profile] }.effective(&id)
+    }
+}
+/// Port names keep their case: they are file names on macOS and Linux.
+pub fn normalize_serial_target(target: &ffi::SerialTarget) -> Result<ffi::SerialTarget, String> {
+    crate::model::validate_serial_target(&target.port, target.speed)?;
+    crate::model::SerialFormat::parse(&target.format)?; crate::model::SerialFlow::parse(&target.flow)?;
+    Ok(ffi::SerialTarget { port: target.port.trim().to_owned(), ..target.clone() })
+}
+impl ffi::SerialTarget {
+    pub fn effective(&self) -> Result<crate::model::Effective, String> {
+        use crate::model::{SerialFlow, SerialFormat};
+        let target = normalize_serial_target(self)?;
+        let mut profile = crate::model::Profile::new("Temporary serial port", crate::model::Kind::Connection, None);
+        profile.overrides = crate::model::Overrides { protocol: Some(crate::model::Protocol::Serial), host: Some(target.port), serial_speed: Some(target.speed),
+            serial_format: Some(SerialFormat::parse(&target.format)?), serial_flow: Some(SerialFlow::parse(&target.flow)?), ..Default::default() };
         let id = profile.id.clone();
         crate::model::Document { schema_version: 2, profiles: vec![profile] }.effective(&id)
     }
@@ -204,7 +275,8 @@ impl ffi::RdpOptions {
             gateway_username: self.gateway_username.clone(), gateway_domain: self.gateway_domain.clone(),
             gateway_credentials: crate::model::GatewayCredentials::parse(&self.gateway_credentials)?,
             sound: crate::model::Sound::parse(&self.sound)?, clipboard: self.clipboard, shared_folder: self.shared_folder.clone(),
-            ssh_auth: crate::model::SshAuth::Password, ssh_key_path: String::new(), view_only: false, winrm_https: false,
+            ssh_auth: crate::model::SshAuth::Password, ssh_key_path: String::new(), view_only: false, winrm_https: false, local_echo: true, ssh_tunnel: String::new(),
+            serial_speed: crate::model::SERIAL_SPEED, serial_format: Default::default(), serial_flow: Default::default(), ftp_security: Default::default(),
             smart_size: crate::model::VncSmartSize::Aspect, sources: std::collections::HashMap::new(), unsupported: Vec::new(),
         })
     }

@@ -14,7 +14,7 @@
 
 // A test's view of a panel: the Qt ADS dock area holding session tabs. Reads
 // like the QTabWidget the panels used to be, so tests index tabs by position.
-inline bool isSessionDock(const ads::CDockWidget* dock) { return dock && dock->property("sessionDock").toBool(); }
+bool isSessionDock(const ads::CDockWidget* dock); // the app's own, Shell.cpp
 
 class SessionTabs {
 public:
